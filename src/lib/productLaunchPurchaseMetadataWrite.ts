@@ -1,3 +1,6 @@
+import { expand1688ProductNumber } from "../../public/product-launch-tracker-app/lib/supplier-identity.mjs";
+import { readChinaLinkUsage, readChinaPurchaseLink } from "../../public/product-launch-tracker-app/lib/china-product-links.mjs";
+import { preparePurchaseMetadataLinks } from "@/lib/supplierPurchaseGuard";
 import { createSupabaseAdminHeaders } from "@/lib/supabase/admin";
 import {
   applyProductLaunchTrackerMutation,
@@ -60,7 +63,7 @@ function normalizeModelNumber(value: unknown) {
 }
 
 function normalizeSupplierLink(value: unknown) {
-  const candidate = text(value);
+  const candidate = expand1688ProductNumber(text(value));
   if (!candidate) throw new Error("PRODUCT_LAUNCH_SUPPLIER_LINK_REQUIRED");
   if (candidate.length > 4_000) {
     throw new Error("PRODUCT_LAUNCH_SUPPLIER_LINK_TOO_LONG");
@@ -82,9 +85,10 @@ function purchaseMetadataPatch(
   source: PurchaseMetadataWriteSource,
   savedAt: string,
   draftId?: string,
+  allowAlternate?: (link: string) => boolean,
 ) {
   return {
-    ...buildPurchaseChinaLinkPatch(item, supplierLink),
+    ...buildPurchaseChinaLinkPatch(item, supplierLink, allowAlternate),
     purchaseMetadataLastWrite: {
       field: "MODEL_FIXED_FIRST_SUPPLIER_LINK",
       supplierLink,
@@ -229,6 +233,7 @@ export async function updateModelFixedSupplierLink(input: {
 
     const item = candidates[0];
     const itemId = text(item.id);
+    const allowAlternate = await preparePurchaseMetadataLinks([supplierLink], [readChinaPurchaseLink(item), ...readChinaLinkUsage(item).purchaseAlternates]);
     const savedAt = new Date().toISOString();
     const mutation = applyProductLaunchTrackerMutation(state, {
       operation: "patch_item",
@@ -239,6 +244,7 @@ export async function updateModelFixedSupplierLink(input: {
         input.source,
         savedAt,
         input.draftId,
+        allowAlternate,
       ),
       updatedBy:
         input.source === "CHINA_ORDER_DRAFT"

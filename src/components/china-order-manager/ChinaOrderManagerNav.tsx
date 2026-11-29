@@ -7,6 +7,7 @@ const items = [
   { href: "/china-order-manager", label: "발주차시·입고" },
   { href: "/china-order-manager/cash-envelope", label: "현금 제약 발주 V2" },
   { href: "/china-order-manager/stock-control", label: "재고·품절·재입고" },
+  { href: "/supplier-guard", label: "1688 주문불가 관리" },
   { href: "/china-order-manager/reentry-shadow", label: "다음 발주 사전 점검" },
 ] as const;
 

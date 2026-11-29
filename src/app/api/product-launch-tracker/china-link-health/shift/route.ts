@@ -1,3 +1,5 @@
+import { assertChangedLaunchLinks } from "@/lib/supplierPurchaseGuard";
+import { policyErrorResponse } from "@/lib/supplierPurchaseRegistry";
 import { NextRequest } from "next/server";
 
 import { createSupabaseAdminHeaders } from "@/lib/supabase/admin";
@@ -155,6 +157,7 @@ export async function POST(request: NextRequest) {
         throw new Error(`상품 ${missing.length}건을 찾지 못했습니다. 목록을 새로고침해 주세요.`);
       }
 
+      await assertChangedLaunchLinks(state.items, nextItems);
       const nextState = withProductLaunchListSnapshot({
         ...state,
         items: nextItems,
@@ -210,6 +213,8 @@ export async function POST(request: NextRequest) {
       { status: 409 },
     );
   } catch (error) {
+    const denied = policyErrorResponse(error);
+    if (denied) return denied;
     const message =
       error instanceof Error
         ? error.message

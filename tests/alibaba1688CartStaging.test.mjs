@@ -50,7 +50,7 @@ test("dry run inspects and plans without cart mutation or draft save", async () 
   let mutated = 0;
   let saved = 0;
   const result = await runAlibaba1688CartStaging(config(), { draftId, execute: false }, {
-    client: { loadDraft: async () => sourceDraft, saveAndVerifyDraftLines: async () => { saved += 1; } },
+    client: { assertPurchaseOffersAllowed: async () => {}, loadDraft: async () => sourceDraft, saveAndVerifyDraftLines: async () => { saved += 1; } },
     browser: successBrowser({
       readCart: async () => [],
       applyActions: async () => { mutated += 1; },
@@ -60,6 +60,29 @@ test("dry run inspects and plans without cart mutation or draft save", async () 
   assert.equal(result.audit.actionSummary.add, 1);
   assert.equal(mutated, 0);
   assert.equal(saved, 0);
+});
+
+test("a blocked or unverified offer stops execution before clearing, adding, checkout, or draft writes", async () => {
+  for (const message of ["주문불가", "목록 조회 실패"]) {
+    const calls = [];
+    const record = (op) => async () => { calls.push(op); };
+    await assert.rejects(() => runAlibaba1688CartStaging(config(), { draftId, mode: "cost-capture", execute: true }, {
+      client: {
+        loadDraft: async () => sourceDraft,
+        assertPurchaseOffersAllowed: async (id, offers) => {
+          assert.equal(id, draftId);
+          assert.deepEqual(offers, ["660021847749"]);
+          throw new Error(message);
+        },
+        saveAndVerifyDraftLines: record("save"),
+      },
+      browser: successBrowser({
+        clearCart: record("clear"), applyActions: record("apply"), readCheckoutPreview: record("checkout"),
+      }),
+      writeAudit: async () => {},
+    }), new RegExp(message));
+    assert.deepEqual(calls, []);
+  }
 });
 
 test("5-1 writes actual price and freight without submitting an order or payment", async () => {
@@ -78,6 +101,7 @@ test("5-1 writes actual price and freight without submitting an order or payment
   });
   const result = await runAlibaba1688CartStaging(config(), { draftId, mode: "cost-capture", execute: true }, {
     client: {
+      assertPurchaseOffersAllowed: async () => {},
       loadDraft: async () => sourceDraft,
       saveAndVerifyDraftLines: async (_draftId, lines) => {
         savedLines = lines;
@@ -103,6 +127,7 @@ test("one-item canary preserves the existing cart", async () => {
   let clearCalls = 0;
   const result = await runAlibaba1688CartStaging(config(), { draftId, execute: true, maxItems: 1 }, {
     client: {
+      assertPurchaseOffersAllowed: async () => {},
       loadDraft: async () => sourceDraft,
       saveAndVerifyDraftLines: async (_draftId, lines) => ({ ...sourceDraft, lines }),
     },
@@ -133,6 +158,7 @@ test("execute corrects a newly added cart line once when 1688 hydrates the defau
 
   const result = await runAlibaba1688CartStaging(config(), { draftId, execute: true }, {
     client: {
+      assertPurchaseOffersAllowed: async () => {},
       loadDraft: async () => sourceDraft,
       saveAndVerifyDraftLines: async (_draftId, lines) => ({
         ...sourceDraft,
@@ -154,6 +180,7 @@ test("execute waits for add-to-cart propagation without clicking ADD twice", asy
   let cartReads = 0;
   const result = await runAlibaba1688CartStaging(config(), { draftId, execute: true }, {
     client: {
+      assertPurchaseOffersAllowed: async () => {},
       loadDraft: async () => sourceDraft,
       saveAndVerifyDraftLines: async (_draftId, lines) => ({ ...sourceDraft, lines }),
     },
@@ -175,6 +202,7 @@ test("unconfirmed cart add fails before checkout with retry-safe diagnostics", a
   let capturedError = null;
   await assert.rejects(() => runAlibaba1688CartStaging(config(), { draftId, execute: true }, {
     client: {
+      assertPurchaseOffersAllowed: async () => {},
       loadDraft: async () => sourceDraft,
       saveAndVerifyDraftLines: async () => assert.fail("draft must not be saved"),
     },
@@ -216,6 +244,7 @@ test("full execution skips draft rows that still lack a supplier link or Chinese
   let cartReads = 0;
   const result = await runAlibaba1688CartStaging(config(), { draftId, execute: true }, {
     client: {
+      assertPurchaseOffersAllowed: async () => {},
       loadDraft: async () => draft,
       saveAndVerifyDraftLines: async (_draftId, lines) => {
         savedLines = lines;
@@ -266,7 +295,7 @@ test("Taobao rows are preserved as a separate cart handoff instead of being repo
   const draft = { ...sourceDraft, lines: [...sourceDraft.lines, ...taobaoLines] };
   let inspectedItems = null;
   const result = await runAlibaba1688CartStaging(config(), { draftId, execute: false }, {
-    client: { loadDraft: async () => draft },
+    client: { assertPurchaseOffersAllowed: async () => {}, loadDraft: async () => draft },
     browser: successBrowser({
       inspectOffers: async (items) => {
         inspectedItems = items;
@@ -326,7 +355,7 @@ test("a partial browser failure never writes the Ops Center draft", async () => 
     applyActions: async () => { throw Object.assign(new Error("DOM changed"), { code: "ALIBABA1688_ADD_FAILED" }); },
   });
   await assert.rejects(() => runAlibaba1688CartStaging(config(), { draftId, execute: true }, {
-    client: { loadDraft: async () => sourceDraft, saveAndVerifyDraftLines: async () => { saved += 1; } },
+    client: { assertPurchaseOffersAllowed: async () => {}, loadDraft: async () => sourceDraft, saveAndVerifyDraftLines: async () => { saved += 1; } },
     browser,
     writeAudit: async () => {},
   }), { code: "ALIBABA1688_ADD_FAILED" });
@@ -344,7 +373,7 @@ test("successful offer inspections survive a security handoff and resume from th
   const draft = { ...sourceDraft, lines: [...sourceDraft.lines, secondLine] };
   let savedAudit = null;
   await assert.rejects(() => runAlibaba1688CartStaging(config(), { draftId, execute: false }, {
-    client: { loadDraft: async () => draft },
+    client: { assertPurchaseOffersAllowed: async () => {}, loadDraft: async () => draft },
     browser: successBrowser({
       inspectOffers: async () => [{
         offerId: "660021847749",
@@ -360,7 +389,7 @@ test("successful offer inspections survive a security handoff and resume from th
 
   let resumedOffers = [];
   const result = await runAlibaba1688CartStaging(config(), { draftId, execute: false }, {
-    client: { loadDraft: async () => draft },
+    client: { assertPurchaseOffersAllowed: async () => {}, loadDraft: async () => draft },
     readAudit: async () => savedAudit,
     browser: successBrowser({
       inspectOffers: async (items) => {
@@ -400,6 +429,7 @@ test("one-item canary scopes browser work and preserves non-canary draft lines",
   let cartReads = 0;
   await runAlibaba1688CartStaging(config(), { draftId, execute: true, maxItems: 1 }, {
     client: {
+      assertPurchaseOffersAllowed: async () => {},
       loadDraft: async () => threeLineDraft,
       saveAndVerifyDraftLines: async (_draftId, lines) => {
         savedLines = lines;
@@ -438,6 +468,7 @@ test("one-item canary skips an offline offer and validates the next ready item",
   let cartReads = 0;
   const result = await runAlibaba1688CartStaging(config(), { draftId, execute: true, maxItems: 1 }, {
     client: {
+      assertPurchaseOffersAllowed: async () => {},
       loadDraft: async () => draft,
       saveAndVerifyDraftLines: async (_draftId, lines) => {
         savedLines = lines;
@@ -475,7 +506,7 @@ test("a manually confirmed offline offer stays excluded on the next run", async 
   const draft = { ...sourceDraft, lines: [confirmedOfflineLine, ...sourceDraft.lines] };
   let inspectedItems = null;
   const result = await runAlibaba1688CartStaging(config(), { draftId, execute: false, maxItems: 1 }, {
-    client: { loadDraft: async () => draft },
+    client: { assertPurchaseOffersAllowed: async () => {}, loadDraft: async () => draft },
     browser: successBrowser({
       inspectOffers: async (items) => {
         inspectedItems = items;
@@ -492,7 +523,7 @@ test("a manually confirmed offline offer stays excluded on the next run", async 
 test("one-item canary does not silently skip a generic missing add control", async () => {
   let inspected = 0;
   await assert.rejects(() => runAlibaba1688CartStaging(config(), { draftId, execute: true, maxItems: 1 }, {
-    client: { loadDraft: async () => sourceDraft, saveAndVerifyDraftLines: async () => assert.fail("draft must not be saved") },
+    client: { assertPurchaseOffersAllowed: async () => {}, loadDraft: async () => sourceDraft, saveAndVerifyDraftLines: async () => assert.fail("draft must not be saved") },
     browser: successBrowser({
       inspectOffers: async () => {
         inspected += 1;
@@ -507,6 +538,7 @@ test("one-item canary does not silently skip a generic missing add control", asy
 test("5-2 verifies the final cart and still never submits an order or payment", async () => {
   const result = await runAlibaba1688CartStaging(config(), { draftId, mode: "cart-staging", execute: true }, {
     client: {
+      assertPurchaseOffersAllowed: async () => {},
       loadDraft: async () => sourceDraft,
       saveAndVerifyDraftLines: async (_draftId, lines) => ({ ...sourceDraft, lines }),
     },

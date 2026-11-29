@@ -1,3 +1,4 @@
+import { policyErrorResponse } from "@/lib/supplierPurchaseRegistry";
 import { loadInternalChinaPurchaseDraft } from "@/lib/internalChinaPurchaseDraft";
 import { isSameOriginOpsRequest } from "@/lib/opsLoginBypass";
 import { syncDraftPurchaseMetadataToProductLaunch } from "@/lib/productLaunchDraftPurchaseMetadataBatchWrite";
@@ -41,6 +42,8 @@ function unauthorized() {
 }
 
 function errorResponse(error: unknown) {
+  const denied = policyErrorResponse(error);
+  if (denied) return denied;
   const raw = error instanceof Error ? error.message : "PURCHASE_METADATA_SYNC_FAILED";
   const code = raw.split(":", 1)[0] || "PURCHASE_METADATA_SYNC_FAILED";
   let message = raw;

@@ -26,6 +26,7 @@ type Candidate = Omit<ProductLaunchPurchaseMetadata, "conflict">;
 export function buildPurchaseChinaLinkPatch(
   item: Record<string, unknown>,
   supplierLink: string,
+  allowAlternate: (link: string) => boolean = () => true,
 ) {
   const previous = readChinaPurchaseLink(item);
   if (previous === supplierLink) return {};
@@ -35,7 +36,7 @@ export function buildPurchaseChinaLinkPatch(
     purchaseUrl: supplierLink,
     detailPageUrl: readChinaDetailPageLink(item),
     purchaseAlternates: [previous, ...usage.purchaseAlternates]
-      .filter((link) => link && link !== supplierLink),
+      .filter((link) => link && link !== supplierLink && allowAlternate(link)),
   });
 }
 

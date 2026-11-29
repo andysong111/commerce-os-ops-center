@@ -1,3 +1,5 @@
+import { expand1688ProductNumber } from "./supplier-identity.mjs";
+
 export const MAX_CHINA_PRODUCT_LINKS = 5;
 
 function record(value) {
@@ -11,7 +13,7 @@ function text(value) {
 }
 
 export function normalizeChinaProductUrl(value) {
-  let candidate = text(value);
+  let candidate = expand1688ProductNumber(value);
   if (!candidate) return "";
   if (candidate.length > 4000) {
     throw new Error("중국 상품링크는 4,000자 이하로 입력하세요.");
@@ -183,6 +185,17 @@ export function setChinaLinkUsageInput(usage, role, value) {
     next[otherRole] = usage.commonUrl;
   }
   return next;
+}
+
+export function replaceWithPurchaseAlternate(usage, index) {
+  const selected = usage.purchaseAlternates[index]?.trim();
+  if (!selected) return usage;
+  return {
+    commonUrl: "",
+    purchaseUrl: selected,
+    detailPageUrl: readChinaDetailPageLink({ chinaLinkUsage: usage }),
+    purchaseAlternates: usage.purchaseAlternates.filter((_, i) => i !== index),
+  };
 }
 
 export function addChinaPurchaseAlternate(usage) {

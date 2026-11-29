@@ -296,6 +296,10 @@ export async function runAlibaba1688CartStaging(config, options = {}, dependenci
       plan = build1688CartPlan(scopedDraft, inspections);
     }
 
+    if (execute) {
+      const offerIds = [...new Set(plan.items.map((item) => item.offerId))];
+      await client.assertPurchaseOffersAllowed(draftId, offerIds);
+    }
     let cartReplacement = null;
     if (execute && !maxItems) {
       await checkpoint("CLEAR_EXISTING_CART_PENDING", { cartReplacementPolicy: "FULL_REPLACE" });

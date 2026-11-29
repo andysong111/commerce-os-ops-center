@@ -1,5 +1,7 @@
 "use client";
 
+import { SupplierPurchaseNotice } from "@/components/SupplierPurchaseNotice";
+import { expand1688ProductNumber } from "../../../public/product-launch-tracker-app/lib/supplier-identity.mjs";
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { InternalChinaPurchaseDraft } from "@/lib/internalChinaPurchaseDraft";
@@ -25,7 +27,7 @@ type SaveResult = {
 
 function validHttpUrl(value: string) {
   try {
-    const url = new URL(value);
+    const url = new URL(expand1688ProductNumber(value));
     return url.protocol === "http:" || url.protocol === "https:";
   } catch {
     return false;
@@ -104,7 +106,7 @@ export function InternalChinaSupplierLinkEditor({
 
   async function save(row: ModelLinkRow) {
     if (initialDraft.status !== "DRAFT" || savingModel) return;
-    const supplierLink = (links[row.modelNo] ?? "").trim();
+    const supplierLink = expand1688ProductNumber(links[row.modelNo]);
     if (!validHttpUrl(supplierLink)) {
       setMessages((current) => ({
         ...current,
@@ -247,12 +249,13 @@ export function InternalChinaSupplierLinkEditor({
                     ) : null}
                   </div>
 
-                  <label className="block">
+                  <div data-supplier-field><label className="block">
                     <span className="mb-1 block text-xs font-black text-slate-700">
                       모델 고정 1번 1688 링크
                     </span>
                     <input
-                      type="url"
+                      type="text"
+                      inputMode="url"
                       value={value}
                       disabled={initialDraft.status !== "DRAFT" || savingModel === row.modelNo}
                       onChange={(event) =>
@@ -268,12 +271,12 @@ export function InternalChinaSupplierLinkEditor({
                           : "border-amber-300 bg-amber-50 text-amber-950 focus:border-amber-500"
                       }`}
                     />
-                  </label>
+                  </label><SupplierPurchaseNotice value={value} /></div>
 
                   <div className="flex flex-wrap gap-2">
                     {valid ? (
                       <a
-                        href={value}
+                        href={expand1688ProductNumber(value)}
                         target="_blank"
                         rel="noreferrer"
                         className="rounded-xl border border-emerald-300 bg-white px-3 py-2.5 text-sm font-black text-emerald-800 hover:bg-emerald-50"

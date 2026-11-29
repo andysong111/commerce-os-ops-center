@@ -1,5 +1,7 @@
 "use client";
 
+import { SupplierPurchaseNotice } from "@/components/SupplierPurchaseNotice";
+import { expand1688ProductNumber, supplierIdentity } from "../../../public/product-launch-tracker-app/lib/supplier-identity.mjs";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { internalChinaOrderEvidenceIssues } from "@/lib/internalChinaOrderEvidence";
@@ -103,11 +105,11 @@ function validHttpUrl(value: string) {
 }
 
 function supplierPageKey(value: string) {
+  const identity = supplierIdentity(value);
+  if (identity.kind === "offer") return `1688-${identity.key}`;
+  if (identity.kind !== "other") return "";
   try {
     const url = new URL(value.trim());
-    const offerFromPath = url.pathname.match(/\/offer\/(\d+)/i)?.[1];
-    const offerId = offerFromPath || url.searchParams.get("offerId") || "";
-    if (offerId) return `1688-${offerId}`;
     const taobaoItemId = /(^|\.)taobao\.com$/i.test(url.hostname)
       ? url.searchParams.get("id") || ""
       : "";
@@ -120,7 +122,7 @@ function supplierPageKey(value: string) {
 
 function supplierLinkLabel(value: string) {
   try {
-    const hostname = new URL(value.trim()).hostname.toLowerCase();
+    const hostname = new URL(expand1688ProductNumber(value)).hostname.toLowerCase();
     return /(^|\.)taobao\.com$/.test(hostname) ? "타오바오 열기" : "1688 열기";
   } catch {
     return "중국 링크 열기";
@@ -316,7 +318,7 @@ export function InternalChinaPurchaseDraftWorkspaceV2({
       refreshing = true;
       try {
         const response = await fetch(
-          `/api/china-order-manager/drafts/${encodeURIComponent(initialDraft.draftId)}`,
+          `/api/china-order-manager/drafts/${encodeURIComponent(initialDraft.draftId)}?purpose=edit`,
           { credentials: "same-origin", cache: "no-store" },
         );
         const body = (await response.json().catch(() => ({}))) as DraftSaveResponse;
@@ -606,7 +608,7 @@ export function InternalChinaPurchaseDraftWorkspaceV2({
         modelNo: line.modelNo,
         quantity: line.quantity,
         chinaOption: line.chinaOption,
-        supplierLink: line.supplierLink,
+        supplierLink: expand1688ProductNumber(line.supplierLink),
         unitPriceCny: line.unitPriceCny,
         freightGroupId: line.freightGroupId,
         domesticChinaFreightCny: line.domesticChinaFreightCny,
@@ -1307,7 +1309,7 @@ export function InternalChinaPurchaseDraftWorkspaceV2({
               {visibleLines.map((line) => {
                 const calc = calculations.byBarcode.get(line.barcode)!;
                 const editable = draft.status === "DRAFT";
-                const linkValid = validHttpUrl(line.supplierLink);
+                const linkValid = validHttpUrl(expand1688ProductNumber(line.supplierLink));
                 const groupInfo = line.freightGroupId.trim() ? freightGroups.get(lineKey(line)) : undefined;
                 const sharedGroup = Boolean(groupInfo && groupInfo.members.length > 1);
                 const groupLeader = Boolean(sharedGroup && groupInfo?.leaderBarcode === line.barcode);
@@ -1351,11 +1353,12 @@ export function InternalChinaPurchaseDraftWorkspaceV2({
                       </div>
                       <span className="mt-1 block text-[10px] font-bold text-indigo-700">옵션 없음은 `단품` · 저장 시 해당 B-code로 상품출시·상품마스터에 역저장</span>
                     </td>
-                    <td className="px-2 py-2" style={stickyCellStyle(2, freezeThrough)}>
+                    <td data-supplier-field className="px-2 py-2" style={stickyCellStyle(2, freezeThrough)}>
                       <div className="flex items-center gap-2">
-                        <Input value={line.supplierLink} type="url" disabled={!editable} required={!linkValid} placeholder="https://detail.1688.com/offer/... 또는 https://item.taobao.com/item.htm?id=..." onChange={(value) => updateModelSupplierLink(line, value)} mono />
-                        {linkValid ? <a href={line.supplierLink} target="_blank" rel="noreferrer" className="shrink-0 rounded-lg border border-emerald-300 bg-white px-2.5 py-2 font-black text-emerald-800 hover:bg-emerald-50">{supplierLinkLabel(line.supplierLink)}</a> : null}
+                        <Input value={line.supplierLink} type="text" disabled={!editable} required={!linkValid} placeholder="https://detail.1688.com/offer/... 또는 https://item.taobao.com/item.htm?id=..." onChange={(value) => updateModelSupplierLink(line, value)} mono />
+                        {linkValid ? <a href={expand1688ProductNumber(line.supplierLink)} target="_blank" rel="noreferrer" className="shrink-0 rounded-lg border border-emerald-300 bg-white px-2.5 py-2 font-black text-emerald-800 hover:bg-emerald-50">{supplierLinkLabel(line.supplierLink)}</a> : null}
                       </div>
+                      <SupplierPurchaseNotice value={line.supplierLink} />
                       <span className="mt-1 block text-[10px] font-bold text-indigo-700">같은 모델의 모든 B-code에 적용 · 저장 시 상품출시 발주용 링크에 반영</span>
                     </td>
                     <td className="px-2 py-2 text-right" style={stickyCellStyle(3, freezeThrough)}>

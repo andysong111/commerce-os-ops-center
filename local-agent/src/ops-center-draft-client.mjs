@@ -89,6 +89,13 @@ export function createOpsCenterDraftClient(config, dependencies = {}) {
     return body.draft;
   }
 
+  async function assertPurchaseOffersAllowed(draftId, offerIds) {
+    const body = await requestDraft(draftId, "POST", JSON.stringify({ offerIds }), "/supplier-check");
+    if (body.externalOrderExecuted !== false || JSON.stringify(body.offerIds) !== JSON.stringify(offerIds)) {
+      fail("SUPPLIER_POLICY_RECEIPT_INVALID", "주문불가 검사 결과와 장바구니 상품번호가 다릅니다.");
+    }
+  }
+
   async function load1688PaymentContext(draftId) {
     const url = `${origin}/api/china-order-manager/payment-evidence?draftId=${encodeURIComponent(draftId)}`;
     const headers = requestHeaders(config, draftId);
@@ -143,5 +150,5 @@ export function createOpsCenterDraftClient(config, dependencies = {}) {
     return verified;
   }
 
-  return { loadDraft, load1688PaymentContext, saveDraftLines, saveAndVerifyDraftLines, syncPurchaseMetadata };
+  return { loadDraft, assertPurchaseOffersAllowed, load1688PaymentContext, saveDraftLines, saveAndVerifyDraftLines, syncPurchaseMetadata };
 }

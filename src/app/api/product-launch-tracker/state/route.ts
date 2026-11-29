@@ -1,3 +1,5 @@
+import { assertChangedLaunchLinks } from "@/lib/supplierPurchaseGuard";
+import { policyErrorResponse } from "@/lib/supplierPurchaseRegistry";
 import { NextRequest } from "next/server";
 import { SHOPLING_CATEGORY_ENGINE_VERSION } from "@/lib/shoplingCategoryLearning";
 import { createSupabaseAdminHeaders } from "@/lib/supabase/admin";
@@ -155,6 +157,7 @@ export async function PUT(request: NextRequest) {
     const state = prepareStateForStorage(
       tagFreshCategoryEngineVersions(normalized, existing),
     );
+    await assertChangedLaunchLinks(existing?.items, state.items);
     const saved = (await writeProductLaunchState(
       config.value,
       identity.value,
@@ -176,6 +179,8 @@ export async function PUT(request: NextRequest) {
       normalizedSynced,
     });
   } catch (error) {
+    const denied = policyErrorResponse(error);
+    if (denied) return denied;
     return Response.json(
       {
         ok: false,
@@ -282,6 +287,7 @@ async function mergePartialStateWithRetry(
     const state = prepareStateForStorage(
       tagFreshCategoryEngineVersions(merged, existing),
     );
+    await assertChangedLaunchLinks(existing.items, state.items);
     const previousUpdatedAt = nullableText(existingRow?.updated_at);
     if (!previousUpdatedAt) {
       const saved = (await writeProductLaunchState(

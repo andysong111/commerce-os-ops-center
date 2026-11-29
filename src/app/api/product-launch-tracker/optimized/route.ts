@@ -1,3 +1,5 @@
+import { assertChangedLaunchLinks } from "@/lib/supplierPurchaseGuard";
+import { policyErrorResponse } from "@/lib/supplierPurchaseRegistry";
 import { NextRequest } from "next/server";
 import { readChinaLinkUsage } from "../../../../../public/product-launch-tracker-app/lib/china-product-links.mjs";
 import { createSupabaseAdminHeaders } from "@/lib/supabase/admin";
@@ -257,6 +259,8 @@ export async function PATCH(request: NextRequest) {
     );
     return Response.json({ ok: true, ...result });
   } catch (error) {
+    const denied = policyErrorResponse(error);
+    if (denied) return denied;
     const message =
       error instanceof DOMException && error.name === "AbortError"
         ? "진행관리 저장소 응답 제한시간을 초과했습니다. 잠시 후 다시 시도하세요."
@@ -578,6 +582,7 @@ async function mutateStateWithRetry(
       row.state_payload as ProductLaunchTrackerState,
       input,
     );
+    await assertChangedLaunchLinks(row.state_payload.items, mutation.state.items);
     const persistedState = withProductLaunchListSnapshot(mutation.state);
     const bulkPatches = isRecord(input) && input.operation === "bulk_patch_items" &&
       Array.isArray(input.patches) ? input.patches.filter(isRecord) : [];

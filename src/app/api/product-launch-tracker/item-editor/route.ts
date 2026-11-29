@@ -1,3 +1,5 @@
+import { assertChangedLaunchLinks } from "@/lib/supplierPurchaseGuard";
+import { policyErrorResponse } from "@/lib/supplierPurchaseRegistry";
 import { after, NextRequest } from "next/server";
 import { createSupabaseAdminHeaders } from "@/lib/supabase/admin";
 import {
@@ -185,6 +187,7 @@ export async function PATCH(request: NextRequest) {
       : null;
     if (!isRecord(next)) throw new Error("저장할 상품 데이터를 만들지 못했습니다.");
 
+    await assertChangedLaunchLinks([current], [next]);
     const afterSummary = summarizeProductLaunchTrackerItem(next);
     const bCodeChange = detectExistingBCodeChange(asRecord(current), next);
     await applyCanonicalBCodeChange(inputRecord, bCodeChange);
@@ -225,6 +228,8 @@ export async function PATCH(request: NextRequest) {
       canonicalBCodeChanged: Boolean(bCodeChange),
     });
   } catch (error) {
+    const denied = policyErrorResponse(error);
+    if (denied) return denied;
     return Response.json(
       {
         ok: false,

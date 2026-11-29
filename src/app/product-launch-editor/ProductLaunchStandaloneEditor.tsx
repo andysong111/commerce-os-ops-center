@@ -1,6 +1,8 @@
 "use client";
 
+import { SupplierPurchaseNotice } from "@/components/SupplierPurchaseNotice";
 import Link from "next/link";
+import { requestLaunchEditorJson } from "@/lib/productLaunchEditorRequest";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   MAX_CHINA_PRODUCT_LINKS,
@@ -9,6 +11,7 @@ import {
   normalizeChinaLinkUsage,
   readChinaLinkUsage,
   setChinaLinkUsageInput,
+  replaceWithPurchaseAlternate,
   type ChinaLinkUsage,
 } from "../../../public/product-launch-tracker-app/lib/china-product-links.mjs";
 import {
@@ -24,8 +27,6 @@ import {
 } from "@/lib/seoRequiredKeywords";
 
 const ITEM_API = "/api/product-launch-tracker/normalized-optimized";
-const TRANSIENT_STATUSES = new Set([409, 408, 425, 429, 502, 503, 504]);
-const RETRY_DELAYS_MS = [0, 300, 900];
 const OPTION_BARCODE_PATTERN = /^\d{12}$/;
 const B_CODE_PATTERN = /^B[A-Z]{2}\d+-\d+$/;
 
@@ -176,47 +177,6 @@ function splitLines(value: string, limit: number) {
     .slice(0, limit);
 }
 
-async function sleep(ms: number) {
-  await new Promise((resolve) => window.setTimeout(resolve, ms));
-}
-
-async function requestJson<T extends UnknownRecord>(
-  url: string,
-  init: RequestInit = {},
-  retryable = true,
-): Promise<T> {
-  let lastError: unknown = null;
-  for (let attempt = 0; attempt < RETRY_DELAYS_MS.length; attempt += 1) {
-    if (RETRY_DELAYS_MS[attempt]) await sleep(RETRY_DELAYS_MS[attempt]);
-    try {
-      const response = await fetch(url, {
-        ...init,
-        credentials: "same-origin",
-        cache: "no-store",
-        headers: {
-          Accept: "application/json",
-          ...(init.body ? { "Content-Type": "application/json" } : {}),
-          ...(init.headers ?? {}),
-        },
-      });
-      const body = (await response.json().catch(() => ({}))) as T;
-      if (response.ok && body.ok === true) return body;
-      const message = text(body.message) || text(body.error) || `HTTP ${response.status}`;
-      if (!retryable || !TRANSIENT_STATUSES.has(response.status) || attempt === RETRY_DELAYS_MS.length - 1) {
-        throw new Error(message);
-      }
-      lastError = new Error(message);
-    } catch (error) {
-      lastError = error;
-      const isNetwork = error instanceof TypeError;
-      if (!retryable || (!isNetwork && !(error instanceof Error)) || attempt === RETRY_DELAYS_MS.length - 1) {
-        throw error;
-      }
-    }
-  }
-  throw lastError instanceof Error ? lastError : new Error("요청에 실패했습니다.");
-}
-
 function optionMatches(left: OrderOption, right: OrderOption, index: number, options: OrderOption[]) {
   return (
     options.find((entry) => left.id && entry.id === left.id) ||
@@ -328,7 +288,7 @@ const CHINA_LINK_STYLES = {
 } as const;
 
 function ChinaLinkField({
-  role, label, value, onChange, disabled, placeholder, inputRef,
+  role, label, value, onChange, disabled, placeholder, inputRef, onPromote,
 }: {
   role: keyof typeof CHINA_LINK_STYLES;
   label: string;
@@ -336,10 +296,12 @@ function ChinaLinkField({
   onChange: (value: string) => void;
   disabled?: boolean;
   placeholder?: string;
+  onPromote?: () => void;
   inputRef?: (input: HTMLInputElement | null) => void;
 }) {
   const style = CHINA_LINK_STYLES[role];
   return (
+    <div data-supplier-field>
     <label className="grid gap-1.5">
       <span className={`flex items-center gap-2 text-sm font-extrabold ${style.label}`}>
         <span aria-hidden="true">{style.icon}</span>
@@ -357,6 +319,9 @@ function ChinaLinkField({
         className={`min-w-0 w-full rounded-lg border bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 focus-visible:outline-none focus-visible:ring-2 disabled:bg-slate-100 disabled:text-slate-600 ${style.input}`}
       />
     </label>
+    {role !== "detail" && !disabled && <SupplierPurchaseNotice value={value} />}
+    {onPromote && value.trim() && <button className="text-sm font-bold text-amber-900 underline" type="button" onClick={onPromote}>이 후보로 발주 링크 교체</button>}
+    </div>
   );
 }
 
@@ -371,6 +336,7 @@ function ChinaLinkFields({ value, onChange }: {
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
       <h2 className="font-black">중국 상품링크</h2>
+      <a className="text-sm text-blue-700 underline" href="/supplier-guard" target="_blank" rel="noreferrer">1688 주문불가 관리</a>
       <p className="mt-1 text-xs text-slate-500">발주와 상세페이지 제작에 같은 링크를 쓰려면 공통 사용 링크에 입력하세요.</p>
       <div className="mt-4 grid gap-3">
         <div className={`space-y-2 rounded-xl border p-3 ${CHINA_LINK_STYLES.common.panel}`}>
@@ -386,6 +352,7 @@ function ChinaLinkFields({ value, onChange }: {
           {value.purchaseAlternates.map((url, index) => (
             <ChinaLinkField
               key={index}
+              onPromote={() => onChange(replaceWithPurchaseAlternate(value, index))}
               role="purchase"
               label={`발주용 링크 ${index + 2}순위`}
               value={url}
@@ -472,7 +439,7 @@ export default function ProductLaunchStandaloneEditor({ itemId }: { itemId: stri
     setError("");
     try {
       const params = new URLSearchParams({ mode: "item", id: itemId });
-      const body = await requestJson<{ ok?: boolean; item?: unknown }>(`${ITEM_API}?${params.toString()}`);
+      const body = await requestLaunchEditorJson<{ ok?: boolean; item?: unknown }>(`${ITEM_API}?${params.toString()}`);
       const next = normalizeItem(body.item);
       if (!next.id) throw new Error("상품을 불러오지 못했습니다.");
       setItem(next);
@@ -600,7 +567,7 @@ export default function ProductLaunchStandaloneEditor({ itemId }: { itemId: stri
     };
 
     try {
-      await requestJson<{ ok?: boolean }>(ITEM_API, {
+      await requestLaunchEditorJson<{ ok?: boolean }>(ITEM_API, {
         method: "PATCH",
         body: JSON.stringify({
           operation: "patch_item",
@@ -622,7 +589,7 @@ export default function ProductLaunchStandaloneEditor({ itemId }: { itemId: stri
       });
 
       const params = new URLSearchParams({ mode: "item", id: item.id });
-      const verifyBody = await requestJson<{ ok?: boolean; item?: unknown }>(`${ITEM_API}?${params.toString()}`);
+      const verifyBody = await requestLaunchEditorJson<{ ok?: boolean; item?: unknown }>(`${ITEM_API}?${params.toString()}`);
       const saved = normalizeItem(verifyBody.item);
       verifySaved(form, expectedOptions, saved);
       setItem(saved);

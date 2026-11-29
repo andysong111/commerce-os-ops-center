@@ -1,3 +1,6 @@
+import { expand1688ProductNumber } from "../../../../../public/product-launch-tracker-app/lib/supplier-identity.mjs";
+import { assertPurchaseLinksAllowed } from "@/lib/supplierPurchaseGuard";
+import { policyErrorResponse } from "@/lib/supplierPurchaseRegistry";
 import { isSameOriginOpsRequest } from "@/lib/opsLoginBypass";
 import { registerManualSourcingProduct } from "@/lib/sourcingManualProductIntake";
 
@@ -14,12 +17,16 @@ export async function POST(request: Request) {
   }
   try {
     const body = await request.json().catch(() => ({}));
-    const result = await registerManualSourcingProduct(body);
+    const sourceUrl = expand1688ProductNumber(body?.sourceUrl);
+    await assertPurchaseLinksAllowed([sourceUrl]);
+    const result = await registerManualSourcingProduct({ ...body, sourceUrl });
     return Response.json(result, {
       status: result.duplicate ? 200 : 201,
       headers: { "cache-control": "no-store" },
     });
   } catch (error) {
+    const denied = policyErrorResponse(error);
+    if (denied) return denied;
     const raw = error instanceof Error ? error.message : "MANUAL_PRODUCT_REGISTRATION_FAILED";
     const code = raw.split(":", 1)[0] || "MANUAL_PRODUCT_REGISTRATION_FAILED";
     const timeout = code === "MANUAL_PRODUCT_ENGINE_TIMEOUT";
