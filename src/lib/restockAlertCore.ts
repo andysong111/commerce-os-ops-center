@@ -127,6 +127,17 @@ function marketLink(raw: string) {
     invalid("공유 가능한 HTTPS 상품 링크를 입력해 주세요.");
   return u.href;
 }
+export function restockDraftBody(value: unknown) {
+  const body = limited(value, 450, true);
+  if (/저렴|최저가|할인|쿠폰|특가|더\s*싸|더\s*낮은\s*가격|\(광고\)/.test(body))
+    invalid("가격 비교 문구는 원구매처의 가격 추천 항목에서 설정해 주세요.");
+  if (/https?:\/\/|\{(?!상품\})/.test(body))
+    invalid(
+      "상품 링크는 전용 입력칸에 넣어 주세요. 초안에서 {상품}을 사용할 수 있습니다.",
+    );
+  if (!body) invalid("저장할 문자 초안을 입력해 주세요.");
+  return body;
+}
 export function parseRestock(input: Record<string, unknown>, now = new Date()) {
   const barcode = normalizeShoplingBcode(input.barcode);
   if (!/^B[A-Z]{1,2}\d+-\d+$/.test(barcode))
@@ -143,13 +154,7 @@ export function parseRestock(input: Record<string, unknown>, now = new Date()) {
     invalid("상품번호로 안내하려면 마켓명도 입력해 주세요.");
   if (marketName && !marketItem && !marketUrl)
     invalid("원구매처 상품번호 또는 링크를 입력해 주세요.");
-  const body = limited(input.body || restockTemplate, 450, true);
-  if (/저렴|최저가|할인|쿠폰|특가|더\s*싸|더\s*낮은\s*가격|\(광고\)/.test(body))
-    invalid("가격 비교 문구는 원구매처의 가격 추천 항목에서 설정해 주세요.");
-  if (/https?:\/\/|\{(?!상품\})/.test(body))
-    invalid(
-      "상품 링크는 전용 입력칸에 넣어 주세요. 초안에서 {상품}을 사용할 수 있습니다.",
-    );
+  const body = restockDraftBody(input.body || restockTemplate);
   const promotion = input.promotion === true;
   const ownPrice = Number(input.ownPrice || 0),
     marketPrice = Number(input.marketPrice || 0);
