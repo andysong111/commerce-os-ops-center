@@ -39,7 +39,7 @@ test("wide draft table exposes synchronized top and bottom horizontal scrolling"
 
 test("supplier link and China option are editable inline and included in save payload", () => {
   assert.match(workspace, /updateModelSupplierLink/);
-  assert.match(workspace, /supplierLink: line\.supplierLink/);
+  assert.match(workspace, /supplierLink: expand1688ProductNumber\(line\.supplierLink\)/);
   assert.match(workspace, /chinaOption: line\.chinaOption/);
   assert.match(workspace, /상품출시 발주용 링크에 반영/);
   assert.match(workspace, /해당 B-code로 상품출시·상품마스터에 역저장/);
@@ -57,7 +57,7 @@ test("purchase metadata endpoint locks input to the current draft and uses same-
 });
 
 test("batch reverse sync updates product launch and the Product Master latest ledger without ordering", () => {
-  assert.match(writer, /buildPurchaseChinaLinkPatch\(item, modelLink\)/);
+  assert.match(writer, /buildPurchaseChinaLinkPatch\(item, modelLink, allowAlternate\)/);
   assert.match(writer, /orderOptions/);
   assert.match(writer, /chinaOption/);
   assert.match(writer, /conditionalWriteProductLaunchState/);

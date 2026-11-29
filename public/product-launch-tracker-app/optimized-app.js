@@ -1,3 +1,4 @@
+import "./lib/supplier-notice.mjs";
 import {
   buildShoplingPreview,
   DEFAULT_POLICY,
@@ -18,6 +19,7 @@ import {
   normalizeChinaProductUrl,
   readChinaLinkUsage,
   setChinaLinkUsageInput,
+  replaceWithPurchaseAlternate,
 } from "./lib/china-product-links.mjs";
 import {
   availableProductLaunchPriorityBatches,
@@ -1265,6 +1267,7 @@ function ensureChinaProductLinksSection() {
     <div class="section-title-row">
       <div>
         <h3>중국 상품링크</h3>
+        <a href="/supplier-guard" target="_blank" rel="noopener">1688 주문불가 관리</a>
         <p>한 링크를 발주와 상세페이지 제작에 함께 쓰려면 공통 사용 링크에 입력하세요.</p>
       </div>
       <span id="optimized-china-product-links-status" class="optimized-china-link-status"></span>
@@ -1277,10 +1280,12 @@ function ensureChinaProductLinksSection() {
 
 function chinaProductLinkRow(role, icon, label, value) {
   return `
-    <div class="optimized-china-link-row">
+    <div class="optimized-china-link-row" data-supplier-field>
       <label class="optimized-china-link-number" for="china-link-${role}"><span aria-hidden="true">${icon}</span> ${label}</label>
       <input class="optimized-china-link-input" id="china-link-${role}" data-china-link-input="${role}" type="text" inputmode="url" autocomplete="off" placeholder="https://detail.1688.com/offer/..." value="${escapeAttribute(value)}" />
       <button class="optimized-china-link-action" type="button" data-china-link-action="open" aria-label="${label} 열기">열기</button>
+      ${role.startsWith("alternate-") ? '<button type="button" class="optimized-china-link-action" data-china-link-action="promote">이 후보로 발주 링크 교체</button>' : ""}
+      ${role !== "detailPageUrl" ? '<supplier-purchase-notice></supplier-purchase-notice>' : ""}
     </div>
   `;
 }
@@ -1337,6 +1342,14 @@ function handleChinaLinkAction(event) {
     } catch (error) {
       setChinaLinkStatus(error instanceof Error ? error.message : "링크를 열지 못했습니다.", "error");
     }
+  } else if (button.dataset.chinaLinkAction === "promote") {
+    const role = button.closest("[data-supplier-field]")?.querySelector("input")?.dataset.chinaLinkInput;
+    const usage = readChinaProductLinkInputs();
+    const next = replaceWithPurchaseAlternate(usage, Number(role?.split("-")[1]));
+    if (next !== usage) {
+      renderChinaProductLinks(next);
+      setChinaLinkStatus("후보를 1순위로 선택했습니다. 중국 주문 옵션을 확인하고 저장하세요.", "dirty");
+    }
   } else if (button.dataset.chinaLinkAction === "common") {
     chinaLinkInput("purchaseUrl").value = "";
     chinaLinkInput("detailPageUrl").value = "";
@@ -1388,7 +1401,10 @@ function syncChinaLinkControls() {
     : "발주용 링크 후순위 추가";
   for (const row of scope.querySelectorAll(".optimized-china-link-row")) {
     const input = row.querySelector("input");
-    row.querySelector("button").disabled = input.disabled || !input.value.trim();
+    row.querySelectorAll("button").forEach((button) => { button.disabled = input.disabled || !input.value.trim(); });
+    const notice = row.querySelector("supplier-purchase-notice");
+    const checkedValue = input.disabled ? "" : input.value;
+    if (notice && notice.getAttribute("link") !== checkedValue) notice.setAttribute("link", checkedValue);
   }
 }
 

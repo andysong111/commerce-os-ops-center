@@ -1,3 +1,6 @@
+import { expand1688ProductNumber } from "../../public/product-launch-tracker-app/lib/supplier-identity.mjs";
+import { readChinaLinkUsage, readChinaPurchaseLink } from "../../public/product-launch-tracker-app/lib/china-product-links.mjs";
+import { preparePurchaseMetadataLinks } from "@/lib/supplierPurchaseGuard";
 import {
   applyProductLaunchTrackerMutation,
   buildProductLaunchTrackerIndex,
@@ -42,7 +45,7 @@ function normalizeBarcode(value: unknown) {
 }
 
 function normalizeSupplierLink(value: unknown) {
-  const candidate = text(value);
+  const candidate = expand1688ProductNumber(text(value));
   if (!candidate) return "";
   if (candidate.length > 4_000) {
     throw new Error("PRODUCT_LAUNCH_SUPPLIER_LINK_TOO_LONG");
@@ -113,6 +116,9 @@ export async function syncDraftPurchaseMetadataToProductLaunch(input: {
       throw new Error("PRODUCT_LAUNCH_STATE_REQUIRED");
     }
 
+    const oldCandidates = buildProductLaunchTrackerIndex(state).items.filter((item) => grouped.has(normalizeModelNumber(item.modelNumber)))
+      .flatMap((item) => [readChinaPurchaseLink(item), ...readChinaLinkUsage(item).purchaseAlternates]);
+    const allowAlternate = await preparePurchaseMetadataLinks(lines.map((row) => row.supplierLink), oldCandidates);
     let nextState = state;
     const changedIds: string[] = [];
     const warnings: string[] = [];
@@ -155,7 +161,7 @@ export async function syncDraftPurchaseMetadataToProductLaunch(input: {
       const modelLink = [...new Set(rows.map((row) => row.supplierLink).filter(Boolean))][0] ?? "";
       const patch: R = { orderOptions };
       if (modelLink) {
-        Object.assign(patch, buildPurchaseChinaLinkPatch(item, modelLink));
+        Object.assign(patch, buildPurchaseChinaLinkPatch(item, modelLink, allowAlternate));
         syncedLinks += 1;
       }
       const savedAt = new Date().toISOString();

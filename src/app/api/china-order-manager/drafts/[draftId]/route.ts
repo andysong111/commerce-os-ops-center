@@ -1,3 +1,5 @@
+import { assertPurchaseLinksAllowed } from "@/lib/supplierPurchaseGuard";
+import { policyErrorResponse } from "@/lib/supplierPurchaseRegistry";
 import {
   loadInternalChinaDraftWithQuantityOverrides,
   recordOrderedQuantityOverrideCorrections,
@@ -36,6 +38,8 @@ function unauthorized() {
 }
 
 function errorResponse(error: unknown) {
+  const denied = policyErrorResponse(error);
+  if (denied) return denied;
   const raw =
     error instanceof Error ? error.message : "INTERNAL_CHINA_DRAFT_FAILED";
   const code = raw.split(":", 1)[0] || "INTERNAL_CHINA_DRAFT_FAILED";
@@ -105,6 +109,13 @@ async function assertDraftPurchaseCycleOpen(draftId: string) {
   return draft;
 }
 
+// Existing desktop agents read the draft (or its stored fallback) before beginning a purchase.
+// The editor remains readable so an operator can replace a newly blocked supplier.
+async function checkDraftForPurchase(draft: { status: string; lines: { quantity: number; supplierLink: string }[] }, request: Request) {
+  if (draft.status !== "DRAFT" || new URL(request.url).searchParams.get("purpose") === "edit") return;
+  await assertPurchaseLinksAllowed(draft.lines.filter((line) => line.quantity > 0).map((line) => line.supplierLink));
+}
+
 export async function GET(request: Request, context: RouteContext) {
   if (!isSameOriginOpsRequest(request)) return unauthorized();
   const { draftId } = await context.params;
@@ -114,6 +125,7 @@ export async function GET(request: Request, context: RouteContext) {
       const storedDraft =
         await loadStoredInternalChinaPurchaseDraftForCost(decodedDraftId);
       if (!storedDraft) throw new Error("INTERNAL_CHINA_DRAFT_NOT_FOUND");
+      await checkDraftForPurchase(storedDraft, request);
       return Response.json(
         {
           ok: true,
@@ -128,6 +140,7 @@ export async function GET(request: Request, context: RouteContext) {
       decodedDraftId,
     );
     const draft = await loadInternalChinaDraftWithQuantityOverrides(base);
+    await checkDraftForPurchase(draft, request);
     return Response.json(
       { ok: true, draft, externalOrderExecuted: false },
       { headers: { "cache-control": "no-store" } },

@@ -1,5 +1,7 @@
 "use client";
 
+import { SupplierPurchaseNotice } from "@/components/SupplierPurchaseNotice";
+
 import { useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { parseCandidateImportText } from "@/lib/sourcingCandidateImport";
@@ -350,11 +352,11 @@ function ResultCard({ card, status, onStatus }: { card: RecommendationCard | nul
         <Metric label="예상 마진율" value={hasPrice ? `${percentFormatter.format(card.estimatedMarginRate * 100)}%` : "계산 보류"} />
       </div>
 
-      <LinkBlock title="1순위 1688 링크" url={card.primary?.candidate.url} />
+      <LinkBlock title="1순위 1688 링크" url={card.primary?.candidate.url} name={card.primary?.candidate.shopName} />
       <div className="mt-4">
         <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">백업 링크</h3>
         <div className="mt-2 space-y-2">
-          {card.backups.length ? card.backups.map((backup, index) => <LinkBlock key={backup.candidate.id} title={`백업 ${index + 1}`} url={backup.candidate.url} compact />) : <p className="text-sm text-slate-500">백업 후보가 없습니다.</p>}
+          {card.backups.length ? card.backups.map((backup, index) => <LinkBlock key={backup.candidate.id} title={`백업 ${index + 1}`} url={backup.candidate.url} name={backup.candidate.shopName} compact />) : <p className="text-sm text-slate-500">백업 후보가 없습니다.</p>}
         </div>
       </div>
 
@@ -383,8 +385,8 @@ function Badge({ children, tone = "blue" }: { children: ReactNode; tone?: "blue"
   return <span className={`rounded-full px-3 py-1 text-xs font-bold ${className}`}>{children}</span>;
 }
 
-function LinkBlock({ title, url, compact = false }: { title: string; url?: string; compact?: boolean }) {
-  return <div className={compact ? "rounded-xl bg-slate-50 p-3" : "mt-5 rounded-2xl bg-blue-50 p-4"}><p className="text-xs font-bold text-slate-500">{title}</p>{url ? <a href={url} target="_blank" rel="noreferrer" className="mt-1 block truncate text-sm font-bold text-blue-700 hover:underline">{url}</a> : <p className="mt-1 text-sm text-slate-500">추천 링크가 없습니다.</p>}</div>;
+function LinkBlock({ title, url, name, compact = false }: { title: string; url?: string; name?: string; compact?: boolean }) {
+  return <div className={compact ? "rounded-xl bg-slate-50 p-3" : "mt-5 rounded-2xl bg-blue-50 p-4"}><p className="text-xs font-bold text-slate-500">{title}</p>{url ? <a href={url} target="_blank" rel="noreferrer" className="mt-1 block truncate text-sm font-bold text-blue-700 hover:underline">{url}</a> : <p className="mt-1 text-sm text-slate-500">추천 링크가 없습니다.</p>}{url && <SupplierPurchaseNotice value={url} name={name} />}</div>;
 }
 
 function List({ title, items }: { title: string; items: string[] }) {

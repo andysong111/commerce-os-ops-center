@@ -51,11 +51,15 @@ class SupabaseRestQuery implements PromiseLike<AdminResult> {
   private requestBody: WriteBody | null = null;
   private resolution: "merge-duplicates" | "ignore-duplicates" | null = null;
 
-  constructor(
-    private readonly baseUrl: string,
-    private readonly secretKey: string,
-    private readonly table: string,
-  ) {}
+  private readonly baseUrl: string;
+  private readonly secretKey: string;
+  private readonly table: string;
+
+  constructor(baseUrl: string, secretKey: string, table: string) {
+    this.baseUrl = baseUrl;
+    this.secretKey = secretKey;
+    this.table = table;
+  }
 
   select(columns = "*", options: SelectOptions = {}) {
     this.params.set("select", columns);

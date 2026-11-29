@@ -1,3 +1,5 @@
+import { expand1688ProductNumber } from "../../public/product-launch-tracker-app/lib/supplier-identity.mjs";
+import { assertPurchaseLinksAllowed } from "@/lib/supplierPurchaseGuard";
 import { createHash } from "node:crypto";
 import { internalChinaOrderEvidenceIssues } from "@/lib/internalChinaOrderEvidence";
 import { PURCHASE_DRAFT_EXECUTION_LINE_LIMIT } from "@/lib/purchaseDraftLimits";
@@ -191,7 +193,7 @@ function normalizedModelNo(value: unknown, fallback: string) {
 }
 
 function normalizeSupplierLink(value: unknown) {
-  const candidate = text(value);
+  const candidate = expand1688ProductNumber(text(value));
   if (!candidate) return "";
   if (candidate.length > 4000) {
     throw new Error("중국 주문링크는 4,000자 이하로 입력하세요.");
@@ -824,6 +826,7 @@ export async function saveInternalChinaPurchaseDraft(
     throw new Error("INTERNAL_CHINA_DRAFT_ALREADY_ORDERED");
   }
   const next = mergeInput(current, input);
+  await assertPurchaseLinksAllowed(next.lines.filter((line) => line.quantity > 0).map((line) => line.supplierLink));
   const stored = await storePrepSnapshot(next);
   return { ...next, savedAt: stored.savedAt };
 }

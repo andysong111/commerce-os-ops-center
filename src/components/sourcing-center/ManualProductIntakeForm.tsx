@@ -1,5 +1,7 @@
 "use client";
 
+import { SupplierPurchaseNotice } from "@/components/SupplierPurchaseNotice";
+import { expand1688ProductNumber } from "../../../public/product-launch-tracker-app/lib/supplier-identity.mjs";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
@@ -373,7 +375,7 @@ export function ManualProductIntakeForm({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const submitted = products.map((product) => ({ ...product, variants: product.variants.map((variant) => ({ ...variant })), error: "" }));
+    const submitted = products.map((product) => ({ ...product, sourceUrl: expand1688ProductNumber(product.sourceUrl), variants: product.variants.map((variant) => ({ ...variant })), error: "" }));
     const validated = submitted.map((product) => {
       const keys = product.variants.map((variant) => normalizeOption(variant.chinaOption || variant.saleOption));
       return new Set(keys).size !== keys.length
@@ -503,7 +505,8 @@ export function ManualProductIntakeForm({
               {products.length > 1 ? <button type="button" onClick={() => removeProduct(product.id)} className="text-xs font-bold text-slate-600 underline hover:text-rose-700">상품 삭제</button> : null}
             </div>
             <div className={`mt-3 grid gap-4 ${embedded ? "md:grid-cols-2" : "lg:grid-cols-2"}`}>
-              <label className="text-sm font-bold text-slate-900">1688 상품 링크<input data-manual-source-url value={product.sourceUrl} onChange={(event) => updateProduct(product.id, "sourceUrl", event.target.value)} type="url" required placeholder="https://detail.1688.com/offer/...html" className="mt-2 block min-h-11 w-full rounded-lg border border-slate-300 px-3 py-2" /></label>
+              <div data-supplier-field><label className="block text-sm font-bold text-slate-900">1688 상품 링크 또는 번호<input data-manual-source-url value={product.sourceUrl} onChange={(event) => updateProduct(product.id, "sourceUrl", event.target.value)} type="text" inputMode="url" required placeholder="https://detail.1688.com/offer/...html" className="mt-2 block min-h-11 w-full rounded-lg border border-slate-300 px-3 py-2" /></label>
+              <SupplierPurchaseNotice value={product.sourceUrl} name={product.supplierName} /></div>
               <label className="text-sm font-bold text-slate-900">상품명·모델명<input value={product.productName} onChange={(event) => updateProduct(product.id, "productName", event.target.value)} required maxLength={240} placeholder="예: 접이식 주방 수납선반" className="mt-2 block min-h-11 w-full rounded-lg border border-slate-300 px-3 py-2" /></label>
               <label className="text-sm font-bold text-slate-900">공급업체명 <span className="font-normal text-slate-500">(선택)</span><input value={product.supplierName} onChange={(event) => updateProduct(product.id, "supplierName", event.target.value)} maxLength={200} className="mt-2 block min-h-11 w-full rounded-lg border border-slate-300 px-3 py-2" /></label>
             </div>

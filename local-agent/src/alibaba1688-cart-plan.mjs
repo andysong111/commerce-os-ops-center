@@ -1,3 +1,5 @@
+import { supplierIdentity } from "../../public/product-launch-tracker-app/lib/supplier-identity.mjs";
+
 const DRAFT_ID = /^fast-purchase-draft:[a-f0-9]{20}$/;
 const BARCODE = /^[A-Z]{3}\d+-\d+$/;
 
@@ -38,20 +40,11 @@ export function split1688OptionNames(value) {
 }
 
 export function parse1688OfferLink(value) {
-  const source = text(value);
-  let parsed;
-  try {
-    parsed = new URL(source);
-  } catch {
-    return null;
-  }
-  if (parsed.protocol !== "https:" || !/(^|\.)1688\.com$/i.test(parsed.hostname)) return null;
-  const match = parsed.pathname.match(/\/offer\/(\d+)\.html/i);
-  if (!match) return null;
-  return {
-    offerId: match[1],
-    url: `https://detail.1688.com/offer/${match[1]}.html`,
-  };
+  const source = String(value ?? "").trim();
+  if (/^http:/i.test(source)) return null;
+  const { kind, key } = supplierIdentity(source);
+  if (kind !== "offer") return null;
+  return { offerId: key, url: `https://detail.1688.com/offer/${key}.html` };
 }
 
 export function parseTaobaoItemLink(value) {
