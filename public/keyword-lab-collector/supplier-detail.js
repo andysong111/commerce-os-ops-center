@@ -3,7 +3,7 @@
   const readType = "COMMERCE_OS_READ_OFFER_SELLER";
   const recommendation = '[class*="recommend" i],[id*="recommend" i],[data-module*="recommend" i],[aria-label*="推荐"],[class*="advertis" i]';
   const nameSelector = '[class*="company-name" i],[class*="companyName" i],[class*="shop-name" i],[class*="shopName" i],[class*="seller-name" i],[class*="sellerName" i]';
-  const metrics = ["店铺回头率", "店铺服务分", "综合履约率", "店铺好评率"];
+  const metrics = ["店铺回头率", "店铺服务分", "综合履约率", "店铺好评率", "品质达标率"];
   const controls = /^(关注|已关注|客服)$/u;
   const nameEnding = /(?:公司|商行|经销处|工作室|贸易部|经营部|制品厂|加工厂|玩具厂|工厂|旗舰店|专营店)$/u;
   const visible = (el) => !el.closest('[hidden],[inert],[aria-hidden="true"]') &&
@@ -11,11 +11,12 @@
   const clean = (value) => String(value || "").trim().replace(/\s+/gu, " ");
   const eligibleName = (value) => value.length >= 2 && value.length <= 100 && !/^(?:关注|已关注|客服|商品|店铺|首页|进店|进入店铺|店铺首页|全部商品|查看全部商品)$/u.test(value);
 
-  function shopHost(anchor) {
+  const hostModule = import(chrome.runtime.getURL("supplier-shop.mjs"));
+
+  function shopHost(anchor, sellerStoreHost) {
     try {
       const url = new URL(anchor.href);
-      return /^(?:https?:)$/.test(url.protocol) && !url.username && !url.password && !url.port &&
-        /^shop\d+\.1688\.com$/.test(url.hostname) ? url.hostname : "";
+      return sellerStoreHost(url);
     } catch { return ""; }
   }
 
@@ -34,7 +35,7 @@
     return null;
   }
 
-  function inspect(offerId) {
+  function inspect(offerId, sellerStoreHost) {
     const page = new URL(location.href);
     const pathId = page.pathname.match(/^\/offer\/(\d{6,20})\.html\/?$/)?.[1];
     const unknown = { status: "unknown" };
@@ -55,8 +56,9 @@
     if (!purchaseControl || cards.size !== 1) return unknown;
     const card = [...cards][0];
     const anchors = [...card.querySelectorAll("a[href]")].filter((el) => visible(el) && !el.closest(recommendation));
-    const shopLinks = anchors.filter((a) => shopHost(a));
-    if (new Set(shopLinks.map(shopHost)).size > 1) return unknown;
+    const storeOf = (anchor) => shopHost(anchor, sellerStoreHost);
+    const shopLinks = anchors.filter(storeOf);
+    if (new Set(shopLinks.map(storeOf)).size > 1) return unknown;
     const sellerLinks = shopLinks.filter((a) => a.closest(nameSelector) || a.querySelector(nameSelector) ||
       nameEnding.test(clean(a.innerText)) || /^(进店|进入店铺|店铺首页|全部商品|商品)$/u.test(clean(a.innerText)));
     const named = [...card.querySelectorAll(nameSelector), ...sellerLinks]
@@ -64,7 +66,7 @@
     const names = new Set(named.length ? named : card.innerText.split(/\n+/)
       .map(clean).filter((line) => eligibleName(line) && nameEnding.test(line)));
     if (names.size > 1) return unknown;
-    const shop = sellerLinks.length ? shopHost(sellerLinks[0]) : "";
+    const shop = sellerLinks.length ? storeOf(sellerLinks[0]) : "";
     const name = [...names][0] || "";
     if (!shop && !name) return unknown;
     return { status: shop ? "shop" : "name", offerId, detailUrl: page.origin + page.pathname, shop, name };
@@ -72,7 +74,7 @@
 
   chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
     if (msg?.type !== readType || !/^\d{6,20}$/.test(msg.offerId)) return false;
-    reply(inspect(msg.offerId));
-    return false;
+    hostModule.then(({ sellerStoreHost }) => reply(inspect(msg.offerId, sellerStoreHost))).catch(() => reply({ status: "unknown" }));
+    return true;
   });
 })();

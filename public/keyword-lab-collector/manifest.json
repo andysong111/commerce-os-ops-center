@@ -12,6 +12,9 @@
     "https://commerce-os-ops-center.vercel.app/*",
     "https://*.vercel.app/*"
   ],
+  "web_accessible_resources": [
+    { "resources": ["supplier-shop.mjs"], "matches": ["https://detail.1688.com/*"] }
+  ],
   "content_scripts": [
     {
       "matches": [

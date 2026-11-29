@@ -7,6 +7,7 @@ on:
       - 'public/product-launch-tracker-app/lib/supplier-*'
       - 'src/lib/supplierPurchaseRegistry.ts'
       - 'src/app/api/supplier-guard/**'
+      - 'src/app/api/keyword-engine-elon-lab/collector-zip/**'
       - 'tests/supplierSellerBrowser.py'
       - '.github/workflows/supplier-seller-lookup.yml'
   workflow_dispatch:

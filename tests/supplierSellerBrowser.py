@@ -1,6 +1,7 @@
 """Exercise the installed collector and the shared purchase input in Chromium. All HTTP is fulfilled locally."""
 import base64
 import hashlib
+import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import re
 import shutil
@@ -14,12 +15,12 @@ from urllib.parse import urlsplit
 from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
-EXT = ROOT / "public" / "keyword-lab-collector"
+EXT = Path(os.environ.get("SUPPLIER_TEST_EXTENSION") or ROOT / "public" / "keyword-lab-collector")
 LIB = ROOT / "public" / "product-launch-tracker-app" / "lib"
 OPS = "https://commerce-os-ops-center.vercel.app"
 DETAIL = "https://detail.1688.com"
 BLOCKED = "shop900000000001.1688.com"
-OTHER = "shop900000000002.1688.com"
+OTHER = "samplefactory.1688.com"
 SAME, SECOND, NORMAL, NAME, AMBIGUOUS, LOGIN, REPLACED, COLLAPSED = (str(910000005000 + i) for i in range(8))
 
 
@@ -113,6 +114,8 @@ def main():
         if url.scheme == "chrome-extension":
             return route.continue_()
         if url.hostname == urlsplit(OPS).hostname:
+            if url.path == "/keyword-lab-collector/supplier-shop.mjs":
+                return route.fulfill(content_type="text/javascript", body=(EXT / "supplier-shop.mjs").read_bytes())
             if url.path == "/test":
                 return route.fulfill(content_type="text/html; charset=utf-8", body=APP)
             if url.path.startswith("/lib/") and url.path.split("/")[-1] in (

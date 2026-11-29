@@ -62,6 +62,12 @@ export default function SupplierGuardManager({ initialOffer, initialShop, initia
   const filtered = (data?.registry.rules ?? []).filter((r) => (r.label + r.key + r.reason + r.note).toLowerCase().includes(search.trim().toLowerCase()));
   return <main className="mx-auto max-w-4xl space-y-4">
     <h1 className="text-2xl font-black">1688 주문불가 관리</h1>
+    <details className={card}>
+      <summary className="cursor-pointer text-sm font-bold">새 상품의 판매자 자동 확인 설정</summary>
+      <p className="text-sm">이 PC에서 한 번만 설치하면 상품 링크를 입력할 때 판매자를 확인합니다.</p>
+      <a className="text-sm text-blue-700 underline" href="/api/keyword-engine-elon-lab/collector-zip?tool=supplier">Chrome 확장 다운로드</a>
+      <p className="text-sm">압축을 풀고 Chrome 확장 프로그램 관리에서 개발자 모드를 켜세요. ‘압축해제된 확장 프로그램을 로드합니다’에서 해당 폴더를 선택한 뒤 커머스OS와 열려 있는 1688 상품 탭을 새로고침하세요.</p>
+    </details>
     <div className="grid items-start gap-4 md:grid-cols-2">
       <form className={card} onSubmit={register}>
         <h2 className="font-bold">주문불가 등록</h2>
@@ -83,7 +89,7 @@ export default function SupplierGuardManager({ initialOffer, initialShop, initia
           <SupplierPurchaseNotice value={offer} /></div>
         {supplierIdentity(offer).kind === "offer" && <a className="text-sm text-blue-700 underline" target="_blank" rel="noreferrer"
           href={`https://detail.1688.com/offer/${supplierIdentity(offer).key}.html`}>1688 상품 열기</a>}
-        <label className="block text-sm">상품에서 판매자 이름을 눌러 연 상점 주소<input className={inputClass} placeholder="https://shop….1688.com/" value={shop} maxLength={4000} onChange={(e) => setShop(e.target.value)} required /></label>
+        <label className="block text-sm">수동으로 연결할 상점 주소<input className={inputClass} placeholder="https://상점이름.1688.com/" value={shop} maxLength={4000} onChange={(e) => setShop(e.target.value)} required /></label>
         <button className={primary} disabled={!data || busy}>상점 연결</button>
         {linked && <div className="text-sm">{linked.shop} · {linked.source === "detail-seller-card" ? "판매자 카드에서 자동 확인" : "확인"} {linked.confirmedAt.slice(0, 10)} <button type="button" className="ml-2 underline" disabled={busy}
           onClick={() => void save({ action: "unlink", offer }, "이 상품의 상점 연결을 해제했습니다.")}>연결 해제</button></div>}

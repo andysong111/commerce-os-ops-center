@@ -1,6 +1,6 @@
 // Only product detail URLs identify offers. Store navigation can carry an unrelated offerId.
 const offerNumber = /^\d{6,20}$/;
-const shopHost = /^shop\d+\.1688\.com$/i;
+import { sellerStoreHost } from "../../keyword-lab-collector/supplier-shop.mjs";
 
 export function expand1688ProductNumber(value) {
   const input = String(value ?? "").trim();
@@ -20,7 +20,7 @@ export function supplierIdentity(value) {
   if (!["https:", "http:"].includes(url.protocol) || url.username || url.password || url.port) {
     return { kind: "unresolved", key: "" };
   }
-  if (shopHost.test(host)) return { kind: "shop", key: host };
+  if (sellerStoreHost(url)) return { kind: "shop", key: host };
   const offerId = url.pathname.match(/^\/offer\/(\d{1,20})\.html\/?$/i)?.[1];
   if (offerId && /^(?:detail(?:\.m)?|m)\.1688\.com$/.test(host)) return { kind: "offer", key: offerId };
   if (host === "detail.m.1688.com" && url.pathname === "/page/index.htm") {

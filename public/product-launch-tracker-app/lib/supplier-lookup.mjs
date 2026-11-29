@@ -78,7 +78,8 @@ export function startSellerLookup({ link, name, relevant, check, saved, retry = 
       return decision.status === "name" ? decision : original.status === "name" ? original :
         { status: "unknown", message: `판매자명 ${evidence.name} · 상점 주소 미확인` };
     }
-    if (evidence.status !== "shop" || !/^shop\d+\.1688\.com$/.test(evidence.shop)) return original;
+    const shopIdentity = supplierIdentity(evidence.shop);
+    if (evidence.status !== "shop" || shopIdentity.kind !== "shop" || shopIdentity.key !== evidence.shop) return original;
     const res = await fetch("/api/supplier-guard", { method: "POST", credentials: "same-origin", cache: "no-store",
       headers: { "content-type": "application/json" }, body: JSON.stringify({
         action: "observe", offerId, detailUrl: evidence.detailUrl, shop: evidence.shop, name: evidence.name || "",

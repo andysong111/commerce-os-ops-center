@@ -9,7 +9,7 @@ import { parse1688OfferLink } from "../local-agent/src/alibaba1688-cart-plan.mjs
 import { createOpsCenterDraftClient } from "../local-agent/src/ops-center-draft-client.mjs";
 
 const first = "910000000001", second = "910000000002", alternative = "910000000003";
-const shop = "shop9000000000001.1688.com", otherShop = "shop9000000000002.1688.com";
+const shop = "shop9000000000001.1688.com", otherShop = "samplefactory.1688.com";
 const label = "예시 공급처";
 const sample = { action: "block", kind: "shop", value: "https://" + shop + "/?offerId=" + first,
   name: label, reason: "기타", offers: [first, second] };
@@ -47,6 +47,16 @@ test("only product URLs establish an offer; companion cart parser uses the same 
     "https://detail.m.1688.com/page/index.htm?offerId=" + first + "&offerId=" + second, offer(second) + "/bad"]) {
     assert.notEqual(supplierIdentity(value).kind, "offer");
     assert.equal(parse1688OfferLink(value), null);
+  }
+});
+
+test("named storefronts retain their host identity and 1688 service pages cannot become a supplier", () => {
+  assert.deepEqual(supplierIdentity("https://" + otherShop + "/?offerId=" + first), { kind: "shop", key: otherShop });
+  for (const host of ["detail", "m", "trade", "login", "cart", "s", "winport", "company", "api", "www"]) {
+    assert.notEqual(supplierIdentity("https://" + host + ".1688.com/").kind, "shop");
+  }
+  for (const url of ["https://" + otherShop + "/redirect", "https://" + otherShop + ".invalid/", "https://user@" + otherShop]) {
+    assert.notEqual(supplierIdentity(url).kind, "shop");
   }
 });
 

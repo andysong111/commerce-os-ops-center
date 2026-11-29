@@ -68,7 +68,7 @@ export function applySupplierAction(current: SupplierRegistry, input: Record<str
       return { ...current, links: current.links.filter((link) => link.offerId !== offer.key) };
     }
     const shop = supplierIdentity(field(input, "shop", 4000));
-    if (shop.kind !== "shop") throw new SupplierPolicyError("판매자 이름을 눌러 연 shop숫자.1688.com 상점 주소를 입력하세요.");
+    if (shop.kind !== "shop") throw new SupplierPolicyError("판매자 이름을 눌러 연 1688 상점 홈 주소를 입력하세요.");
     if (prior && prior.shop !== shop.key) throw new SupplierPolicyError("이미 다른 상점에 연결돼 있습니다. 기존 연결을 확인하고 해제하세요.", 409);
     if (prior) return current;
     return { ...current, links: [...current.links, { offerId: offer.key, shop: shop.key, name: label, confirmedAt: now }] };
@@ -125,8 +125,9 @@ export async function recordObservedSupplier(input: Record<string, unknown>, act
   const detailUrl = field(input, "detailUrl", 180);
   const shop = field(input, "shop", 120);
   const name = field(input, "name", 100);
+  const store = supplierIdentity(shop);
   if (!/^\d{6,20}$/.test(offerId) || detailUrl.replace(/\/$/, "") !== `https://detail.1688.com/offer/${offerId}.html` ||
-      !/^shop\d+\.1688\.com$/.test(shop)) throw new SupplierPolicyError("상품번호와 판매자 카드의 상점 주소를 확인하세요.");
+      (store.kind !== "shop" || store.key !== shop)) throw new SupplierPolicyError("상품번호와 판매자 카드의 상점 주소를 확인하세요.");
 
   for (let attempt = 0; ; attempt++) {
     const current = await readSupplierRegistry();
