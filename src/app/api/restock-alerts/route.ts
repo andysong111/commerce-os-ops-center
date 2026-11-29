@@ -12,6 +12,10 @@ import { loadIndexedShoplingGoodsKeys } from "@/lib/shopling/shoplingBcodeIndex"
 import { restockCatalog } from "@/lib/restockAlertCatalog";
 import { restockMarketQuote } from "@/lib/restockMarketQuoteStore";
 import { restockModels } from "@/lib/restockAlertModels";
+import {
+  readRestockTemplates,
+  saveRestockTemplate,
+} from "@/lib/restockAlertTemplates";
 export const dynamic = "force-dynamic";
 export const maxDuration = 45;
 const json = (body: unknown, status = 200) =>
@@ -44,6 +48,8 @@ async function handle(request: Request, write: boolean) {
       }
       if (!input || typeof input !== "object" || Array.isArray(input))
         return json({ error: "입력을 확인해 주세요." }, 400);
+      if (input.action === "save-template")
+        return json(await saveRestockTemplate(cfg.ownerId, input));
       if (input.action === "quote") {
         if (
           typeof input.barcode !== "string" ||
@@ -62,6 +68,8 @@ async function handle(request: Request, write: boolean) {
       await manageRestock(cfg.ownerId, input);
       return json({ ok: true });
     }
+    if (url.searchParams.has("templates"))
+      return json(await readRestockTemplates(cfg.ownerId));
     if (url.searchParams.has("models"))
       return json(
         await restockModels(

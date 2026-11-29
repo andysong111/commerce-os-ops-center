@@ -46,6 +46,7 @@ const context = await browser.newContext({
   viewport: { width: 390, height: 844 },
   serviceWorkers: "block",
 });
+const templateStore = new Map();
 let posted,
   mode = "off",
   selectedTest = null,
@@ -69,6 +70,7 @@ try {
           body: bundle.outputFiles[0].text,
         });
       if (u.pathname === "/api/restock-alerts") {
+        if (u.searchParams.has("templates")) return route.fulfill({json:{templates:[...templateStore.values()]}});
         if (u.searchParams.has("models")) return route.fulfill({json:{models:[{barcode:"BCE6-1",
           skuId:"fixture-option", modelNo:"AAA415", productName:"붙이는줄자", optionName:"1미터 역방향"}]}});
         if (u.searchParams.has("lookup")) return route.fulfill({json:{product:{
@@ -76,6 +78,12 @@ try {
 
         if (route.request().method() === "POST") {
           posted = route.request().postDataJSON();
+          if (posted.action === "save-template") {
+            assert.equal(posted.version,templateStore.get(posted.name)?.version ?? null);
+            const template={name:posted.name, body:posted.body, version:crypto.randomUUID()};
+            templateStore.set(template.name,template);
+            return route.fulfill({json:{template}});
+          }
           if (posted.action === "quote") return route.fulfill({json:{state:"ready",result:{complete:true,marketCount:4,offer:{market:"스마트스토어",price:4100,url:"https://smartstore.naver.com/example/products/13"}}}});
           if (posted.action === "settings") mode = posted.mode;
           if (posted.action === "send-test") requestedTest = posted.id;
@@ -135,6 +143,27 @@ try {
   page.setDefaultTimeout(8000);
   page.on("pageerror", (e) => console.error(e.message));
   await page.goto("http://127.0.0.1:4111/");
+  const draftField=page.getByLabel("알림메시지 초안");
+  await draftField.fill("재입고 안내 {상품}");
+  await page.getByText("현재 초안을 템플릿으로 저장").click();
+  await page.getByLabel("템플릿 이름").fill("도매 안내");
+  await page.getByRole("button",{name:"템플릿 저장",exact:true}).click();
+  await page.getByText("‘도매 안내’ 템플릿을 저장했습니다.",{exact:false}).waitFor();
+  assert.equal(posted.action,"save-template");
+  await page.reload();
+  const picker=page.getByLabel("문자 템플릿 불러오기");
+  await picker.selectOption({label:"도매 안내"});
+  assert.equal(await draftField.inputValue(),"재입고 안내 {상품}");
+  await draftField.fill("고객별 별도 문구");
+  await picker.selectOption({label:"도매 안내"});
+  assert.equal(await draftField.inputValue(),"재입고 안내 {상품}");
+  await draftField.fill("수정된 템플릿 {상품}");
+  await page.getByText("현재 초안을 템플릿으로 저장").click();
+  await page.getByLabel("템플릿 이름").fill("도매 안내");
+  await page.getByRole("button",{name:"같은 이름의 템플릿 업데이트"}).click();
+  await page.getByText("‘도매 안내’ 템플릿을 저장했습니다.",{exact:false}).waitFor();
+  assert.equal(templateStore.get("도매 안내").body,"수정된 템플릿 {상품}");
+  await picker.selectOption("default");
   await page.getByLabel("상품 B코드").fill("BCE6");
   await page.getByRole("button",{name:/AAA415.*붙이는줄자/}).click();
   assert.equal(await page.getByLabel("상품 B코드").inputValue(),"BCE6-1");
@@ -199,7 +228,7 @@ try {
     .waitFor();
   assert.deepEqual(posted, { action: "activate-after-test", id: testId });
   mode = "live";
-  await page.getByRole("button",{name:"새로고침"}).click();
+  await page.getByRole("button",{name:"새로고침",exact:true}).click();
   await page.getByLabel("고객 휴대폰 번호").fill("01000001234");
   await page.getByRole("button",{name:"지금 시험 문자 발송"}).click();
   await page.getByRole("button",{name:"시험 발송 접수됨"}).waitFor();
