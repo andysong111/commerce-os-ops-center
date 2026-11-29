@@ -1,7 +1,12 @@
 import { normalizeShoplingBcode } from "./shopling/shoplingBcodeIndexCore.ts";
 
-export const restockTemplate =
-  "요청하신 상품이 입고되었습니다.\n{상품}\n도소매사우루스에서 주문하실 수 있습니다.";
+const storeInvitation = "사업자용 최저가 주문은 아래 도소매사우루스 링크에서 가능합니다";
+const previousInvitation = "도소매사우루스에서 주문하실 수 있습니다.";
+export const restockTemplate = "요청하신 상품이 입고되었습니다.\n{상품}\n" + storeInvitation;
+export const aiSaurusUrl = "https://ai-saurus.com";
+export function currentRestockDraft(body: string) {
+  return body.split("\n").map((line) => line.trim() === previousInvitation ? storeInvitation : line).join("\n");
+}
 export const operatorTestMessage =
   "[도소매사우루스] 입고알림 시험 문자입니다. 정상 수신을 확인해 주세요.";
 export const statusLabels: Record<string, string> = {
@@ -30,6 +35,7 @@ export function restockTestBody(body: string) {
 export type RestockDetails = {
   selectedModel?: RestockModel;
   includeLowestOffer?: true;
+  includeAiSaurus?: true;
   body: string;
   storeUrl: string;
   marketName: string;
@@ -128,8 +134,9 @@ function marketLink(raw: string) {
   return u.href;
 }
 export function restockDraftBody(value: unknown) {
-  const body = limited(value, 450, true);
-  if (/저렴|최저가|할인|쿠폰|특가|더\s*싸|더\s*낮은\s*가격|\(광고\)/.test(body))
+  const body = currentRestockDraft(limited(value, 450, true));
+  const customLines = body.split("\n").filter((line) => line.trim() !== storeInvitation).join("\n");
+  if (/저렴|최저가|할인|쿠폰|특가|더\s*싸|더\s*낮은\s*가격|\(광고\)/.test(customLines))
     invalid("가격 비교 문구는 원구매처의 가격 추천 항목에서 설정해 주세요.");
   if (/https?:\/\/|\{(?!상품\})/.test(body))
     invalid(
@@ -152,8 +159,6 @@ export function parseRestock(input: Record<string, unknown>, now = new Date()) {
   const marketUrl = marketLink(limited(input.marketUrl, 500));
   if (marketItem && !marketName)
     invalid("상품번호로 안내하려면 마켓명도 입력해 주세요.");
-  if (marketName && !marketItem && !marketUrl)
-    invalid("원구매처 상품번호 또는 링크를 입력해 주세요.");
   const body = restockDraftBody(input.body || restockTemplate);
   const promotion = input.promotion === true;
   const ownPrice = Number(input.ownPrice || 0),
@@ -174,6 +179,7 @@ export function parseRestock(input: Record<string, unknown>, now = new Date()) {
     ...(input.includeLowestOffer === true
       ? { includeLowestOffer: true as const }
       : {}),
+    ...(input.includeAiSaurus === true ? { includeAiSaurus: true as const } : {}),
     storeUrl: product ? ownStoreLink(product) : "",
     marketName,
     marketItem,
@@ -195,30 +201,36 @@ export function composeRestock(
 ) {
   const age = now.getTime() - Date.parse(d.comparedAt);
   const kst = (now.getUTCHours() + 9) % 24;
+  const adsAllowed = kst >= 8 && kst < 21 && /^080\d{7}$/.test(optOut.replace(/-/g, ""));
+  const aiPromo = d.includeAiSaurus === true && adsAllowed;
   const promo = Boolean(
     d.promotion &&
       age >= 0 &&
       age <= 86400000 &&
-      kst >= 8 &&
-      kst < 21 &&
-      /^080\d{7}$/.test(optOut.replace(/-/g, "")) &&
+      adsAllowed &&
       d.ownPrice > 0 &&
       d.marketPrice > d.ownPrice,
   );
-  const lines = [
-    promo ? "(광고) 도소매사우루스" : "[도소매사우루스]",
-    d.body.replaceAll(
-      "{상품}",
-      d.selectedModel ? restockModelLabel(d.selectedModel) : product || "상품",
-    ),
-  ];
+  const lines = [promo || aiPromo ? "(광고) 도소매사우루스" : "[도소매사우루스]"];
+  const name = d.selectedModel ? restockModelLabel(d.selectedModel) : product || "상품";
+  let storeLinked = false;
+  for (const line of currentRestockDraft(d.body).split("\n")) {
+    if (line.trim() === storeInvitation) {
+      if (url && !storeLinked) {
+        lines.push(storeInvitation, url);
+        storeLinked = true;
+      }
+    } else {
+      lines.push(line.replaceAll("{상품}", () => name));
+    }
+  }
   if (d.marketUrl || d.marketItem) {
     lines.push(
       "문의하신 " +
         (d.marketName || "마켓") +
         (d.marketItem ? " 상품번호 " + d.marketItem : " 상품"),
     );
-    if (d.marketUrl) lines.push(d.marketUrl);
+    if (d.marketUrl && d.marketUrl !== url) lines.push(d.marketUrl);
   }
   if (promo)
     lines.push(
@@ -245,8 +257,9 @@ export function composeRestock(
     if (purchase.url !== d.marketUrl && purchase.url !== url)
       lines.push(purchase.url);
   }
-  if (url) lines.push("자사몰 상품 " + url);
-  if (promo) lines.push("무료수신거부 " + optOut);
+  if (url && !storeLinked) lines.push(url);
+  if (aiPromo) lines.push("1688 상품 링크로 상세페이지 만들기 · AI 사우루스", aiSaurusUrl);
+  if (promo || aiPromo) lines.push("무료수신거부 " + optOut);
   return lines.join("\n");
 }
 export function estimatedSmsBytes(text: string) {

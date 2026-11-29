@@ -156,6 +156,29 @@ test("wholesale or retail can supply just a URL, just an item ID, or both", () =
   );
   assert.throws(() => parse({ body: "무조건 최저가입니다." }));
 });
+test("market name alone is kept and the invitation leads directly to the product", () => {
+  const { details } = parse({ marketName: "도매꾹", storeUrl: "https://andy801.cafe24.com/product/상품/608/" });
+  assert.equal(details.marketName, "도매꾹");
+  const url = ownStoreLink("608");
+  const invitation = "사업자용 최저가 주문은 아래 도소매사우루스 링크에서 가능합니다";
+  const body = composeRestock(details, "카피바라", details.storeUrl, noon);
+  assert.ok(body.endsWith(invitation + "\n" + url));
+  assert.doesNotMatch(body, /자사몰 상품|문의하신 도매꾹|AI 사우루스/);
+  const legacy = { ...details, body: "안녕하세요 고객님\n도소매사우루스에서 주문하실 수 있습니다." };
+  assert.ok(composeRestock(legacy, "상품", url, noon).includes("안녕하세요 고객님\n" + invitation + "\n" + url));
+  assert.ok(!composeRestock(details, "상품", "", noon).includes(invitation));
+});
+test("AI Saurus adds its public URL once with consent and configured advertising hours", () => {
+  const { details } = parse({ includeAiSaurus: true, marketName: "도매꾹" });
+  assert.equal(details.includeAiSaurus, true);
+  const compose = (d, date, number) => composeRestock(d, "상품", link, date, number);
+  const text = compose(details, noon, optOut);
+  assert.match(text, /^\(광고\)/);
+  assert.ok(text.includes(link));
+  assert.match(text, /AI 사우루스\nhttps:\/\/ai-saurus\.com\n무료수신거부/);
+  for (const fallback of [compose(details, noon, ""), compose(details, new Date("2026-11-28T12:00:00Z"), optOut), compose(parse({includeAiSaurus:"true"}).details, noon, optOut)])
+    assert.doesNotMatch(fallback, /ai-saurus|AI 사우루스|무료수신거부/);
+});
 test("price comparison requires lower price, consent, recent check, opt-out and daytime in Korea", () => {
   const input = {
     promotion: true,

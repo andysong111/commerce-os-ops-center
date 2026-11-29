@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { restockTemplate } from "@/lib/restockAlertCore";
+import { currentRestockDraft, restockTemplate } from "@/lib/restockAlertCore";
 
 type Template = { name: string; body: string; version: string };
 type Props = { body: string; apply: (body: string) => void };
@@ -84,7 +84,7 @@ export function RestockTemplatePicker({ body, apply }: Props) {
           onChange={(e) => {
             const item = items.find((t) => t.version === e.target.value);
             if (!item && e.target.value !== "default") return;
-            apply(item?.body ?? restockTemplate);
+            apply(currentRestockDraft(item?.body ?? restockTemplate));
             setName("");
             setMessage(
               (item?.name ?? "기본 입고알림") + " 문구를 불러왔습니다.",
