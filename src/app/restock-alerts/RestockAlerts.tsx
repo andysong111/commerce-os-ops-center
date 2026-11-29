@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import Link from "next/link";
+import { RestockTemplatePicker } from "./RestockTemplatePicker";
 import {
   blankRestock,
   composeRestock,
@@ -616,6 +617,10 @@ export function RestockAlerts({ draft }: { draft: string }) {
               )}
             </div>
           </details>
+          <RestockTemplatePicker
+            body={form.body}
+            apply={(body) => set("body", body)}
+          />
           <Field title="알림메시지 초안">
             <textarea
               className={inputClass}
