@@ -65,6 +65,7 @@ on:
       - 'tests/aiSaurusBulkDetailPreparation.test.mjs'
       - 'tests/aiSaurusBulkDetailLive.test.mjs'
       - 'tests/aiSaurusCompletedProductCards.ui.mjs'
+      - 'tests/aiSaurusSingleProductCard.browser.mjs'
       - 'tests/aiSaurusReviewDecisions.pg.sql'
       - 'scripts/test-ai-saurus-review-decisions-db.mjs'
       - 'tests/detailPageManualDecision.test.mjs'
@@ -85,6 +86,10 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
+      - name: Verify each AI Saurus product has one card in Chrome
+        run: |
+          npm install --prefix "$RUNNER_TEMP/saurus-card-browser" --no-save --ignore-scripts --no-audit --no-fund esbuild@0.28.2 puppeteer-core@24.12.1
+          node tests/aiSaurusSingleProductCard.browser.mjs "$RUNNER_TEMP/saurus-card-browser" "$(command -v google-chrome)"
       - name: Verify B-code review transitions in PostgreSQL
         run: |
           npm install --prefix "$RUNNER_TEMP/saurus-review-sql" --no-save --ignore-scripts --no-audit --no-fund @electric-sql/pglite@0.6.1

@@ -8,7 +8,7 @@ import AiSaurusCardStatus from "./AiSaurusCardStatus";
 import AiSaurusCardLinks from "./AiSaurusCardLinks";
 
 type Props = {
-  states: Record<string, BackgroundStatus>; onStates: (next: Record<string, BackgroundStatus>) => void;
+  onStates: (next: Record<string, BackgroundStatus>) => void;
   batch: AiSaurusDetailBatch; busy: boolean; maxCredits: number | null;
   request: (payload: Record<string, unknown>) => Promise<{batch: AiSaurusDetailBatch; launchUrl?: string}>;
   onSaved: (batch: AiSaurusDetailBatch) => void;
@@ -17,24 +17,21 @@ const control = "rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm f
 const field = "w-full min-w-0 rounded-md border border-slate-300 px-2 py-1.5 text-sm";
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-function OptionCard({batchId, product, status}: {batchId:string; product:AiSaurusBatchProduct; status:BackgroundStatus}) {
+export function BackgroundProductCard({batchId, product, status}: {batchId:string; product:AiSaurusBatchProduct; status:BackgroundStatus}) {
   const dispatch = product.dispatch!;
   const attempt = dispatch.attempt;
   const storageKey = "ops-saurus-review:" + attempt;
   const groups = status.groups ?? [];
   const current = reviewDraft(groups, status.single ?? "");
   const identity = JSON.stringify([status.isSingle, groups.map(g => [g.id, g.values.map(v => v.id)])]);
-  const [edited, setEdited] = useState<{identity:string; draft:ReviewDraft} | null>(null);
+  const [edited, setEdited] = useState<{identity:string; draft:ReviewDraft} | null>(() => {
+    try { return JSON.parse(sessionStorage.getItem(storageKey) || "null"); }
+    catch { return null; }
+  });
   const [sending, setSending] = useState(false);
   const lock = useRef(false);
   const [sent, setSent] = useState(false);
   const [error, setError] = useState("");
-  useEffect(() => {
-    try {
-      const saved = JSON.parse(sessionStorage.getItem(storageKey) || "null");
-      if (saved?.identity === identity) setEdited(saved);
-    } catch { /* Drafts are optional on browsers that restrict storage. */ }
-  }, [identity, storageKey]);
   const draft = edited?.identity === identity ? edited.draft : current;
   function change(update: (next:ReviewDraft) => void) {
     const next = structuredClone(draft);
@@ -112,10 +109,9 @@ function OptionCard({batchId, product, status}: {batchId:string; product:AiSauru
   </article>;
 }
 
-export default function BackgroundReviews(props:Props) {
+export default function BackgroundReviewMonitor(props:Props) {
   const latest = useRef(props);
   useEffect(() => { latest.current = props; }, [props]);
-  const states = props.states;
   const [error,setError] = useState("");
   useEffect(() => {
     let active = true;
@@ -183,12 +179,6 @@ export default function BackgroundReviews(props:Props) {
     void tick();
     return () => { active = false; clearTimeout(timer); };
   }, [props.batch.id]);
-  const rows = props.batch.products.filter(p => p.stage === "running" && p.dispatch);
-  return <>{error && <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm">{error} {error.includes("Importer") &&
-    <a className="underline" target="_blank" rel="noreferrer" href="https://ai-saurus.com/extension/install">확장프로그램 업데이트</a>}</p>}
-    {rows.length > 0 && <section aria-label="수집 상품 판매 옵션" className="space-y-3">
-      <h2 className="font-bold">상품별 판매 옵션 검토</h2>
-      {rows.map(row => <OptionCard key={row.dispatch!.attempt} batchId={props.batch.id} product={row}
-        status={states[row.dispatch!.attempt] ?? {ok:true,phase:"collecting"}} />)}
-    </section>}</>;
+  return error ? <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm">{error} {error.includes("Importer") &&
+    <a className="underline" target="_blank" rel="noreferrer" href="https://ai-saurus.com/extension/install">확장프로그램 업데이트</a>}</p> : null;
 }

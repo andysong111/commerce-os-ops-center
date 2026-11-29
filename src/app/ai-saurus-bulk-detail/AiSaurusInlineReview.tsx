@@ -39,7 +39,7 @@ export default function AiSaurusInlineReview({ attempt, product, studio, openCol
     <section aria-label="현재 상품 판매 옵션 검토" className="rounded-xl border border-blue-200 bg-white p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="font-bold text-slate-950">{product} · 판매 옵션 검토</h2>
+          <h2 className="font-bold text-slate-950">판매 옵션 검토</h2>
           {!attached && <p role="status" className="mt-1 text-sm text-slate-600">1688 수집이 끝나면 여기에 옵션과 제작 시작 버튼이 표시됩니다.</p>}
         </div>
         <button type="button" className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold" onClick={openCollector}>1688 로그인·수집 창 확인</button>
