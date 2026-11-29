@@ -1,0 +1,198 @@
+--- a/local-agent/src/local-control-center.mjs
++++ b/local-agent/src/local-control-center.mjs
+@@ -12,6 +12,7 @@
+   shoplingTargets,
+   withCdpTarget,
+ } from "./chrome-cdp.mjs";
++import { verifyDashboardSession } from "./shopling-dashboard-session.mjs";
+ import { inspectShoplingAccount } from "./shopling-account.mjs";
+ import { DEFAULT_SHOPLING_ORIGINS, shoplingBaseUrl } from "./shopling-origin.mjs";
+ import {
+@@ -1975,7 +1976,6 @@
+   let heartbeatCache = null;
+   let heartbeatAt = 0;
+   let shoplingSessionCache = null;
+-  let shoplingSessionAt = 0;
+   let shoplingSessionRefresh = null;
+   let scheduleTimer = null;
+   let scheduleTickPromise = null;
+@@ -2867,56 +2867,21 @@
+   }
+ 
+   async function refreshShoplingSession(force = false) {
+-    const current = Date.now();
+-    if (!force && shoplingSessionCache && current - shoplingSessionAt < 5_000) return shoplingSessionCache;
+-    const inspect = async () => {
+-      const result = await (dependencies.inspectShoplingControlSession || inspectShoplingControlSession)(
+-        config,
+-        dependencies,
+-        config.shoplingAccounts?.length ? config.shoplingAccounts : [config.shoplingAccount || "andy801", "andy80102", "andy80103"],
+-      ).catch((error) => ({
+-        ready: false,
+-        reason: error?.code || "SHOPLING_SESSION_CHECK_FAILED",
+-        tabCount: 0,
+-        loginTabCount: 0,
+-        matchedTargetId: null,
+-      }));
+-      if (result.ready && (
+-        state.settings.shoplingAutoLoginEnabled
+-        || state.shoplingAutoLogin.status !== "IDLE"
+-      )) {
+-        state.shoplingAutoLogin = {
+-          status: "AUTHENTICATED",
+-          failureCount: 0,
+-          lastAttemptAt: state.shoplingAutoLogin.lastAttemptAt,
+-          lastSuccessAt: now().toISOString(),
+-          errorCode: null,
+-        };
+-        persistSoon();
+-      }
+-      shoplingSessionCache = result;
+-      shoplingSessionAt = Date.now();
+-      return result;
+-    };
+-
++    if (!force && shoplingSessionCache) return shoplingSessionCache;
+     if (!shoplingSessionRefresh) {
+-      shoplingSessionRefresh = inspect().finally(() => {
+-        shoplingSessionRefresh = null;
+-      });
+-    }
+-    if (force) return shoplingSessionRefresh;
+-
+-    if (!shoplingSessionCache) {
+-      shoplingSessionCache = {
+-        ready: false,
+-        reason: "CHECKING",
+-        tabCount: 0,
+-        loginTabCount: 0,
+-        matchedTargetId: null,
+-      };
+-      shoplingSessionAt = current;
+-    }
+-    return shoplingSessionCache;
++      const accounts = config.shoplingAccounts?.length ? config.shoplingAccounts : [config.shoplingAccount || "andy801"];
++      const check = dependencies.inspectShoplingControlSession
++        ? dependencies.inspectShoplingControlSession(config, dependencies, accounts)
++        : verifyDashboardSession(config, accounts, { listChromeTargets, shoplingTargets, withCdpTarget });
++      shoplingSessionRefresh = Promise.resolve(check)
++        .catch(() => ({ ready: false, reason: "SHOPLING_SESSION_CHECK_FAILED" }))
++        .then(result => {
++          shoplingSessionCache = result;
++          return result;
++        })
++        .finally(() => { shoplingSessionRefresh = null; });
++    }
++    return shoplingSessionRefresh;
+   }
+ 
+   async function ensureDedicatedChrome() {
+@@ -3035,7 +3000,7 @@
+ 
+     const result = await (dependencies.activateChromeTarget || activateChromeTarget)(config, target, { timeoutMs: 5_000 });
+     shoplingSessionCache = null;
+-    shoplingSessionAt = 0;
++
+     return {
+       ...result,
+       chromeStarted,
+@@ -3045,26 +3010,10 @@
+ 
+   async function verifyConcurrentSessionTarget(username, timeoutMs = 15_000) {
+     const deadline = Date.now() + timeoutMs;
+-    const origins = config.shoplingOrigins?.length
+-      ? config.shoplingOrigins
+-      : DEFAULT_SHOPLING_ORIGINS;
+     while (Date.now() < deadline) {
+-      const listing = await (dependencies.listChromeTargets || listChromeTargets)(config).catch(() => null);
+-      const authenticatedTarget = shoplingTargets(listing?.targets || [], origins).find((target) => (
+-        String(target?.title || "").replace(/\s+/g, " ").trim() === "샵플링 [쇼핑몰통합관리솔루션]"
+-      ));
+-      if (authenticatedTarget) {
+-        return {
+-          ready: true,
+-          reason: "AUTHENTICATED_AFTER_CONCURRENT_CONFIRMATION",
+-          matchedAccount: username,
+-          matchedTargetId: authenticatedTarget.id,
+-          tabCount: shoplingTargets(listing?.targets || [], origins).length,
+-          loginTabCount: shoplingTargets(listing?.targets || [], origins).filter((target) => {
+-            try { return new URL(target.url).pathname === "/login.phtml"; } catch { return false; }
+-          }).length,
+-          allowedAccounts: config.shoplingAccounts || [config.shoplingAccount],
+-        };
++      const current = await refreshShoplingSession(true);
++      if (current.ready && current.matchedAccount === username) {
++        return { ...current, reason: "AUTHENTICATED_AFTER_CONCURRENT_CONFIRMATION" };
+       }
+       await (dependencies.sleep || sleep)(500);
+     }
+@@ -3408,7 +3357,7 @@
+             errorCode: null,
+           };
+           shoplingSessionCache = concurrentSession;
+-          shoplingSessionAt = Date.now();
++
+           if (captchaPending) await completeShoplingCaptcha("CONSUMED");
+           credential.password = "";
+           await persist();
+@@ -3694,7 +3643,7 @@
+     };
+   }
+ 
+-  async function getPublicState() {
++  async function getPublicState(checkShopling = false) {
+     await refreshStateFromDisk();
+     for (const candidate of activeRuns()) {
+       const key = runKey(candidate.actionId);
+@@ -3719,7 +3668,7 @@
+     await syncAlibaba1688AuditReceipt();
+     const [heartbeat, shoplingSession, shoplingCredentialConfigured, kakaoConfigured, popbillCredentialConfigured, popbillLatest, barobillLatest] = await Promise.all([
+       refreshHeartbeat(),
+-      refreshShoplingSession(),
++      refreshShoplingSession(checkShopling),
+       (dependencies.hasShoplingCredential || hasShoplingCredential)(config, dependencies).catch(() => false),
+       (dependencies.hasKakaoCredential || hasKakaoCredential)(config, dependencies).catch(() => false),
+       (dependencies.hasPopbillCredential || hasPopbillCredential)(config, dependencies).catch(() => false),
+@@ -4452,6 +4401,11 @@
+       if (state.pendingLoginAction !== pending) return { resumed: false, reason: "LOGIN_QUEUE_CHANGED" };
+       if (!session.ready) return { resumed: false, reason: session.reason || "LOGIN_REQUIRED" };
+ 
++      if (state.shoplingAutoLogin.status === "MANUAL_REQUIRED") {
++        await completeShoplingCaptcha("CONSUMED");
++        state.shoplingAutoLogin = { ...state.shoplingAutoLogin, status: "AUTHENTICATED", failureCount: 0,
++          lastSuccessAt: now().toISOString(), errorCode: null };
++      }
+       state.pendingLoginAction = null;
+       await persist();
+       try {
+--- a/local-agent/src/local-control-server.mjs
++++ b/local-agent/src/local-control-server.mjs
+@@ -103,7 +103,7 @@
+         return sendJson(response, 200, { ok: true, service: "commerce-os-local-control", now: new Date().toISOString() });
+       }
+       if (request.method === "GET" && url.pathname === "/api/state") {
+-        return sendJson(response, 200, { ok: true, state: await runtime.getPublicState() });
++        return sendJson(response, 200, { ok: true, state: await runtime.getPublicState(request.headers["x-commerce-os-session-check"] === "work") });
+       }
+       if (request.method === "GET" && url.pathname === "/api/ondolpass/drafts") {
+         if (request.headers["x-commerce-os-token"] !== token) {
+--- a/local-agent/ui/control-center.html
++++ b/local-agent/ui/control-center.html
+@@ -5073,7 +5073,7 @@
+       const loggedIn = action.requiresShoplingLogin === false || latestState?.shoplingSession?.ready === true;
+       showActionRequest(action, loggedIn);
+       try {
+-        const path = loggedIn ? `/api/actions/${encodeURIComponent(action.id)}` : `/api/login-queue/${encodeURIComponent(action.id)}`;
++        const path = action.requiresShoplingLogin === false ? `/api/actions/${encodeURIComponent(action.id)}` : `/api/login-queue/${encodeURIComponent(action.id)}`;
+         const [body] = await Promise.all([
+           request(path, { method: "POST", body: JSON.stringify({
+             execute,
+@@ -5091,7 +5091,7 @@
+           new Promise((resolveDelay) => window.setTimeout(resolveDelay, 600)),
+         ]);
+         updateContextDraftId(body.run?.draftId || body.result?.run?.draftId);
+-        if (!loggedIn && body.result?.queued) {
++        if (body.result?.queued) {
+           notify(`전용 Chrome에서 로그인하면 '${action.label}' 작업이 자동 시작됩니다.`);
+         } else {
+           notify(`${action.label} 작업을 시작했습니다.`);
