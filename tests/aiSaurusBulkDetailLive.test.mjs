@@ -154,6 +154,10 @@ test("B-code approval saves six QA-verified URLs and the HTML consumed by SEO re
   assert.throws(() => startOpsSaurusProduct(running.batch, "p1", "owner@example.com", date, latest), /제작 중/);
   const evidence = { state: "succeeded", providerJobId: jobId, engine: "engine", qa: "passed", assetId,
     hostedUrl, sha256: "1".repeat(64), creditCost: 13, costReceiptId: "credit-debit", reviewAssets: firstGallery };
+  const confirmed = reconcileOpsSaurusStatus(running.product, { ...evidence, qa:"operator_confirmed" }, 0);
+  assert.equal(confirmed.stage,"awaiting_review");
+  assert.equal(confirmed.receipt.qa,"operator_confirmed");
+  assert.throws(() => reconcileOpsSaurusStatus(running.product, { ...evidence, qa:"review_required" }, 0));
   assert.throws(() => reconcileOpsSaurusStatus(running.product, { ...evidence, creditCost: 14 }, 0), /비용/);
   assert.throws(() => reconcileOpsSaurusStatus(running.product, { ...evidence, hostedUrl: hostedUrl + "?tmp=1" }, 0), /호스팅/);
   const complete = reconcileOpsSaurusStatus(running.product, evidence, 0);

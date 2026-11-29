@@ -144,11 +144,11 @@ export async function POST(request: NextRequest) {
   const owner = auth.value.userId;
   const input = object(await request.json().catch(() => null));
   const now = new Date().toISOString();
-  const live = ["start", "resume", "refresh", "approve", "retry", "reject", "manual_save", "clear_queue", "enqueue", "gallery", "correct", "resume_analysis"].includes(String(input.action));
-  if (["start", "resume", "refresh", "enqueue", "gallery", "correct", "resume_analysis"].includes(String(input.action)) && connection() !== "connected") {
+  const live = ["start", "resume", "refresh", "approve", "retry", "reject", "manual_save", "clear_queue", "enqueue", "gallery", "correct", "resume_analysis", "use_images"].includes(String(input.action));
+  if (["start", "resume", "refresh", "enqueue", "gallery", "correct", "resume_analysis", "use_images"].includes(String(input.action)) && connection() !== "connected") {
     return result({ ok: false, code: "AI_SAURUS_CONNECTION_LOCKED", message: "AI 사우루스 실제 연결은 준비 단계에서 잠겨 있습니다." }, 409);
   }
-  const qualityRequest = input.action === "gallery" || input.action === "correct" || input.action === "resume_analysis";
+  const qualityRequest = input.action === "gallery" || input.action === "correct" || input.action === "resume_analysis" || input.action === "use_images";
   const needsOperator = live || connection() === "connected";
   const email = needsOperator ? await requireOperatorEmail(owner) : "";
   if (needsOperator && !email) {
@@ -228,6 +228,7 @@ export async function POST(request: NextRequest) {
             product.dispatch.providerJobId !== input.jobId) return result({ok:false, message:"제작 작업을 다시 확인해 주세요."},409);
         if (input.action === "gallery") return result(await opsQualityAction(product,"gallery"));
         if (typeof input.version !== "string" || !input.version || input.version.length > 60) return result({ok:false, message:"최신 검수 결과를 확인해 주세요."},400);
+        if (input.action === "use_images") return result(await opsQualityAction(product,"use_images",input.version));
         if (input.action === "resume_analysis") return result(await opsQualityAction(product,"resume_analysis",input.version));
         if (!Array.isArray(input.roles) || !input.roles.length ||
             input.roles.length > 12 || !input.roles.every(role => typeof role === "string" && role.length <= 64)) {

@@ -42,7 +42,7 @@ export type AiSaurusHostedReceipt = {
   hostedImageUrl: string;
   reviewAssets?: AiSaurusReviewAssets;
   sha256: string;
-  qa: "passed";
+  qa: "passed" | "operator_confirmed";
   transferReceiptId: string;
   costReceiptId: string;
   costMinor: number;

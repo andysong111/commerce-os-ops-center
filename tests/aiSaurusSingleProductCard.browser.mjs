@@ -52,10 +52,10 @@ test("AAA506 and AAA496 each have one card through review, production and filter
               const images = ["대표", "부가 1", "상세 첫 이미지"].map((label,index) => ({
                 role:["main","sub","hook"][index], url:"/preview/"+index, label, reason:"공급 원본과 형태 비교", failed:index !== 1,
               }));
-              return req.respond({contentType:"application/json",body:JSON.stringify({version:"review-1",summary:"검수 결과",
+              return req.respond({contentType:"application/json",body:JSON.stringify({version:"review-1",continueVersion:"images-1",summary:"검수 결과",
                 images:body.jobId === "job-496" ? images : [], resumeAnalysis: body.jobId === "job-506"})});
             }
-            if (body.action === "correct" || body.action === "resume_analysis") {
+            if (body.action === "correct" || body.action === "use_images" || body.action === "resume_analysis") {
               return req.respond({contentType:"application/json", body:'{"ok":true}'});
             }
             if (quality && body.action === "enqueue") batch.queuedIds = ["p1"];
@@ -122,11 +122,21 @@ test("AAA506 and AAA496 each have one card through review, production and filter
         assert.equal((await gallery.$$("img")).length,3);
         const failed = await gallery.$$('input[type="checkbox"]');
         assert.equal(failed.length,2);
-        await failed[0].click();
-        await (await gallery.waitForSelector("button::-p-text(선택한 불합격 이미지 1장 다시 제작)")).click();
+        assert.equal(await failed[0].evaluate(el => el.checked),false);
+        await failed[1].click();
+        const useImages = "button::-p-text(현재 이미지로 상세페이지 제작 계속)";
+        assert.equal(await (await gallery.waitForSelector(useImages)).evaluate(el => el.disabled),true);
+        await (await gallery.waitForSelector("button::-p-text(선택한 이미지 1장 다시 제작)")).click();
         await gallery.waitForSelector("p::-p-text(부분 재제작을 접수했습니다)");
         assert.deepEqual(requests.filter(row => row.action === "correct"), [
           {action:"correct",batchId:"fixture",itemIds:["p0"],jobId:"job-496",version:"review-1",roles:["hook"]},
+        ]);
+        await page.reload();
+        const reopened = await page.waitForSelector('section[aria-label="이미지 품질 검수"]');
+        await (await reopened.waitForSelector(useImages)).click();
+        await reopened.waitForSelector("p::-p-text(상세페이지 조립을 접수했습니다)");
+        assert.deepEqual(requests.filter(row => row.action === "use_images"), [
+          {action:"use_images",batchId:"fixture",itemIds:["p0"],jobId:"job-496",version:"images-1",roles:[]},
         ]);
         assert.equal((await page.$$("[data-saurus-spinner]")).length,0);
         const analysis = await page.waitForSelector('section[aria-label="분석 복구"]');
