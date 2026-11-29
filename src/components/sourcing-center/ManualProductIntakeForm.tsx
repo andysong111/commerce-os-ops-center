@@ -1,6 +1,6 @@
 "use client";
 
-import { SupplierPurchaseNotice } from "@/components/SupplierPurchaseNotice";
+import { checkNewPurchaseLinks, SupplierPurchaseNotice } from "@/components/SupplierPurchaseNotice";
 import { expand1688ProductNumber } from "../../../public/product-launch-tracker-app/lib/supplier-identity.mjs";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
@@ -400,6 +400,7 @@ export function ManualProductIntakeForm({
           const index = cursor++;
           const product = submitted[index];
           try {
+            await checkNewPurchaseLinks([product.sourceUrl]);
             const response = await fetch("/api/sourcing-center/manual-product", {
               method: "POST",
               headers: { "content-type": "application/json", accept: "application/json" },
@@ -423,11 +424,11 @@ export function ManualProductIntakeForm({
               result: invalid ? null : result,
               error: invalid ? result.message || `후보 저장 실패 · ${result.code || response.status}` : "",
             };
-          } catch {
+          } catch (error) {
             outcomes[index] = {
               product,
               result: null,
-              error: "소싱엔진에 연결하지 못했습니다. 주문이나 결제는 실행되지 않았습니다.",
+              error: error instanceof Error ? error.message : "소싱엔진에 연결하지 못했습니다. 주문이나 결제는 실행되지 않았습니다.",
             };
           } finally {
             finished += 1;

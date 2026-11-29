@@ -1,6 +1,6 @@
 "use client";
 
-import { SupplierPurchaseNotice } from "@/components/SupplierPurchaseNotice";
+import { checkNewPurchaseLinks, SupplierPurchaseNotice } from "@/components/SupplierPurchaseNotice";
 import { expand1688ProductNumber, supplierIdentity } from "../../../public/product-launch-tracker-app/lib/supplier-identity.mjs";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -621,6 +621,8 @@ export function InternalChinaPurchaseDraftWorkspaceV2({
   async function persistDraft(
     options: { quiet?: boolean; syncMetadata?: boolean; refresh?: boolean } = {},
   ) {
+    const previousLinks = new Map(initialDraft.lines.map((line) => [line.barcode, line.supplierLink]));
+    await checkNewPurchaseLinks(draft.lines.filter((line) => line.supplierLink !== previousLinks.get(line.barcode)).map((line) => line.supplierLink));
     const response = await fetch(
       `/api/china-order-manager/drafts/${encodeURIComponent(draft.draftId)}`,
       {

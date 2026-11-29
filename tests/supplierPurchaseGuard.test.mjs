@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { decideSupplier, supplierIdentity } from "../public/product-launch-tracker-app/lib/supplier-identity.mjs";
 import { chinaLinkUsagePatch, replaceWithPurchaseAlternate } from "../public/product-launch-tracker-app/lib/china-product-links.mjs";
-import { applySupplierAction, changeSupplierRegistry, readSupplierRegistry } from "../src/lib/supplierPurchaseRegistry.ts";
+import { applySupplierAction, changeSupplierRegistry, readSupplierRegistry, recordObservedSupplier } from "../src/lib/supplierPurchaseRegistry.ts";
 import { assertChangedLaunchLinks, assertPurchaseLinksAllowed, preparePurchaseMetadataLinks } from "../src/lib/supplierPurchaseGuard.ts";
 import { requestLaunchEditorJson } from "../src/lib/productLaunchEditorRequest.ts";
 import { parse1688OfferLink } from "../local-agent/src/alibaba1688-cart-plan.mjs";
@@ -149,6 +149,29 @@ test("blocked saves are surfaced exactly once and temporary server failures stil
   assert.equal(fetchMock.mock.callCount(), 1);
   assert.deepEqual(await requestLaunchEditorJson("/edit"), { ok: true });
   assert.equal(fetchMock.mock.callCount(), 3);
+});
+
+test("seller card links a new offer to its exact restricted shop before ordering and never replaces a confirmed seller", async (t) => {
+  const db = storage(t);
+  await changeSupplierRegistry({ ...sample, revision: null }, "owner");
+  const sighting = { offerId: alternative, detailUrl: offer(alternative), shop, name: label };
+  for (const bad of [{ ...sighting, detailUrl: offer(first) }, { ...sighting, detailUrl: "https://" + shop + "/?offerId=" + alternative },
+    { ...sighting, shop: shop + ".example" }, { ...sighting, shop: otherShop + "/?shop=" + shop }]) {
+    await assert.rejects(recordObservedSupplier(bad, "owner"), matches(400));
+  }
+  const [one, again] = await Promise.all([recordObservedSupplier(sighting, "owner"), recordObservedSupplier(sighting, "owner")]);
+  assert.deepEqual(one, again);
+  assert.equal(one.decision.status, "blocked");
+  assert.equal(db.writes(), 2);
+  await assert.rejects(assertPurchaseLinksAllowed([alternative]), matches(422));
+  await assert.rejects(recordObservedSupplier({ ...sighting, shop: otherShop }, "owner"), matches(409));
+  const otherId = "910000000004";
+  const clear = await recordObservedSupplier({ ...sighting, offerId: otherId, detailUrl: offer(otherId), shop: otherShop, name: "다른 상점" }, "owner");
+  assert.equal(clear.decision.status, "clear");
+  await assertPurchaseLinksAllowed([otherId]);
+  const { registry } = await readSupplierRegistry();
+  assert.equal(registry.links.find((link) => link.offerId === alternative)?.source, "detail-seller-card");
+  assert.equal(registry.links.find((link) => link.offerId === first)?.source, undefined);
 });
 
 test("cart only accepts a fresh positive reply for the exact requested offer IDs", async () => {

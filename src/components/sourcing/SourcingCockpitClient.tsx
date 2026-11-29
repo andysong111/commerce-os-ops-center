@@ -386,7 +386,7 @@ function Badge({ children, tone = "blue" }: { children: ReactNode; tone?: "blue"
 }
 
 function LinkBlock({ title, url, name, compact = false }: { title: string; url?: string; name?: string; compact?: boolean }) {
-  return <div className={compact ? "rounded-xl bg-slate-50 p-3" : "mt-5 rounded-2xl bg-blue-50 p-4"}><p className="text-xs font-bold text-slate-500">{title}</p>{url ? <a href={url} target="_blank" rel="noreferrer" className="mt-1 block truncate text-sm font-bold text-blue-700 hover:underline">{url}</a> : <p className="mt-1 text-sm text-slate-500">추천 링크가 없습니다.</p>}{url && <SupplierPurchaseNotice value={url} name={name} />}</div>;
+  return <div className={compact ? "rounded-xl bg-slate-50 p-3" : "mt-5 rounded-2xl bg-blue-50 p-4"}><p className="text-xs font-bold text-slate-500">{title}</p>{url ? <a href={url} target="_blank" rel="noreferrer" className="mt-1 block truncate text-sm font-bold text-blue-700 hover:underline">{url}</a> : <p className="mt-1 text-sm text-slate-500">추천 링크가 없습니다.</p>}{url && <SupplierPurchaseNotice value={url} name={name} checkPreview />}</div>;
 }
 
 function List({ title, items }: { title: string; items: string[] }) {

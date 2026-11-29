@@ -8,7 +8,7 @@ export type SupplierRule = {
   createdAt: string;
   releasedAt: string | null;
 };
-export type SupplierLink = { offerId: string; shop: string; name: string; confirmedAt: string };
+export type SupplierLink = { offerId: string; shop: string; name: string; confirmedAt: string; source?: "detail-seller-card" };
 export type SupplierRegistry = { rules: SupplierRule[]; links: SupplierLink[] };
 export type SupplierDecision = {
   status: "other" | "blocked" | "needs-offer" | "name" | "unknown" | "clear";

@@ -44,7 +44,7 @@ test("dedicated collector remains independent from detail-page SaaS", () => {
 });
 
 test("collector v0.1.3 supports popup recovery and robust 1688 link health", () => {
-  assert.equal(collectorManifest.version, "0.1.3");
+  assert.equal(collectorManifest.version, "0.1.4");
   assert.ok(collectorManifest.host_permissions.includes("https://*.vercel.app/*"));
   assert.deepEqual(collectorManifest.content_scripts[0].js.slice(0, 4), [
     "content-1688-audit-v013.js",
@@ -70,7 +70,7 @@ test("collector v0.1.3 supports popup recovery and robust 1688 link health", () 
   }
   assert.match(zipRoute, /content-1688-audit-v013\.js/);
   assert.match(zipRoute, /content-1688-recovery-v013\.js/);
-  assert.match(zipRoute, /commerce-os-keyword-lab-collector-v0\.1\.3\.zip/);
+  assert.match(zipRoute, /commerce-os-keyword-lab-collector-v0\.1\.4\.zip/);
 });
 
 test("identity analysis still uses only 1688 source truth", () => {

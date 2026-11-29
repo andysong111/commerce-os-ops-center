@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { supplierIdentity, supplierNameKey, type SupplierRegistry, type SupplierRule } from "../../public/product-launch-tracker-app/lib/supplier-identity.mjs";
+import { decideSupplier, supplierIdentity, supplierNameKey, type SupplierRegistry, type SupplierRule } from "../../public/product-launch-tracker-app/lib/supplier-identity.mjs";
 import { createSupabaseAdminClient } from "./supabase/admin.ts";
 
 const registryId = "1688-supplier-purchase-policy:v1";
@@ -101,14 +101,49 @@ export async function changeSupplierRegistry(input: Record<string, unknown>, act
   const now = new Date().toISOString();
   const registry = applySupplierAction(current.registry, input, now);
   if (registry === current.registry) return current;
+  return writeSupplierRegistry(current, registry, actor, now);
+}
+
+async function writeSupplierRegistry(current: { revision: string | null }, registry: SupplierRegistry, actor: string, now: string): Promise<{ registry: SupplierRegistry; revision: string }> {
   const values = { result_snapshot: registry, actor_id: actor, finished_at: now };
   const db = (await database()).from("commerce_operation_runs");
   const result = current.revision
     ? await db.update(values).eq("source_event_id", registryId).eq("operation_type", operation).eq("updated_at", current.revision).select("result_snapshot,updated_at")
     : await db.insert({ ...values, operation_type: operation, status: "SUCCEEDED", source: "ops-center", source_event_id: registryId,
         correlation_id: registryId, actor_type: "OPS_OPERATOR" }).select("result_snapshot,updated_at");
-  if (result.error?.code === "23505" || (!result.error && Array.isArray(result.data) && !result.data.length)) throw conflict();
+  if (result.error?.code === "23505" || (!result.error && Array.isArray(result.data) && !result.data.length)) {
+    throw new SupplierPolicyError("다른 변경이 먼저 저장됐습니다. 목록을 다시 불러온 뒤 확인하세요.", 409);
+  }
   const row = Array.isArray(result.data) ? result.data[0] : null;
   if (result.error || !isRegistry(row?.result_snapshot) || !row.updated_at) throw new SupplierPolicyError("변경 결과를 확인하지 못했습니다. 목록을 다시 불러오세요.", 503);
   return { registry: row.result_snapshot, revision: String(row.updated_at) };
+}
+
+// Only the authenticated owner can publish a sighting. Manual links win on conflict.
+export async function recordObservedSupplier(input: Record<string, unknown>, actor: string) {
+  const offerId = field(input, "offerId", 20);
+  const detailUrl = field(input, "detailUrl", 180);
+  const shop = field(input, "shop", 120);
+  const name = field(input, "name", 100);
+  if (!/^\d{6,20}$/.test(offerId) || detailUrl.replace(/\/$/, "") !== `https://detail.1688.com/offer/${offerId}.html` ||
+      !/^shop\d+\.1688\.com$/.test(shop)) throw new SupplierPolicyError("상품번호와 판매자 카드의 상점 주소를 확인하세요.");
+
+  for (let attempt = 0; ; attempt++) {
+    const current = await readSupplierRegistry();
+    const prior = current.registry.links.find((link) => link.offerId === offerId);
+    if (prior && prior.shop !== shop) throw new SupplierPolicyError("기존에 확인한 상점과 다릅니다. 주문불가 관리에서 확인하세요.", 409);
+    if (prior) return { decision: decideSupplier(current.registry, offerId), offerId, shop };
+    const now = new Date().toISOString();
+    const registry = { ...current.registry, links: [...current.registry.links,
+      { offerId, shop, name, confirmedAt: now, source: "detail-seller-card" as const }] };
+    try {
+      const saved = await writeSupplierRegistry(current, registry, actor, now);
+      if (saved.registry.links.find((link) => link.offerId === offerId)?.shop !== shop) {
+        throw new SupplierPolicyError("판매 상점 저장 결과가 입력한 상품과 다릅니다.", 503);
+      }
+      return { decision: decideSupplier(saved.registry, offerId), offerId, shop };
+    } catch (error) {
+      if (!(error instanceof SupplierPolicyError) || error.status !== 409 || attempt >= 2) throw error;
+    }
+  }
 }

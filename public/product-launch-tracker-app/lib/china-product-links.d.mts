@@ -21,6 +21,7 @@ export function normalizeChinaLinkUsage(value: unknown): ChinaLinkUsage;
 export function readLegacyChinaLinkUsage(item: unknown): ChinaLinkUsage;
 export function readChinaLinkUsage(item: unknown): ChinaLinkUsage;
 export function readChinaPurchaseLink(item: unknown): string;
+export function changedChinaPurchaseLinks(before: unknown, after: unknown): string[];
 export function readChinaDetailPageLink(item: unknown): string;
 export function setChinaLinkUsageInput(
   usage: ChinaLinkUsage, role: "purchaseUrl" | "detailPageUrl", value: string,

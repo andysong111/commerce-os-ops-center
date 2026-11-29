@@ -13,6 +13,11 @@ const FILES = [
   "content-1688-health.js",
   "content-1688.js",
   "content-ops.js",
+  "supplier-detail.js",
+  "supplier-ops.js",
+  "supplier-worker.js",
+  "supplier-check.html",
+  "supplier-check.js",
   "README.txt",
 ] as const;
 
@@ -30,7 +35,7 @@ export async function GET() {
       headers: {
         "Content-Type": "application/zip",
         "Content-Disposition":
-          'attachment; filename="commerce-os-keyword-lab-collector-v0.1.3.zip"',
+          'attachment; filename="commerce-os-keyword-lab-collector-v0.1.4.zip"',
         "Cache-Control": "no-store",
       },
     });

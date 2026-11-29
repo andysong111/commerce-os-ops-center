@@ -129,7 +129,7 @@ test("Collector는 영구 링크 오류와 일시적 접속 문제를 분리한�
     await read("public/keyword-lab-collector/manifest.json"),
   );
 
-  assert.equal(manifest.version, "0.1.3");
+  assert.equal(manifest.version, "0.1.4");
   assert.deepEqual(manifest.content_scripts[0].js.slice(0, 4), [
     "content-1688-audit-v013.js",
     "content-1688-recovery-v013.js",

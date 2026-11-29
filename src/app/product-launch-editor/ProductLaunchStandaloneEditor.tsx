@@ -1,12 +1,13 @@
 "use client";
 
-import { SupplierPurchaseNotice } from "@/components/SupplierPurchaseNotice";
+import { checkNewPurchaseLinks, SupplierPurchaseNotice } from "@/components/SupplierPurchaseNotice";
 import Link from "next/link";
 import { requestLaunchEditorJson } from "@/lib/productLaunchEditorRequest";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   MAX_CHINA_PRODUCT_LINKS,
   addChinaPurchaseAlternate,
+  changedChinaPurchaseLinks,
   chinaLinkUsagePatch,
   normalizeChinaLinkUsage,
   readChinaLinkUsage,
@@ -567,6 +568,7 @@ export default function ProductLaunchStandaloneEditor({ itemId }: { itemId: stri
     };
 
     try {
+      await checkNewPurchaseLinks(changedChinaPurchaseLinks(item, chinaLinks));
       await requestLaunchEditorJson<{ ok?: boolean }>(ITEM_API, {
         method: "PATCH",
         body: JSON.stringify({
