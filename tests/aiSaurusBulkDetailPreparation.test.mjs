@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   acceptSaurusHostedReceipt, confirmSaurusApprovalReadback, newSaurusBatch, planSaurusApproval, planSaurusRetry, planSaurusRun,
-  refreshSaurusPreparation, saurusSelectionHash, updateSaurusPreparation,
+  enqueueSaurusCollection, refreshSaurusPreparation, saurusSelectionHash, updateSaurusPreparation,
 } from "../src/lib/aiSaurusBulkDetailCore.ts";
 import { AI_SAURUS_REVIEW_ROLES, saurusResultImageUrl } from "../src/lib/aiSaurusReviewAssets.ts";
 
@@ -40,6 +40,19 @@ function prepared() {
     { id: "p1", options: ["커스텀"] }, { id: "p2", options: ["기본"] },
   ], true, date);
 }
+test("AAA505 can join an existing collection queue exactly once while another product is in provider quality review", () => {
+  const ready = prepared();
+  const queued = {...ready.products[0],id:"p0"};
+  const active = {...ready.products[1], id:"496", stage:"running"};
+  const current = {...ready, products:[active,queued,...ready.products],queuedIds:["p0"]};
+  const next = enqueueSaurusCollection(current,[{id:"p2",options:["확정"]},{id:"p1",options:["검토"]}],date);
+  assert.deepEqual(next.queuedIds,["p0","p2","p1"]);
+  assert.deepEqual(next.products.slice(0,2),[active,queued]);
+  assert.equal(next.revision,current.revision+1);
+  assert.throws(() => enqueueSaurusCollection(next,[{id:"p1",options:["검토"]}],date));
+  assert.throws(() => enqueueSaurusCollection(current,[{id:"496",options:[]}],date));
+});
+
 function fixtureAssetId(product, index) {
   return "a0c50129-d3d0-4efe-b4bf-" + String((product.id === "p1" ? 100 : 200) + index).padStart(12, "0");
 }

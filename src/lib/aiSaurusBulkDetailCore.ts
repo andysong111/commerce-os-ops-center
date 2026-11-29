@@ -206,6 +206,12 @@ export function updateSaurusPreparation(batch: AiSaurusDetailBatch, edits: unkno
   };
 }
 
+export function enqueueSaurusCollection(batch: AiSaurusDetailBatch, edits: unknown, now: string) {
+  const next = updateSaurusPreparation(batch, edits, true, now);
+  const selected = parseSaurusSelection((edits as unknown[]).map(edit => object(edit).id));
+  return {...next, queuedIds:[...(batch.queuedIds ?? []), ...selected]};
+}
+
 export function refreshSaurusPreparation(batch: AiSaurusDetailBatch, fresh: AiSaurusDetailBatch) {
   const byId = new Map(fresh.products.map((product) => [product.id, product]));
   const products = batch.products.map((product) => {
