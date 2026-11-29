@@ -14,7 +14,7 @@ import {
   saveSaurusReviewBatch, SaurusStoreError,
 } from "@/lib/aiSaurusBulkDetailStore";
 import {
-  confirmSaurusApprovalReadback, inspectSaurusExistingImages, newSaurusBatch, object, parseSaurusSelection, planSaurusApproval,
+  confirmSaurusApprovalReadback, enqueueSaurusCollection, inspectSaurusExistingImages, newSaurusBatch, object, parseSaurusSelection, planSaurusApproval,
   planSaurusImageConfirmation, planSaurusReviewDecision, refreshSaurusPreparation, requireSaurusProductIdentity, requireSaurusSourcingItems,
   reserveSaurusApproval, sameSaurusReviewOptions, saurusBatchRevisionMode, saurusSelectionHash, updateSaurusPreparation,
 } from "@/lib/aiSaurusBulkDetailCore";
@@ -27,7 +27,7 @@ import {
 import { opsDetailSecret } from "@/lib/opsDetailDispatch";
 import {
   browserLaunchUrl, readOpsSaurusRelease, readOpsSaurusStatus, reconcileOpsSaurusStatus, replaceProduct, startOpsSaurusProduct,
-  verifySaurusFailedRetry,
+  verifySaurusFailedRetry, opsQualityAction,
 } from "@/lib/aiSaurusBulkDetailProvider";
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
@@ -144,10 +144,11 @@ export async function POST(request: NextRequest) {
   const owner = auth.value.userId;
   const input = object(await request.json().catch(() => null));
   const now = new Date().toISOString();
-  const live = ["start", "resume", "refresh", "approve", "retry", "reject", "manual_save", "clear_queue"].includes(String(input.action));
-  if (["start", "resume", "refresh"].includes(String(input.action)) && connection() !== "connected") {
+  const live = ["start", "resume", "refresh", "approve", "retry", "reject", "manual_save", "clear_queue", "enqueue", "gallery", "correct", "resume_analysis"].includes(String(input.action));
+  if (["start", "resume", "refresh", "enqueue", "gallery", "correct", "resume_analysis"].includes(String(input.action)) && connection() !== "connected") {
     return result({ ok: false, code: "AI_SAURUS_CONNECTION_LOCKED", message: "AI 사우루스 실제 연결은 준비 단계에서 잠겨 있습니다." }, 409);
   }
+  const qualityRequest = input.action === "gallery" || input.action === "correct" || input.action === "resume_analysis";
   const needsOperator = live || connection() === "connected";
   const email = needsOperator ? await requireOperatorEmail(owner) : "";
   if (needsOperator && !email) {
@@ -196,16 +197,22 @@ export async function POST(request: NextRequest) {
       return result({ ok: true, batch: saved, connection: connection() }, 201);
     }
     if ((!live && !["save", "prepare"].includes(String(input.action))) ||
-        typeof input.batchId !== "string" || !UUID.test(input.batchId) || !Number.isInteger(input.revision)) {
+        typeof input.batchId !== "string" || !UUID.test(input.batchId) || (!qualityRequest && !Number.isInteger(input.revision))) {
       return result({ ok: false, message: "작업 묶음과 저장 요청을 확인해 주세요." }, 400);
     }
     const batch = await findSaurusBatch(config.value, owner, { id: input.batchId });
     if (!batch) return result({ ok: false, message: "작업 묶음을 찾지 못했습니다." }, 404);
     const revision = saurusBatchRevisionMode(input.action, Number(input.revision), batch.revision);
-    if (revision === "conflict") {
+    if (revision === "conflict" && !qualityRequest) {
       return result({ ok: false, message: "다른 곳에서 작업을 수정했습니다. 새로고침 후 다시 저장해 주세요." }, 409);
     }
     if (live) {
+      if (input.action === "enqueue") {
+        const release = await readOpsSaurusRelease();
+        if (!release.backgroundReview) return result({ok:false, message:"백그라운드 수집 연결을 확인해 주세요."},409);
+        const next = enqueueSaurusCollection(batch, input.edits, now);
+        return result({ok:true, batch: await saveSaurusBatch(config.value, owner, next)});
+      }
       if (input.action === "clear_queue") {
         const next = { ...batch, queuedIds: [], updatedAt: now, revision: batch.revision + 1 };
         return result({ ok: true, batch: await saveSaurusBatch(config.value, owner, next) });
@@ -214,6 +221,19 @@ export async function POST(request: NextRequest) {
       const selected = ids.map((id) => batch.products.find((product) => product.id === id));
       if (selected.some((product) => !product || (product.dispatch && product.dispatch.email !== email))) {
         return result({ ok: false, message: "이 계정으로 선택한 제작 작업을 사용할 수 없습니다." }, 403);
+      }
+      if (qualityRequest) {
+        const product = selected[0];
+        if (ids.length !== 1 || !product?.dispatch?.providerJobId || product.stage !== "running" ||
+            product.dispatch.providerJobId !== input.jobId) return result({ok:false, message:"제작 작업을 다시 확인해 주세요."},409);
+        if (input.action === "gallery") return result(await opsQualityAction(product,"gallery"));
+        if (typeof input.version !== "string" || !input.version || input.version.length > 60) return result({ok:false, message:"최신 검수 결과를 확인해 주세요."},400);
+        if (input.action === "resume_analysis") return result(await opsQualityAction(product,"resume_analysis",input.version));
+        if (!Array.isArray(input.roles) || !input.roles.length ||
+            input.roles.length > 12 || !input.roles.every(role => typeof role === "string" && role.length <= 64)) {
+          return result({ok:false, message:"다시 제작할 이미지를 선택해 주세요."},400);
+        }
+        return result(await opsQualityAction(product,"correct",input.version,input.roles));
       }
       if (input.action === "start" || input.action === "resume" || input.action === "refresh") {
         if (ids.length !== 1) return result({ ok: false, message: "제작 작업은 상품별로 실행됩니다." }, 400);

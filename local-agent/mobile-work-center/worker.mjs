@@ -26,8 +26,8 @@ export function createWindowsWorkAdapter({ fetchImpl = fetch, wait = delay, now 
     return { status: response.status, ok: response.ok && body.ok === true, body };
   }
 
-  async function getCenter() {
-    const { ok, body } = await request(`${LOCAL_ORIGIN}/api/state`);
+  async function getCenter(checkShopling = false) {
+    const { ok, body } = await request(`${LOCAL_ORIGIN}/api/state`, checkShopling ? { headers: { "x-commerce-os-session-check": "work" } } : {});
     if (!ok || !Array.isArray(body.state?.actions)) throw new Error("LOCAL_WORK_CENTER_OFFLINE");
     return body.state;
   }
@@ -80,7 +80,7 @@ export function createWindowsWorkAdapter({ fetchImpl = fetch, wait = delay, now 
   }
 
   async function requestShoplingSession(requestId, release = async () => {}) {
-    const center = await getCenter();
+    const center = await getCenter(true);
     const busy = centerBusy(center);
     if (!busy && center.shoplingSession?.ready && center.shoplingSession.matchedAccount) return true;
     await release();
@@ -190,7 +190,7 @@ export function createWindowsWorkAdapter({ fetchImpl = fetch, wait = delay, now 
     const command = normalizeWorkRequest(raw);
     if (!command || now() - command.issuedAt >= REQUEST_MAX_AGE_MS || command.issuedAt > now() + 30_000) return result("failed", "REJECTED_BY_PC");
     const action = mobileAction(command.actionId);
-    const center = await getCenter().catch(() => null);
+    const center = await getCenter(action.kind === "local").catch(() => null);
     if (!center) return result("needs_pc", "CHECK_PC");
     if (action.kind === "diagnostic") return result("completed", "PC_READY");
     if (centerBusy(center)) return result("needs_pc", "AGENT_BUSY");

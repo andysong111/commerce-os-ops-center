@@ -4,7 +4,7 @@ import { readSaurusReviewAssets, saurusResultImageUrl } from "./aiSaurusReviewAs
 import { AI_SAURUS_MAX_ATTEMPTS, SAURUS_UNBILLED_EXPIRY, isSaurusUnbilledExpiry, type AiSaurusBatchProduct, type AiSaurusDetailBatch } from "./aiSaurusBulkDetailTypes";
 import {
   canonicalOpsOffer, OPS_SAURUS_CONTRACT, OPS_SAURUS_PRODUCTION, OPS_SAURUS_STATUS_PATH,
-  opsDetailSecret, signOpsDispatch, type OpsDetailDispatch,
+  opsCorrectionKey, opsDetailSecret, signOpsDispatch, type OpsDetailDispatch,
 } from "./opsDetailDispatch";
 
 const SHA = /^[a-f0-9]{64}$/;
@@ -66,6 +66,17 @@ export async function readOpsSaurusStatus(product: AiSaurusBatchProduct, now = D
   return productionJson(OPS_SAURUS_STATUS_PATH, {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action: "status", dispatch: signOpsDispatch(payload, opsDetailSecret()) }),
+  });
+}
+
+export async function opsQualityAction(product: AiSaurusBatchProduct, action: "gallery" | "correct" | "resume_analysis", version = "", roles: string[] = []) {
+  const jobId = product.dispatch?.providerJobId;
+  if (!jobId || product.stage !== "running") throw Error("검수 중인 제작 작업을 찾지 못했습니다.");
+  const secret = opsDetailSecret();
+  const key = action === "gallery" ? secret : opsCorrectionKey(secret, jobId, action + ":" + version, roles);
+  return productionJson(OPS_SAURUS_STATUS_PATH, {
+    method: "POST", headers: {"Content-Type":"application/json"},
+    body: JSON.stringify({action, jobId, version, roles, dispatch:signOpsDispatch(dispatchClaims(product, Date.now()+60_000), key)}),
   });
 }
 
@@ -136,7 +147,10 @@ export function reconcileOpsSaurusStatus(product: AiSaurusBatchProduct, state: R
   const next = { ...product, dispatch: { ...dispatch, providerJobId: state.providerJobId } };
   if (state.state === "running") {
     const progress = Math.min(99, Math.max(0, Number(state.progress) || 0));
-    return dispatch.progress === progress && dispatch.providerJobId ? product : { ...next, dispatch: { ...next.dispatch, progress } };
+    const value = state.attention;
+    const attention = value === "quality" || value === "analysis" || value === "provider" || value === "input" ? value : undefined;
+    return dispatch.progress === progress && dispatch.providerJobId && dispatch.attention === attention
+      ? product : { ...next, dispatch: { ...next.dispatch, progress, attention } };
   }
   if (!Number.isSafeInteger(state.creditCost) || Number(state.creditCost) < 0 ||
       Number(state.creditCost) > dispatch.maxCredits || typeof state.costReceiptId !== "string" || !state.costReceiptId)

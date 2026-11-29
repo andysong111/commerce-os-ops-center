@@ -76,6 +76,7 @@ export type AiSaurusBatchProduct = {
     startedAt: string;
     providerJobId?: string;
     progress?: number;
+    attention?: "quality" | "analysis" | "provider" | "input";
   };
   run?: AiSaurusRun;
   receipt?: AiSaurusHostedReceipt;

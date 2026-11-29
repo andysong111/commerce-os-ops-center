@@ -259,7 +259,7 @@ export async function dispatchRestockJob(
   if (requestSession) {
     const ready = await requestSession(job.id, async () => {
       if (!isHistory)
-        await call({ action: "defer", id: job.id, note: "SHOPLING" });
+        await call({ action: "defer", id: job.id, note: "SHOPLING", waitingForLogin: true });
     });
     if (!ready) return;
   }
@@ -311,7 +311,7 @@ export async function dispatchRestockJob(
     }
   } finally {
     if (!claimed && !claimStarted) {
-      await call({ action: "defer", id: job.id, note: reason });
+      await call({ action: "defer", id: job.id, note: reason, waitingForLogin: needsLogin });
       // The closed G6 tab and its expired ticket cannot be reused after login.
       if (needsLogin) await requestSession?.(job.id);
     }
@@ -350,6 +350,7 @@ export async function pollRestockSms(config, requestSession) {
       requestSession,
     );
   if (!quote) return;
+  if (requestSession && !await requestSession(quote.ticket)) return;
   const observations = [];
   try {
     await ownedTab(

@@ -36,13 +36,30 @@ test("AAA506 and AAA496 each have one card through review, production and filter
       }));
       const batch = {id: "fixture", revision: 1, products, queuedIds: []};
       const actions = [];
+      const requests = [];
+      let quality = false;
       await page.setRequestInterception(true);
       page.on("request", async req => {
         const path = new URL(req.url()).pathname;
         if (path === "/workbench") return req.respond({contentType: "text/html", body: '<div id="root"></div><script src="/ui.js"></script>'});
         if (path === "/ui.js") return req.respond({contentType: "text/javascript", body: bundle.outputFiles[0].text});
         if (path === "/api/ai-saurus-bulk-detail") {
-          if (req.method() === "POST") actions.push(JSON.parse(req.postData()).action);
+          if (req.method() === "POST") {
+            const body = JSON.parse(req.postData());
+            actions.push(body.action);
+            requests.push(body);
+            if (body.action === "gallery") {
+              const images = ["대표", "부가 1", "상세 첫 이미지"].map((label,index) => ({
+                role:["main","sub","hook"][index], url:"/preview/"+index, label, reason:"공급 원본과 형태 비교", failed:index !== 1,
+              }));
+              return req.respond({contentType:"application/json",body:JSON.stringify({version:"review-1",summary:"검수 결과",
+                images:body.jobId === "job-496" ? images : [], resumeAnalysis: body.jobId === "job-506"})});
+            }
+            if (body.action === "correct" || body.action === "resume_analysis") {
+              return req.respond({contentType:"application/json", body:'{"ok":true}'});
+            }
+            if (quality && body.action === "enqueue") batch.queuedIds = ["p1"];
+          }
           return req.respond({contentType: "application/json", body: JSON.stringify({
             connection: "connected", inlineReview: true, backgroundReview: background, batch, batches: [], maxCredits: 13,
           })});
@@ -93,6 +110,35 @@ test("AAA506 and AAA496 each have one card through review, production and filter
         assert.deepEqual(await counts(), [1, 1, 1]);
       }
       assert.ok(actions.every(action => action === "refresh"));
+      if (background) {
+        // Real incident: two stopped provider jobs must not lock the third product's collection.
+        quality = true;
+        Object.assign(products[0].dispatch, {providerJobId:"job-496",attention:"quality",progress:95});
+        Object.assign(products[2].dispatch, {attention:"analysis"});
+        products[1].stage = "waiting_connection";
+        await page.reload();
+        const gallery = await page.waitForSelector('section[aria-label="이미지 품질 검수"]');
+        await gallery.waitForSelector("img");
+        assert.equal((await gallery.$$("img")).length,3);
+        const failed = await gallery.$$('input[type="checkbox"]');
+        assert.equal(failed.length,2);
+        await failed[0].click();
+        await (await gallery.waitForSelector("button::-p-text(선택한 불합격 이미지 1장 다시 제작)")).click();
+        await gallery.waitForSelector("p::-p-text(부분 재제작을 접수했습니다)");
+        assert.deepEqual(requests.filter(row => row.action === "correct"), [
+          {action:"correct",batchId:"fixture",itemIds:["p0"],jobId:"job-496",version:"review-1",roles:["hook"]},
+        ]);
+        assert.equal((await page.$$("[data-saurus-spinner]")).length,0);
+        const analysis = await page.waitForSelector('section[aria-label="분석 복구"]');
+        await (await analysis.waitForSelector("button::-p-text(저장된 옵션으로 분석 재개)")).click();
+        await analysis.waitForSelector("p::-p-text(기존 작업의 분석 재개를 접수했습니다)");
+        assert.equal(requests.filter(row => row.action === "resume_analysis")[0].jobId,"job-506");
+        const enqueue = await page.waitForSelector("button::-p-text(선택 상품 수집 대기열에 추가)");
+        assert.equal(await enqueue.evaluate(el => el.disabled),false);
+        await enqueue.click();
+        await page.waitForFunction(() => document.body.innerText.includes("수집 순서 대기"));
+        assert.deepEqual(requests.filter(row => row.action === "enqueue")[0].edits,[{id:"p1",options:[]}]);
+      }
       await page.close();
     }
   } finally { await browser.close(); }
