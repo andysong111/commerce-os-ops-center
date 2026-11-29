@@ -23,7 +23,6 @@ import {
   type RestockDetails,
 } from "@/lib/restockAlertCore";
 
-import type { QuoteView } from "@/lib/restockMarketOffer";
 type Settings = {
   sender: string;
   mode: string;
@@ -80,14 +79,8 @@ export function RestockAlerts({ draft }: { draft: string }) {
     [version, reload] = useState(0),
     [offset, page] = useState(0);
   const [editing, setEditing] = useState("");
-  const [quote, setQuote] = useState<{ key: string; view: QuoteView } | null>(
-    null,
-  );
-  const [quoteVersion, refreshQuote] = useState(0);
-  const retryBarcode = useRef("");
   const [testPhone, setTestPhone] = useState("");
   const testKey = useRef("");
-  const [rechecked, setRechecked] = useState(false);
   const [lookup, setLookup] = useState<{
     key: string;
     name: string;
@@ -98,6 +91,7 @@ export function RestockAlerts({ draft }: { draft: string }) {
   const [modelSearch, setModelSearch] = useState<{
     query: string;
     models: RestockModel[];
+    conflict?: boolean;
     message: string;
   } | null>(null);
   const [modelVersion, retryModels] = useState(0);
@@ -120,6 +114,7 @@ export function RestockAlerts({ draft }: { draft: string }) {
           setModelSearch({
             query: barcode,
             models: result.models,
+            conflict: result.conflict,
             message: result.conflict
               ? "상품 원장의 B코드 연결이 중복되어 확인이 필요합니다."
               : "일치하는 모델이 없습니다. 옵션 번호까지 입력해 보세요.",
@@ -138,49 +133,6 @@ export function RestockAlerts({ draft }: { draft: string }) {
       ctrl.abort();
     };
   }, [barcode, searchable, form.selectedModel, modelVersion]);
-  const quoteKey = barcode + "|" + quoteVersion;
-  useEffect(() => {
-    if (!form.includeLowestOffer || !/^B[A-Z]{1,2}\d+-\d+$/.test(barcode))
-      return;
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    const started = Date.now();
-    async function read(first: boolean) {
-      try {
-        const view: QuoteView = first
-          ? await request("/api/restock-alerts", {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              signal: controller.signal,
-              body: JSON.stringify({
-                action: "quote",
-                barcode,
-                retry: retryBarcode.current === barcode,
-              }),
-            })
-          : await request(
-              "/api/restock-alerts?offer=" + encodeURIComponent(barcode),
-              { signal: controller.signal },
-            );
-        if (controller.signal.aborted) return;
-        retryBarcode.current = "";
-        setQuote({ key: quoteKey, view });
-        if (view.state === "pending" && Date.now() - started < 185_000)
-          timer = setTimeout(() => void read(false), 3500);
-        else if (view.state === "pending")
-          setQuote({ key: quoteKey, view: { state: "unavailable" } });
-      } catch {
-        if (!controller.signal.aborted)
-          setQuote({ key: quoteKey, view: { state: "unavailable" } });
-      }
-    }
-    timer = setTimeout(() => void read(true), 500);
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
-  }, [barcode, form.includeLowestOffer, quoteKey]);
-
   useEffect(() => {
     if (!/^B[A-Z]{1,2}\d+-\d+$/.test(barcode)) return;
     const ctrl = new AbortController(),
@@ -232,7 +184,6 @@ export function RestockAlerts({ draft }: { draft: string }) {
       setFeedback(success);
       if (clear) {
         setEditing("");
-        setRechecked(false);
         setForm({ ...blankRestock, barcode: "", phone: "" });
         key.current = "";
         page(0);
@@ -249,27 +200,26 @@ export function RestockAlerts({ draft }: { draft: string }) {
   }
   const now = new Date(data?.asOf || 0);
   const match = lookup?.key === lookupKey ? lookup : null;
-  const quoteView =
-    form.includeLowestOffer && quote?.key === quoteKey ? quote.view : null;
-  const winner = quoteView?.state === "ready" ? quoteView.result?.offer : null;
-  let details: RestockDetails = form;
+  const exactModel = form.selectedModel ?? (
+    validBarcode && modelSearch?.query === barcode && !modelSearch.conflict &&
+    modelSearch.models.length === 1 && modelSearch.models[0].barcode === barcode
+      ? modelSearch.models[0]
+      : undefined
+  );
+  let details: RestockDetails = { ...form, selectedModel: exactModel };
   try {
-    details = { ...parseRestockDetails(form, now), selectedModel: form.selectedModel };
+    details = { ...parseRestockDetails(form), selectedModel: exactModel };
   } catch {
     // Keep the draft visible while a field is incomplete. Submission validates it.
   }
   const localPreview = composeRestock(
-    {
-      ...details,
-      comparedAt: editing && !rechecked ? form.comparedAt : details.comparedAt,
-    },
-    match?.name || barcode || "상품명·옵션",
+    details,
+    match?.name || "상품",
     details.storeUrl ||
       match?.url ||
       "",
     now,
     data?.settings.opt_out || "",
-    winner,
   );
   const draftKey = JSON.stringify([form, localPreview]);
   const updatedPreview = replacement?.key === draftKey ? replacement : null;
@@ -311,6 +261,7 @@ export function RestockAlerts({ draft }: { draft: string }) {
           {
             ...form,
             barcode,
+            selectedModel: exactModel,
             expectedBody: testBody,
             action: "send-preview",
             id: previewKey.current.id,
@@ -334,7 +285,7 @@ export function RestockAlerts({ draft }: { draft: string }) {
     void save(
       {
         ...form,
-        rechecked,
+        selectedModel: exactModel,
         id: editing || key.current,
         action: editing ? "edit" : "register",
       },
@@ -482,156 +433,14 @@ export function RestockAlerts({ draft }: { draft: string }) {
                 : "신청을 저장하면 입고 시 상품 연결을 다시 조회합니다."}
             </p>
           )}
-          <div className="rounded-lg border p-3">
-            <label className="flex items-center gap-2 text-sm font-semibold">
-              <input
-                type="checkbox"
-                checked={Boolean(form.includeLowestOffer)}
-                onChange={(e) => {
-                  set("includeLowestOffer", e.target.checked);
-                  refreshQuote((v) => v + 1);
-                }}
-              />
-              최저가 구매처를 문자에 추가
-            </label>
-            {form.includeLowestOffer && (
-              <div
-                className="mt-2 space-y-1 text-xs text-slate-600"
-                aria-live="polite"
-              >
-                <p>
-                  도매꾹·오너클랜·카페24·스마트스토어의 판매중 옵션 가격을
-                  비교합니다. 배송비와 최소 주문수량은 구매처에서 확인하세요.
-                </p>
-                {!/^B[A-Z]{1,2}\d+-\d+$/.test(barcode) ? (
-                  <p>상품 B코드를 입력해 주세요.</p>
-                ) : winner ? (
-                  <p className="font-semibold text-slate-900">
-                    판매중인 {quoteView?.result?.marketCount}개 마켓 중{" "}
-                    {winner.market} · {winner.price.toLocaleString("ko-KR")}원
-                  </p>
-                ) : (
-                  <p>
-                    {quoteView?.state === "ready"
-                      ? "현재 판매중인 구매처가 없습니다."
-                      : quoteView?.state === "unavailable"
-                        ? "판매가 조회를 마치지 못했습니다. 업무센터 PC의 샵플링 로그인 상태를 확인해 주세요."
-                        : "업무센터 PC에서 판매가를 조회하고 있습니다."}
-                  </p>
-                )}
-                <p>
-                  발송 시점에도 조회합니다. 가격을 확인할 수 없으면 기본
-                  입고알림을 보냅니다.
-                </p>
-                {quoteView && quoteView.state !== "pending" && (
-                  <button
-                    type="button"
-                    className="font-semibold text-blue-700"
-                    onClick={() => {
-                      retryBarcode.current = barcode;
-                      refreshQuote((v) => v + 1);
-                    }}
-                  >
-                    다시 확인
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-          <details className="rounded-lg border p-3">
-            <summary className="cursor-pointer text-sm font-semibold">
-              원래 구매한 마켓 추가 · 선택
-            </summary>
-            <div className="mt-3 grid gap-3">
-              <p className="text-xs text-slate-600">
-                마켓명만 기록해도 됩니다. 링크나 상품번호를 입력하면 문자에도 함께 표시됩니다.
-              </p>
-              <Field title="마켓명">
-                <input
-                  className={inputClass}
-                  list="restock-markets"
-                  placeholder="예: 도매꾹, 스마트스토어"
-                  value={form.marketName}
-                  onChange={(e) => set("marketName", e.target.value)}
-                />
-              </Field>
-              <datalist id="restock-markets">
-                {[
-                  "도매꾹",
-                  "도매매",
-                  "오너클랜",
-                  "스마트스토어",
-                  "쿠팡",
-                  "지마켓",
-                  "옥션",
-                  "11번가",
-                ].map((m) => (
-                  <option key={m} value={m} />
-                ))}
-              </datalist>
-              <Field title="원구매처 상품 링크">
-                <input
-                  type="url"
-                  className={inputClass}
-                  value={form.marketUrl}
-                  onChange={(e) => set("marketUrl", e.target.value)}
-                />
-              </Field>
-              <Field title="원구매처 상품번호">
-                <input
-                  className={inputClass}
-                  placeholder="선택 입력"
-                  value={form.marketItem}
-                  onChange={(e) => set("marketItem", e.target.value)}
-                />
-              </Field>
-              <label className="flex items-start gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={form.promotion}
-                  onChange={(e) => set("promotion", e.target.checked)}
-                />
-                고객이 가격 추천 문자에도 동의했고, 동일 옵션·수량·배송 조건의
-                가격을 확인했습니다.
-              </label>
-              {form.promotion && (
-                <>
-                  <div className="grid grid-cols-2 gap-2">
-                    {(["marketPrice", "ownPrice"] as const).map((f, i) => (
-                      <Field
-                        key={f}
-                        title={i ? "자사몰 가격 (원)" : "원구매처 가격 (원)"}
-                      >
-                        <input
-                          type="number"
-                          required
-                          min="1"
-                          className={inputClass}
-                          value={form[f] || ""}
-                          onChange={(e) => set(f, Number(e.target.value))}
-                        />
-                      </Field>
-                    ))}
-                  </div>
-                  <p className="text-xs text-slate-600">
-                    확인 후 24시간 이내, 오전 8시~오후 9시에 무료수신거부 번호가
-                    설정된 경우 가격을 함께 안내합니다. 그 외에는 기본 입고
-                    안내를 보냅니다.
-                  </p>
-                </>
-              )}
-              {editing && form.promotion && (
-                <label className="flex gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={rechecked}
-                    onChange={(e) => setRechecked(e.target.checked)}
-                  />
-                  지금 두 가격을 다시 확인했습니다.
-                </label>
-              )}
-            </div>
-          </details>
+          <Field title="원래 구매한 상품 링크 (선택)">
+            <input
+              type="url"
+              className={inputClass}
+              value={form.marketUrl}
+              onChange={(e) => set("marketUrl", e.target.value)}
+            />
+          </Field>
           <div className="rounded-lg border p-3">
             <label className="flex items-start gap-2 text-sm">
               <input
@@ -703,11 +512,7 @@ export function RestockAlerts({ draft }: { draft: string }) {
                   !data ||
                   data.settings.mode === "off" ||
                   !/^010\d{8}$/.test(form.phone.replace(/[-()\s]/g, "")) ||
-                  (!!barcode &&
-                    (!validBarcode ||
-                      !match ||
-                      (!!form.includeLowestOffer &&
-                        (!quoteView || quoteView.state === "pending")))) ||
+                  (!!barcode && (!validBarcode || !match)) ||
                   estimatedSmsBytes(testBody) > 2000 ||
                   submittedPreview === previewInput
                 }
@@ -813,7 +618,6 @@ export function RestockAlerts({ draft }: { draft: string }) {
                       className="ml-3 text-blue-700"
                       onClick={() => {
                         setEditing(row.id);
-                        setRechecked(false);
                         setForm({
                           ...row.details!,
                           body: currentRestockDraft(row.details!.body),
