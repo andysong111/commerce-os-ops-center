@@ -16,6 +16,44 @@ import { matchHistory } from "../local-agent/mobile-work-center/restock-browser.
 import { rankRestockOffers } from "../src/lib/restockMarketOffer.ts";
 import { PRODUCT_GROUP_MARKET_REGISTRY } from "../src/lib/productGroupMarketRegistry.ts";
 
+import { searchProductMasterInventoryIdentities } from "../src/lib/productMasterInventoryIdentity.ts";
+
+test("partial model names and model numbers search all ledger pages and return verified matching B-code options", async (t) => {
+  const old = process.env.PRODUCT_MASTER_INTEGRATION_SECRET;
+  process.env.PRODUCT_MASTER_INTEGRATION_SECRET = "fixture";
+  t.after(() => {
+    if (old === undefined) delete process.env.PRODUCT_MASTER_INTEGRATION_SECRET;
+    else process.env.PRODUCT_MASTER_INTEGRATION_SECRET = old;
+  });
+  const pages = [];
+  let term = "미러";
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const endpoint = new URL(url);
+    if (endpoint.pathname.endsWith("/core-page")) {
+      const page = Number(endpoint.searchParams.get("page"));
+      assert.equal(endpoint.searchParams.get("search"), term);
+      pages.push(page);
+      const products = page === 1
+        ? [{productName:"카메라", modelNumber:"AAA001", barcodes:["BBA7-2"]}]
+        : [{productName:"사이드미러 스퀴즈", modelNumber:"AAA405", barcodes:["BBA7-1","BBA7-1","BBA8-1","invalid"]}];
+      return Response.json({ok:true, pageCount:2, page, products});
+    }
+    assert.ok(endpoint.pathname.endsWith("/inventory-identities"));
+    assert.deepEqual(JSON.parse(init.body).barcodes, ["BBA7-1","BBA8-1"]);
+    return Response.json({ok:true, items:[
+      {barcode:"BBA7-1", state:"READY", skuId:"opt-1", modelNo:"AAA405", productName:"사이드미러 스퀴즈", optionName:"단품", productKind:"SINGLE"},
+      {barcode:"BBA8-1", state:"READY", skuId:"other", modelNo:"AAA002", productName:"변경된 모델", productKind:"SINGLE"}
+    ]});
+  });
+  const { identities } = await searchProductMasterInventoryIdentities(" 미러 ");
+  assert.deepEqual(pages, [1,2]);
+  assert.deepEqual(identities.map(row => [row.barcode,row.productName]), [["BBA7-1","사이드미러 스퀴즈"]]);
+  for (const number of ["aAa40", "AAA405"]) {
+    term = number.toLowerCase();
+    const result = await searchProductMasterInventoryIdentities(number);
+    assert.deepEqual(result.identities.map(row => row.barcode), ["BBA7-1"]);
+  }
+});
 test("lowest price follows the exact option and allowed selling accounts across all four markets", () => {
   const row = (mallKey, code, basePrice, status = "판매중") => {
     const a = PRODUCT_GROUP_MARKET_REGISTRY.find((a) => a.mallKey === mallKey);
@@ -115,13 +153,26 @@ test("ordinary request needs only the exact B-code and one mobile number", () =>
 test("optional original product URL is included once and invalid links are rejected", () => {
   const original = "https://domeggook.com/12345678";
   const text = composeRestock(parse({marketUrl: original}).details, "상품", link, noon);
-  assert.ok(text.includes("원래 구매한 상품\n" + original));
+  assert.ok(text.includes("기존 구매하셨던 도매꾹 링크\n" + original));
   assert.ok(composeRestock(parse({marketUrl: link}).details, "상품", link, noon).split(link).length === 2);
   assert.throws(() => parse({ marketUrl: "javascript:alert(1)" }));
   assert.throws(() =>
     parse({ marketUrl: "https://private@mall.example/item/1" }),
   );
   assert.throws(() => parse({ body: "무조건 최저가입니다." }));
+});
+test("original marketplace labels follow the host or the operator's explicit name", () => {
+  for (const [marketUrl, marketName, label] of [
+    ["https://www.domeggook.com/47653458?from=lstGen", undefined, "도매꾹"],
+    ["https://ownerclan.com/V2/product/view.php?selfcode=W12345", undefined, "오너클랜"],
+    ["https://mall.example/item/32", "소매몰", "소매몰"],
+    ["https://www.domeggook.com/12", "도매매", "도매매"],
+    ["https://domeggook.com.example/item", undefined, "상품"],
+  ]) {
+    const { details } = parse({marketUrl, marketName});
+    assert.ok(composeRestock(details, "상품", link, noon).includes("기존 구매하셨던 " + label + " 링크\n" + marketUrl));
+  }
+  assert.throws(() => parse({marketName: "몰\n다른 줄", marketUrl: link}));
 });
 test("retired fields are ignored and the invitation leads directly to the product", () => {
   const { details } = parse({ marketName: "도매꾹", storeUrl: "https://andy801.cafe24.com/product/상품/608/" });
@@ -151,7 +202,7 @@ test("displayed test draft uses the same trimmed fields and canonical market URL
   const display = composeRestock(parseRestockDetails(form, noon), "상품", link, noon);
   const send = composeRestock(parseRestock(form, noon).details, "상품", link, noon);
   assert.equal(display, send);
-  assert.ok(display.includes("\n알림 상품\n원래 구매한 상품\nhttps://domeggook.com/\n"));
+  assert.ok(display.includes("\n알림 상품\n기존 구매하셨던 도매꾹 링크\nhttps://domeggook.com/\n"));
   assert.notEqual(composeRestock({ ...blankRestock, ...form }, "상품", link, noon), send);
 });
 test("pending legacy requests send only the model name and optional original link", () => {

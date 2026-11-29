@@ -74,8 +74,14 @@ try {
         });
       if (u.pathname === "/api/restock-alerts") {
         if (u.searchParams.has("templates")) return route.fulfill({json:{templates:[...templateStore.values()]}});
-        if (u.searchParams.has("models")) return route.fulfill({json:{models:[{barcode:"BCE6-1",
-          skuId:"fixture-option", modelNo:"AAA415", productName:"붙이는줄자", optionName:"1미터 역방향"}]}});
+        if (u.searchParams.has("models")) {
+          const query = u.searchParams.get("models");
+          const option = {barcode:"BCE6-1", skuId:"fixture-option", modelNo:"AAA415", productName:"붙이는줄자", optionName:"1미터 역방향"};
+          const models = ["줄자", "AAA41", "AAA415"].includes(query)
+            ? [option, {...option, barcode:"BCE6-2", skuId:"fixture-second", optionName:"2미터"}]
+            : /^BCE6(?:-1)?$/.test(query) ? [option] : [];
+          return route.fulfill({json:{models}});
+        }
         if (u.searchParams.has("lookup")) return route.fulfill({json:{product:{
           name:"기존 상품명",url:"https://dosomesaurus.com/product/detail.html?product_no=705"}}});
 
@@ -177,9 +183,20 @@ try {
   await page.getByRole("button",{name:/AAA415.*붙이는줄자/}).click();
   assert.equal(await page.getByLabel("상품 B코드").inputValue(),"BCE6-1");
   assert.match(await page.locator("aside").innerText(),/붙이는줄자/);
-  await page.getByLabel("상품 B코드").fill("BCE6");
-  assert.ok(!(await page.locator("aside").innerText()).includes("AAA415"));
-  await page.getByRole("button",{name:/AAA415.*붙이는줄자/}).click();
+  await page.getByLabel("상품 B코드 · 모델명 · 모델번호").fill("없는모델");
+  await page.getByText(/일치하는 모델이 없습니다/).waitFor();
+  assert.ok(!(await page.locator("aside").innerText()).includes("붙이는줄자"));
+  const modelQuery = page.getByLabel("상품 B코드 · 모델명 · 모델번호");
+  await modelQuery.fill("aaa41");
+  await page.getByRole("button",{name:/AAA415.*2미터.*BCE6-2/}).waitFor();
+  await modelQuery.fill("AAA415");
+  await page.getByRole("button",{name:/AAA415.*1미터 역방향.*BCE6-1/}).click();
+  assert.equal(await modelQuery.inputValue(), "BCE6-1");
+  await page.getByLabel("상품 B코드 · 모델명 · 모델번호").fill("줄자");
+  await page.getByRole("button",{name:/AAA415.*2미터.*BCE6-2/}).waitFor();
+  assert.ok(await page.getByRole("button",{name:"신청 등록"}).isDisabled());
+  await page.getByRole("button",{name:/AAA415.*2미터.*BCE6-2/}).click();
+  assert.equal(await page.getByLabel("상품 B코드 · 모델명 · 모델번호").inputValue(),"BCE6-2");
   await page.getByLabel("고객 휴대폰 번호").fill("01000001234");
   assert.equal(await page.getByLabel("마켓명").count(), 0);
   assert.equal(await page.getByLabel("원구매처 상품번호").count(), 0);
@@ -187,7 +204,15 @@ try {
   const originalLink = page.getByLabel("원래 구매한 상품 링크 (선택)");
   await originalLink.fill("https://domeggook.com/12345");
   await page.getByText(/연결된 상품 · 기존 상품명/).waitFor();
+  const marketField = page.getByLabel("원구매처 마켓명 (선택)");
+  assert.equal(await marketField.inputValue(), "도매꾹");
+  await originalLink.fill("https://ownerclan.com/item/32");
+  assert.equal(await marketField.inputValue(), "오너클랜");
+  await marketField.fill("직접 입력한 마켓");
+  assert.ok((await page.locator("aside").innerText()).includes("기존 구매하셨던 직접 입력한 마켓 링크"));
+  await originalLink.fill("https://domeggook.com/12345");
   const preview = await page.locator("aside").innerText();
+  assert.ok(preview.includes("기존 구매하셨던 도매꾹 링크"));
   assert.ok(preview.includes("https://domeggook.com/12345"));
   assert.doesNotMatch(preview, /AAA415|1미터 역방향|자사몰 상품/);
   assert.match(preview, /도소매사우루스 링크에서 가능합니다\s+https:\/\/dosomesaurus\.com\/product\/detail\.html\?product_no=705/);
@@ -206,6 +231,8 @@ try {
   assert.equal(posted.marketName, undefined);
   assert.ok(posted.id);
   assert.equal(posted.selectedModel.modelNo, "AAA415");
+  assert.equal(posted.barcode, "BCE6-2");
+  assert.equal(posted.selectedModel.skuId, "fixture-second");
   await page.locator("summary").filter({hasText:"샵플링 문자 설정"}).click();
   assert.equal(await page.getByLabel("운영자 시험 수신번호").count(), 0);
   await page.getByLabel("발송 모드").selectOption("pilot");

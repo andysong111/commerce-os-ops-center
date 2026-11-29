@@ -138,6 +138,53 @@ export async function loadProductMasterInventoryIdentities(
   });
 }
 
+// The core ledger also matches categories and option labels. Keep only models
+// whose own name or number matches, then verify each option's canonical identity.
+export async function searchProductMasterInventoryIdentities(query: string) {
+  const term = text(query).toLowerCase();
+  if (term.length < 2 || term.length > 80 || !/[\p{L}\p{N}]/u.test(term))
+    return { identities: [], truncated: false };
+  const matches = (name: unknown, model: unknown) =>
+    [name, model].some(value => text(value).toLowerCase().includes(term));
+  const { baseUrl, secret } = connection();
+  const codes = new Set<string>();
+  const limit = 100;
+  let page = 1;
+  let pages: number;
+  do {
+    const params = new URLSearchParams({
+      search: term.replace(/[\\%_]/g, "\\$&"),
+      page: String(page),
+      pageSize: "100",
+    });
+    const res = await fetch(baseUrl + "/api/integrations/core-page?" + params, {
+      headers: { accept: "application/json", "x-commerce-os-integration-secret": secret },
+      cache: "no-store",
+      signal: AbortSignal.timeout(8_000),
+    });
+    const data = await res.json();
+    if (!res.ok || data?.ok !== true || !Array.isArray(data.products) ||
+        !Number.isInteger(data.pageCount) || data.pageCount < 1 || data.page !== page)
+      throw new Error("PRODUCT_MASTER_SEARCH_UNAVAILABLE");
+    pages = data.pageCount;
+    for (const product of data.products) {
+      if (!matches(product.productName, product.modelNumber) || !Array.isArray(product.barcodes)) continue;
+      for (const value of product.barcodes) {
+        const code = normalizeInventoryBarcode(value);
+        if (code) codes.add(code);
+        if (codes.size > limit) break;
+      }
+      if (codes.size > limit) break;
+    }
+    page++;
+  } while (page <= pages && codes.size <= limit);
+  const rows = await loadProductMasterInventoryIdentities([...codes].slice(0, limit));
+  return {
+    identities: rows.filter(row => row.state === "CONFLICT" || matches(row.productName, row.modelNo)),
+    truncated: codes.size > limit,
+  };
+}
+
 export async function requireProductMasterInventoryIdentity(barcode: unknown) {
   const normalized = normalizeInventoryBarcode(barcode);
   if (!normalized) throw new Error("INVENTORY_BARCODE_INVALID");

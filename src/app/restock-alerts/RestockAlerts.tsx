@@ -11,6 +11,7 @@ import { RestockTemplatePicker } from "./RestockTemplatePicker";
 import {
   blankRestock,
   composeRestock,
+  originalMarketFromUrl,
   aiSaurusUrl,
   currentRestockDraft,
   estimatedSmsBytes,
@@ -86,12 +87,13 @@ export function RestockAlerts({ draft }: { draft: string }) {
     name: string;
     url: string;
   } | null>(null);
-  const barcode = form.barcode.trim().toUpperCase(),
+  const barcode = form.barcode.normalize("NFKC").trim().toUpperCase(),
     lookupKey = barcode + "|" + form.storeUrl;
   const [modelSearch, setModelSearch] = useState<{
     query: string;
     models: RestockModel[];
     conflict?: boolean;
+    truncated?: boolean;
     message: string;
   } | null>(null);
   const [modelVersion, retryModels] = useState(0);
@@ -100,7 +102,7 @@ export function RestockAlerts({ draft }: { draft: string }) {
   const [receiptId, setReceiptId] = useState("");
   const previewKey = useRef({ input: "", id: "", pending: false });
   const validBarcode = /^B[A-Z]{1,2}\d+-\d+$/.test(barcode);
-  const searchable = /^B[A-Z]{1,2}\d+(?:-\d*)?$/.test(barcode);
+  const searchable = barcode.length >= 2 && barcode.length <= 80 && /[\p{L}\p{N}]/u.test(barcode);
   useEffect(() => {
     if (!searchable || form.selectedModel) return;
     const ctrl = new AbortController();
@@ -115,9 +117,10 @@ export function RestockAlerts({ draft }: { draft: string }) {
             query: barcode,
             models: result.models,
             conflict: result.conflict,
+            truncated: result.truncated,
             message: result.conflict
               ? "상품 원장의 B코드 연결이 중복되어 확인이 필요합니다."
-              : "일치하는 모델이 없습니다. 옵션 번호까지 입력해 보세요.",
+              : "일치하는 모델이 없습니다. 모델명, 모델번호 또는 B코드를 확인해 주세요.",
           });
       } catch {
         if (!ctrl.signal.aborted)
@@ -317,13 +320,13 @@ export function RestockAlerts({ draft }: { draft: string }) {
             {editing ? "입고알림 수정" : "입고알림 신청"}
           </h2>
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field title="상품 B코드">
+            <Field title="상품 B코드 · 모델명 · 모델번호">
               <input
                 required
                 readOnly={!!editing}
-                autoCapitalize="characters"
+                maxLength={80}
                 className={inputClass}
-                placeholder="예: BBA7-3"
+                placeholder="예: BBA7, 사이드미러, AAA405"
                 value={form.barcode}
                 onChange={(e) => {
                   setForm({
@@ -378,6 +381,7 @@ export function RestockAlerts({ draft }: { draft: string }) {
                 <p>모델 조회 중…</p>
               ) : modelSearch.models.length ? (
                 <ul className="space-y-1">
+                  {modelSearch.truncated && <li>옵션이 100개를 넘습니다. 모델명이나 모델번호를 더 입력해 주세요.</li>}
                   {modelSearch.models.map((model) => (
                     <li key={model.skuId}>
                       <button
@@ -438,9 +442,33 @@ export function RestockAlerts({ draft }: { draft: string }) {
               type="url"
               className={inputClass}
               value={form.marketUrl}
-              onChange={(e) => set("marketUrl", e.target.value)}
+              onChange={(e) => {
+                const marketUrl = e.target.value;
+                setForm((current) => ({
+                  ...current,
+                  marketUrl,
+                  marketName: marketUrl && originalMarketFromUrl(marketUrl) === originalMarketFromUrl(current.marketUrl)
+                    ? current.marketName : undefined,
+                }));
+              }}
             />
           </Field>
+          {form.marketUrl.trim() && (
+            <Field title="원구매처 마켓명 (선택)">
+              <input
+                className={inputClass}
+                list="restock-original-markets"
+                maxLength={32}
+                placeholder="마켓 선택 또는 직접 입력"
+                value={form.marketName ?? originalMarketFromUrl(form.marketUrl)}
+                onChange={(e) => set("marketName", e.target.value)}
+              />
+              <datalist id="restock-original-markets">
+                <option value="도매꾹" />
+                <option value="오너클랜" />
+              </datalist>
+            </Field>
+          )}
           <div className="rounded-lg border p-3">
             <label className="flex items-start gap-2 text-sm">
               <input
@@ -471,7 +499,7 @@ export function RestockAlerts({ draft }: { draft: string }) {
               onChange={(e) => set("body", e.target.value)}
             />
           </Field>
-          <button className={button} disabled={busy}>
+          <button className={button} disabled={busy || !validBarcode}>
             {editing ? "수정 저장" : "신청 등록"}
           </button>
           {editing && (

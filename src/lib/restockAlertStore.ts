@@ -32,7 +32,6 @@ type Alert = {
   last_four: string;
   details: RestockDetails & {
     previewTest?: true;
-    marketName?: string;
     marketItem?: string;
     testBarcode?: string;
     mode?: string;
