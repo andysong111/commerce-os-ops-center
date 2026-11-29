@@ -7,7 +7,7 @@ import {
   restockDraftSummary,
   restockList,
 } from "@/lib/restockAlertStore";
-import { RestockInputError, storeProductNumber } from "@/lib/restockAlertCore";
+import { RestockInputError, RestockPreviewChanged, storeProductNumber } from "@/lib/restockAlertCore";
 import { loadIndexedShoplingGoodsKeys } from "@/lib/shopling/shoplingBcodeIndex";
 import { restockCatalog } from "@/lib/restockAlertCatalog";
 import { restockMarketQuote } from "@/lib/restockMarketQuoteStore";
@@ -115,6 +115,8 @@ async function handle(request: Request, write: boolean) {
       return json({ counts: await restockDraftSummary(cfg.ownerId, draft) });
     return json(await restockList(cfg.ownerId, draft, offset));
   } catch (e) {
+    if (e instanceof RestockPreviewChanged)
+      return json({ error: e.message, preview: e.preview }, 409);
     return e instanceof RestockInputError
       ? json({ error: e.message }, 409)
       : json({ error: "입고알림 원장 연결을 확인해 주세요." }, 503);

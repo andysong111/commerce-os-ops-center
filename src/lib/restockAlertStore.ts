@@ -11,6 +11,7 @@ import {
   operatorTestMessage,
   parseRestock,
   RestockInputError,
+  RestockPreviewChanged,
   restockPhone,
   restockTestBody,
   type RestockDetails,
@@ -252,6 +253,7 @@ export async function manageRestock(
     )[0];
     if (previous?.registration_hash === signature) return;
     let body = operatorTestMessage;
+    let preview = operatorTestMessage;
     let code: string | null = null;
     if (String(input.barcode || "").trim()) {
       const { barcode, details } = parseRestock(input);
@@ -260,9 +262,11 @@ export async function manageRestock(
         barcode,
         input.selectedModel,
       );
-      const catalog = await loadIndexedShoplingGoodsKeys(barcode)
-        .then((keys) => restockCatalog(barcode, details.storeUrl, keys, false))
-        .catch(() => null);
+      const catalog = details.selectedModel && details.storeUrl
+        ? null
+        : await loadIndexedShoplingGoodsKeys(barcode)
+            .then((keys) => restockCatalog(barcode, details.storeUrl, keys, false))
+            .catch(() => null);
       const quote = details.includeLowestOffer
         ? await restockMarketQuote(owner, barcode)
         : null;
@@ -270,21 +274,17 @@ export async function manageRestock(
         throw new RestockInputError(
           "판매가 조회가 끝난 뒤 시험 발송해 주세요.",
         );
-      body = restockTestBody(
-        composeRestock(
-          details,
-          catalog?.name || barcode,
-          details.storeUrl || catalog?.url || "",
-          new Date(),
-          cfg.opt_out,
-          quote?.state === "ready" ? quote.result?.offer : null,
-        ),
+      preview = composeRestock(
+        details,
+        catalog?.name || barcode,
+        details.storeUrl || catalog?.url || "",
+        new Date(),
+        cfg.opt_out,
+        quote?.state === "ready" ? quote.result?.offer : null,
       );
+      body = restockTestBody(preview);
     }
-    if (expected !== body)
-      throw new RestockInputError(
-        "모델·가격 또는 링크가 변경됐습니다. 미리보기를 새로 확인해 주세요.",
-      );
+    if (expected !== body) throw new RestockPreviewChanged(preview);
     if (estimatedSmsBytes(body) > 2000)
       throw new RestockInputError("시험 문자가 2,000바이트를 넘습니다.");
     const result = await db.rpc("request_restock_preview", {
