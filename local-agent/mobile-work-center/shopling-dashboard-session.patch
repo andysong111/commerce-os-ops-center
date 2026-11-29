@@ -8,40 +8,95 @@
  import { inspectShoplingAccount } from "./shopling-account.mjs";
  import { DEFAULT_SHOPLING_ORIGINS, shoplingBaseUrl } from "./shopling-origin.mjs";
  import {
-@@ -1977,6 +1978,7 @@
+@@ -1975,7 +1976,6 @@
+   let heartbeatCache = null;
+   let heartbeatAt = 0;
    let shoplingSessionCache = null;
-   let shoplingSessionAt = 0;
+-  let shoplingSessionAt = 0;
    let shoplingSessionRefresh = null;
-+  let dashboardCheck = null;
    let scheduleTimer = null;
    let scheduleTickPromise = null;
-   let schedulePollPromise = null;
-@@ -2867,6 +2869,24 @@
+@@ -2867,56 +2867,21 @@
    }
  
    async function refreshShoplingSession(force = false) {
-+    if (force && !dependencies.inspectShoplingControlSession) {
-+      if (!dashboardCheck) {
-+        dashboardCheck = verifyDashboardSession(config, config.shoplingAccounts?.length
-+          ? config.shoplingAccounts : [config.shoplingAccount], { listChromeTargets, shoplingTargets, withCdpTarget })
-+          .catch(() => ({ ready: false, reason: "SHOPLING_SESSION_CHECK_FAILED" }))
-+          .then(result => {
-+            shoplingSessionCache = result;
-+            shoplingSessionAt = Date.now();
-+            return result;
-+          }).finally(() => { dashboardCheck = null; });
-+      }
-+      return dashboardCheck;
+-    const current = Date.now();
+-    if (!force && shoplingSessionCache && current - shoplingSessionAt < 5_000) return shoplingSessionCache;
+-    const inspect = async () => {
+-      const result = await (dependencies.inspectShoplingControlSession || inspectShoplingControlSession)(
+-        config,
+-        dependencies,
+-        config.shoplingAccounts?.length ? config.shoplingAccounts : [config.shoplingAccount || "andy801", "andy80102", "andy80103"],
+-      ).catch((error) => ({
+-        ready: false,
+-        reason: error?.code || "SHOPLING_SESSION_CHECK_FAILED",
+-        tabCount: 0,
+-        loginTabCount: 0,
+-        matchedTargetId: null,
+-      }));
+-      if (result.ready && (
+-        state.settings.shoplingAutoLoginEnabled
+-        || state.shoplingAutoLogin.status !== "IDLE"
+-      )) {
+-        state.shoplingAutoLogin = {
+-          status: "AUTHENTICATED",
+-          failureCount: 0,
+-          lastAttemptAt: state.shoplingAutoLogin.lastAttemptAt,
+-          lastSuccessAt: now().toISOString(),
+-          errorCode: null,
+-        };
+-        persistSoon();
+-      }
+-      shoplingSessionCache = result;
+-      shoplingSessionAt = Date.now();
+-      return result;
+-    };
+-
++    if (!force && shoplingSessionCache) return shoplingSessionCache;
+     if (!shoplingSessionRefresh) {
+-      shoplingSessionRefresh = inspect().finally(() => {
+-        shoplingSessionRefresh = null;
+-      });
+-    }
+-    if (force) return shoplingSessionRefresh;
+-
+-    if (!shoplingSessionCache) {
+-      shoplingSessionCache = {
+-        ready: false,
+-        reason: "CHECKING",
+-        tabCount: 0,
+-        loginTabCount: 0,
+-        matchedTargetId: null,
+-      };
+-      shoplingSessionAt = current;
+-    }
+-    return shoplingSessionCache;
++      const accounts = config.shoplingAccounts?.length ? config.shoplingAccounts : [config.shoplingAccount || "andy801"];
++      const check = dependencies.inspectShoplingControlSession
++        ? dependencies.inspectShoplingControlSession(config, dependencies, accounts)
++        : verifyDashboardSession(config, accounts, { listChromeTargets, shoplingTargets, withCdpTarget });
++      shoplingSessionRefresh = Promise.resolve(check)
++        .catch(() => ({ ready: false, reason: "SHOPLING_SESSION_CHECK_FAILED" }))
++        .then(result => {
++          shoplingSessionCache = result;
++          return result;
++        })
++        .finally(() => { shoplingSessionRefresh = null; });
 +    }
-+    // Only a work request refreshes the server session. Idle UI polling must
-+    // neither keep Shopling logged in nor resurrect a stale dashboard.
-+    if (!force && !dependencies.inspectShoplingControlSession) {
-+      return shoplingSessionCache || { ready: false, reason: "CHECKING", loginTabCount: 0, tabCount: 0 };
-+    }
-     const current = Date.now();
-     if (!force && shoplingSessionCache && current - shoplingSessionAt < 5_000) return shoplingSessionCache;
-     const inspect = async () => {
-@@ -3045,26 +3065,10 @@
++    return shoplingSessionRefresh;
+   }
+ 
+   async function ensureDedicatedChrome() {
+@@ -3035,7 +3000,7 @@
+ 
+     const result = await (dependencies.activateChromeTarget || activateChromeTarget)(config, target, { timeoutMs: 5_000 });
+     shoplingSessionCache = null;
+-    shoplingSessionAt = 0;
++
+     return {
+       ...result,
+       chromeStarted,
+@@ -3045,26 +3010,10 @@
  
    async function verifyConcurrentSessionTarget(username, timeoutMs = 15_000) {
      const deadline = Date.now() + timeoutMs;
@@ -71,7 +126,16 @@
        }
        await (dependencies.sleep || sleep)(500);
      }
-@@ -3694,7 +3698,7 @@
+@@ -3408,7 +3357,7 @@
+             errorCode: null,
+           };
+           shoplingSessionCache = concurrentSession;
+-          shoplingSessionAt = Date.now();
++
+           if (captchaPending) await completeShoplingCaptcha("CONSUMED");
+           credential.password = "";
+           await persist();
+@@ -3694,7 +3643,7 @@
      };
    }
  
@@ -80,7 +144,7 @@
      await refreshStateFromDisk();
      for (const candidate of activeRuns()) {
        const key = runKey(candidate.actionId);
-@@ -3719,7 +3723,7 @@
+@@ -3719,7 +3668,7 @@
      await syncAlibaba1688AuditReceipt();
      const [heartbeat, shoplingSession, shoplingCredentialConfigured, kakaoConfigured, popbillCredentialConfigured, popbillLatest, barobillLatest] = await Promise.all([
        refreshHeartbeat(),
@@ -89,7 +153,7 @@
        (dependencies.hasShoplingCredential || hasShoplingCredential)(config, dependencies).catch(() => false),
        (dependencies.hasKakaoCredential || hasKakaoCredential)(config, dependencies).catch(() => false),
        (dependencies.hasPopbillCredential || hasPopbillCredential)(config, dependencies).catch(() => false),
-@@ -4452,6 +4456,11 @@
+@@ -4452,6 +4401,11 @@
        if (state.pendingLoginAction !== pending) return { resumed: false, reason: "LOGIN_QUEUE_CHANGED" };
        if (!session.ready) return { resumed: false, reason: session.reason || "LOGIN_REQUIRED" };
  
