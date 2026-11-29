@@ -105,11 +105,12 @@ try {
                   },
                 ]
               : [],
+            asOf: "2026-11-29T04:00:00Z",
             total: requestedTest ? 1 : 0,
             settings: {
               mode,
               sender: "01000000000",
-              opt_out: "",
+              opt_out: "0800000000",
               activate_after_test: selectedTest,
             },
           },
@@ -188,17 +189,26 @@ try {
   assert.ok(!(await page.locator("aside").innerText()).includes("4,100원"));
   assert.match(preview, /문의하신 도매꾹 상품번호 M-01234/);
   assert.ok(preview.includes("https://domeggook.com/12345"));
-  assert.match(preview, /자사몰 상품/);
+  assert.doesNotMatch(preview, /자사몰 상품/);
+  assert.match(preview, /도소매사우루스 링크에서 가능합니다\s+https:\/\/dosomesaurus\.com\/product\/detail\.html\?product_no=705/);
   assert.ok(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= window.innerWidth,
     ),
   );
   await page.getByLabel("최저가 구매처를 문자에 추가").check();
+  await page.getByLabel("원구매처 상품번호").fill("");
+  await page.getByLabel("원구매처 상품 링크").fill("");
+  const aiPromo = page.getByLabel(/AI 사우루스 홍보 문구와 링크 추가/);
+  assert.equal(await aiPromo.isChecked(), false);
+  await aiPromo.check();
+  assert.match(await page.locator("aside").innerText(), /https:\/\/ai-saurus\.com/);
   await page.getByRole("button", { name: "신청 등록" }).click();
   await page.getByText("입고알림 신청을 등록했습니다.").waitFor();
   assert.equal(posted.includeLowestOffer, true);
-  assert.equal(posted.marketItem, "M-01234");
+  assert.equal(posted.marketItem, "");
+  assert.equal(posted.marketUrl, "");
+  assert.equal(posted.includeAiSaurus, true);
   assert.equal(posted.marketName, "도매꾹");
   assert.ok(posted.id);
   assert.equal(posted.selectedModel.modelNo, "AAA415");
@@ -238,10 +248,13 @@ try {
   const firstPreview = posted.id;
   await page.getByLabel("상품 B코드").fill("BCE6-1");
   await page.getByRole("button",{name:/AAA415.*붙이는줄자/}).click();
+  await page.getByLabel("마켓명").fill("도매꾹");
+  await aiPromo.check();
   await page.getByRole("button",{name:"지금 시험 문자 발송"}).dblclick();
   await page.getByRole("button",{name:"시험 발송 접수됨"}).waitFor();
   assert.equal(posted.action,"send-preview");
   assert.notEqual(posted.id,firstPreview);
+  assert.match(posted.expectedBody, /AI 사우루스\nhttps:/u);
   assert.equal(posted.selectedModel.barcode,"BCE6-1");
   assert.match(posted.expectedBody,/\[시험\]/);
   assert.match(posted.expectedBody,/붙이는줄자 · 1미터 역방향 · \(AAA415\)/);

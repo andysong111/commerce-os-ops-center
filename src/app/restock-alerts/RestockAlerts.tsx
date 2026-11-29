@@ -11,6 +11,8 @@ import { RestockTemplatePicker } from "./RestockTemplatePicker";
 import {
   blankRestock,
   composeRestock,
+  aiSaurusUrl,
+  currentRestockDraft,
   estimatedSmsBytes,
   operatorTestMessage,
   ownStoreLink,
@@ -529,7 +531,7 @@ export function RestockAlerts({ draft }: { draft: string }) {
             </summary>
             <div className="mt-3 grid gap-3">
               <p className="text-xs text-slate-600">
-                고객이 두 구매처의 안내를 원할 때 입력하세요.
+                마켓명만 기록해도 됩니다. 링크나 상품번호를 입력하면 문자에도 함께 표시됩니다.
               </p>
               <Field title="마켓명">
                 <input
@@ -565,7 +567,7 @@ export function RestockAlerts({ draft }: { draft: string }) {
               <Field title="원구매처 상품번호">
                 <input
                   className={inputClass}
-                  placeholder="링크와 상품번호 중 하나만 입력해도 됩니다"
+                  placeholder="선택 입력"
                   value={form.marketItem}
                   onChange={(e) => set("marketItem", e.target.value)}
                 />
@@ -617,6 +619,23 @@ export function RestockAlerts({ draft }: { draft: string }) {
               )}
             </div>
           </details>
+          <div className="rounded-lg border p-3">
+            <label className="flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={form.includeAiSaurus === true}
+                onChange={(e) => set("includeAiSaurus", e.target.checked)}
+              />
+              AI 사우루스 홍보 문구와 링크 추가 (고객 광고 수신 동의 확인)
+            </label>
+            {form.includeAiSaurus && (
+              <p className="mt-2 text-xs text-slate-600">
+                {aiSaurusUrl} · {data?.settings.opt_out
+                  ? "오전 8시~오후 9시 사이 발송 시 포함됩니다."
+                  : "샵플링 문자 설정에 무료수신거부 번호를 입력해야 홍보 문구가 포함됩니다."}
+              </p>
+            )}
+          </div>
           <RestockTemplatePicker
             body={form.body}
             apply={(body) => set("body", body)}
@@ -779,6 +798,7 @@ export function RestockAlerts({ draft }: { draft: string }) {
                         setRechecked(false);
                         setForm({
                           ...row.details!,
+                          body: currentRestockDraft(row.details!.body),
                           barcode: row.barcode,
                           phone: row.phone,
                         });
