@@ -400,3 +400,13 @@ test("live preview can send a long model SMS once without creating a storefront 
   await dispatch("live", 110);
   assert.equal(clicks,1);
 });
+
+test("a long SMS receipt can omit line breaks while preserving in-line spaces and uniqueness", () => {
+  const job = { body: "[시험]\n[도소매사우루스]\n입고 안내\n다시 주문", at: "2026-11-29T04:55:55Z", sender: "01000000001", phone: "01000000002" };
+  const row = ["2", "2026-11-29 13:55:56", job.sender, job.phone, "[시험][도소매사우루스]입고 안내다시 주문", "장문", "성공", "operator"];
+  assert.equal(matchHistory([row], job).outcome, "MATCH");
+  assert.equal(matchHistory([row, [...row]], job).outcome, "AMBIGUOUS");
+  const changed = [...row];
+  changed[4] = changed[4].replace("입고 안내", "입고안내");
+  assert.equal(matchHistory([changed], job).outcome, "MISSING");
+});
