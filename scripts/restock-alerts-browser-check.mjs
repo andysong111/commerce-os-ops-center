@@ -53,6 +53,8 @@ let posted,
   selectedTest = null,
   requestedTest = null,
   submits = 0;
+let latestServerPreview = "";
+let acceptedPreviews = 0;
 let phoneStatus = "ANSWER_SUBMITTED";
 try {
   await context.route("**/*", async (route) => {
@@ -79,6 +81,11 @@ try {
 
         if (route.request().method() === "POST") {
           posted = route.request().postDataJSON();
+          if (posted.action === "send-preview") {
+            if (latestServerPreview && posted.expectedBody !== latestServerPreview.replace("\n", " [시험]\n"))
+              return route.fulfill({ status: 409, json: { error: "문자가 변경되었습니다.", preview: latestServerPreview } });
+            acceptedPreviews++;
+          }
           if (posted.action === "save-template") {
             assert.equal(posted.version,templateStore.get(posted.name)?.version ?? null);
             const template={name:posted.name, body:posted.body, version:crypto.randomUUID()};
@@ -250,6 +257,8 @@ try {
   await page.getByRole("button",{name:/AAA415.*붙이는줄자/}).click();
   await page.getByLabel("마켓명").fill("도매꾹");
   await aiPromo.check();
+  await draftField.fill("   재입고 {상품}   \n");
+  await page.getByLabel("원구매처 상품 링크").fill("https://domeggook.com");
   await page.getByRole("button",{name:"지금 시험 문자 발송"}).dblclick();
   await page.getByRole("button",{name:"시험 발송 접수됨"}).waitFor();
   assert.equal(posted.action,"send-preview");
@@ -259,6 +268,20 @@ try {
   assert.match(posted.expectedBody,/\[시험\]/);
   assert.match(posted.expectedBody,/붙이는줄자 · 1미터 역방향 · \(AAA415\)/);
   assert.ok(await page.getByRole("button",{name:"시험 발송 접수됨"}).isDisabled());
+  assert.match(posted.expectedBody, /\n재입고 붙이는줄자/);
+  assert.match(posted.expectedBody, /https:\/\/domeggook\.com\/\n/);
+  await draftField.fill("오늘 재입고 {상품}");
+  latestServerPreview = "[도소매사우루스]\n오늘 재입고 최신 모델\nhttps://dosomesaurus.com/product/detail.html?product_no=706";
+  const acceptedBeforeChange = acceptedPreviews;
+  await page.getByRole("button",{name:"지금 시험 문자 발송"}).click();
+  await page.getByRole("button",{name:"변경된 내용으로 시험 발송"}).waitFor();
+  assert.equal(acceptedPreviews, acceptedBeforeChange);
+  assert.equal(await page.locator("aside p.whitespace-pre-line").textContent(), latestServerPreview);
+  await page.getByRole("button",{name:"변경된 내용으로 시험 발송"}).click();
+  await page.getByRole("button",{name:"시험 발송 접수됨"}).waitFor();
+  assert.equal(acceptedPreviews, acceptedBeforeChange + 1);
+  await draftField.fill("수정한 초안 {상품}");
+  assert.ok(!(await page.locator("aside").innerText()).includes("최신 모델"));
   const product = { number: "705", options: ["ps5"] };
   await page.goto(
     "https://dosomesaurus.com/product/detail.html?product_no=705",

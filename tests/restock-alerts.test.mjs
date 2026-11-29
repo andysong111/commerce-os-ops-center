@@ -7,6 +7,7 @@ import {
   operatorTestMessage,
   ownStoreLink,
   parseRestock,
+  parseRestockDetails,
   storeProductNumber,
 } from "../src/lib/restockAlertCore.ts";
 import { dispatchRestockJob } from "../local-agent/mobile-work-center/restock-sms.mjs";
@@ -178,6 +179,14 @@ test("AI Saurus adds its public URL once with consent and configured advertising
   assert.match(text, /AI 사우루스\nhttps:\/\/ai-saurus\.com\n무료수신거부/);
   for (const fallback of [compose(details, noon, ""), compose(details, new Date("2026-11-28T12:00:00Z"), optOut), compose(parse({includeAiSaurus:"true"}).details, noon, optOut)])
     assert.doesNotMatch(fallback, /ai-saurus|AI 사우루스|무료수신거부/);
+});
+test("displayed test draft uses the same trimmed fields and canonical market URL as the send request", () => {
+  const form = { ...sample, body: "  알림 {상품}  \r\n", marketName: " 도매꾹 ", marketUrl: "https://domeggook.com", marketItem: " 123 " };
+  const display = composeRestock(parseRestockDetails(form, noon), "상품", link, noon);
+  const send = composeRestock(parseRestock(form, noon).details, "상품", link, noon);
+  assert.equal(display, send);
+  assert.ok(display.includes("\n알림 상품\n문의하신 도매꾹 상품번호 123\nhttps://domeggook.com/\n"));
+  assert.notEqual(composeRestock({ ...blankRestock, ...form }, "상품", link, noon), send);
 });
 test("price comparison requires lower price, consent, recent check, opt-out and daytime in Korea", () => {
   const input = {

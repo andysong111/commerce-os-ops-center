@@ -58,6 +58,13 @@ export const blankRestock: RestockDetails = {
   comparedAt: "",
 };
 export class RestockInputError extends Error {}
+export class RestockPreviewChanged extends RestockInputError {
+  readonly preview: string;
+  constructor(preview: string) {
+    super("최신 발송 내용을 미리보기에 반영했습니다. 이 내용으로 보내려면 시험 발송을 눌러 주세요.");
+    this.preview = preview;
+  }
+}
 function invalid(message: string): never {
   throw new RestockInputError(message);
 }
@@ -149,7 +156,9 @@ export function parseRestock(input: Record<string, unknown>, now = new Date()) {
   const barcode = normalizeShoplingBcode(input.barcode);
   if (!/^B[A-Z]{1,2}\d+-\d+$/.test(barcode))
     invalid("옵션을 포함한 B코드를 확인해 주세요.");
-  const phone = restockPhone(input.phone);
+  return { barcode, phone: restockPhone(input.phone), details: parseRestockDetails(input, now) };
+}
+export function parseRestockDetails(input: Record<string, unknown>, now: Date): RestockDetails {
   const url = limited(input.storeUrl, 500),
     product = storeProductNumber(url);
   if (url && !product)
@@ -189,7 +198,7 @@ export function parseRestock(input: Record<string, unknown>, now = new Date()) {
     marketPrice: promotion ? marketPrice : 0,
     comparedAt: promotion ? now.toISOString() : "",
   };
-  return { barcode, phone, details };
+  return details;
 }
 export function composeRestock(
   d: RestockDetails,

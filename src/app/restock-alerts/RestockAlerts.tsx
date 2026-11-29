@@ -15,9 +15,9 @@ import {
   currentRestockDraft,
   estimatedSmsBytes,
   operatorTestMessage,
-  ownStoreLink,
   restockTestBody,
-  storeProductNumber,
+  parseRestockDetails,
+  RestockPreviewChanged,
   type RestockModel,
   statusLabels,
   type RestockDetails,
@@ -59,6 +59,8 @@ function Field({ title, children }: { title: string; children: ReactNode }) {
 async function request(url: string, options?: RequestInit) {
   const r = await fetch(url, { cache: "no-store", ...options });
   const data = await r.json();
+  if (r.status === 409 && typeof data.preview === "string")
+    throw new RestockPreviewChanged(data.preview);
   if (!r.ok) throw new Error(data.error || "요청을 처리하지 못했습니다.");
   return data;
 }
@@ -99,6 +101,7 @@ export function RestockAlerts({ draft }: { draft: string }) {
     message: string;
   } | null>(null);
   const [modelVersion, retryModels] = useState(0);
+  const [replacement, setReplacement] = useState<{key: string; body: string} | null>(null);
   const [submittedPreview, markPreview] = useState("");
   const [receiptId, setReceiptId] = useState("");
   const previewKey = useRef({ input: "", id: "", pending: false });
@@ -220,7 +223,7 @@ export function RestockAlerts({ draft }: { draft: string }) {
   }, [draft, offset, version]);
   const set = (name: string, value: string | boolean | number) =>
     setForm((f) => ({ ...f, [name]: value }));
-  async function save(payload: unknown, success: string, clear = false) {
+  async function save(payload: unknown, success: string, clear = false, onChanged?: (body: string) => void) {
     setBusy(true);
     setError("");
     setFeedback("");
@@ -237,7 +240,8 @@ export function RestockAlerts({ draft }: { draft: string }) {
       reload((v) => v + 1);
       return true;
     } catch (e) {
-      setError(e instanceof Error ? e.message : "저장에 실패했습니다.");
+      if (e instanceof RestockPreviewChanged && onChanged) onChanged(e.preview);
+      else setError(e instanceof Error ? e.message : "저장에 실패했습니다.");
       return false;
     } finally {
       setBusy(false);
@@ -248,21 +252,28 @@ export function RestockAlerts({ draft }: { draft: string }) {
   const quoteView =
     form.includeLowestOffer && quote?.key === quoteKey ? quote.view : null;
   const winner = quoteView?.state === "ready" ? quoteView.result?.offer : null;
-  const preview = composeRestock(
+  let details: RestockDetails = form;
+  try {
+    details = { ...parseRestockDetails(form, now), selectedModel: form.selectedModel };
+  } catch {
+    // Keep the draft visible while a field is incomplete. Submission validates it.
+  }
+  const localPreview = composeRestock(
     {
-      ...form,
-      comparedAt: editing && !rechecked ? form.comparedAt : now.toISOString(),
+      ...details,
+      comparedAt: editing && !rechecked ? form.comparedAt : details.comparedAt,
     },
     match?.name || barcode || "상품명·옵션",
-    (storeProductNumber(form.storeUrl)
-      ? ownStoreLink(storeProductNumber(form.storeUrl))
-      : form.storeUrl) ||
+    details.storeUrl ||
       match?.url ||
       "",
     now,
     data?.settings.opt_out || "",
     winner,
   );
+  const draftKey = JSON.stringify([form, localPreview]);
+  const updatedPreview = replacement?.key === draftKey ? replacement : null;
+  const preview = updatedPreview?.body ?? localPreview;
   const testBody = barcode ? restockTestBody(preview) : operatorTestMessage;
   const previewInput = JSON.stringify([
     barcode,
@@ -305,6 +316,8 @@ export function RestockAlerts({ draft }: { draft: string }) {
             id: previewKey.current.id,
           },
           "즉시 시험 발송을 접수했습니다. 샵플링 발송 결과는 아래 내역에 표시됩니다.",
+          false,
+          (body) => setReplacement({ key: draftKey, body }),
         )
       ) {
         setReceiptId(previewKey.current.id);
@@ -667,6 +680,11 @@ export function RestockAlerts({ draft }: { draft: string }) {
         </form>
         <aside className="rounded-xl border bg-slate-50 p-5">
           <h2 className="font-bold">문자 미리보기</h2>
+          {updatedPreview && submittedPreview !== previewInput && (
+            <p role="status" className="mt-2 text-sm text-amber-800">
+              발송 직전에 내용이 달라져 아래에 최신 문자를 표시했습니다.
+            </p>
+          )}
           <p className="my-3 whitespace-pre-line break-words rounded-lg border bg-white p-4 text-sm leading-6">
             {preview}
           </p>
@@ -696,7 +714,7 @@ export function RestockAlerts({ draft }: { draft: string }) {
               >
                 {submittedPreview === previewInput
                   ? "시험 발송 접수됨"
-                  : "지금 시험 문자 발송"}
+                  : updatedPreview ? "변경된 내용으로 시험 발송" : "지금 시험 문자 발송"}
               </button>
               <p>
                 {barcode
