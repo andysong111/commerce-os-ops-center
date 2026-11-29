@@ -14,6 +14,8 @@ import {
   RestockPreviewChanged,
   restockPhone,
   restockTestBody,
+  requireRestockStoreLink,
+  restockBodyHasStoreLink,
   type RestockDetails,
 } from "./restockAlertCore";
 import { mobileWorkCenterConfig } from "./mobileWorkCenterAuth";
@@ -270,7 +272,7 @@ export async function manageRestock(
       preview = composeRestock(
         details,
         catalog?.name || "상품",
-        details.storeUrl || catalog?.url || "",
+        requireRestockStoreLink(details.storeUrl || catalog?.url || ""),
         new Date(),
         cfg.opt_out,
       );
@@ -513,6 +515,12 @@ export async function restockWorker(
           at: alert.attempted_at,
         },
       };
+    if (alert.details.previewTest && alert.details.testBarcode &&
+        !restockBodyHasStoreLink(alert.sent_body)) {
+      rows(await db.from(table).update({ note: "CATALOG", next_check_at: deferTime(60) })
+        .eq("id", alert.id).eq("owner_id", owner).eq("status", "READY"));
+      return { job: null };
+    }
     let product: RestockProduct | null = null;
     if (alert.barcode !== null) {
       try {
@@ -630,6 +638,7 @@ export async function restockWorker(
         p !== null ||
         raw.purchasable !== false ||
         !alert.sent_body ||
+        (alert.details.testBarcode && !restockBodyHasStoreLink(body)) ||
         body !== alert.sent_body
       )
         return { claimed: false };
