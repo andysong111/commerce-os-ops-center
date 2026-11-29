@@ -2,13 +2,18 @@
   "manifest_version": 3,
   "name": "Commerce OS Keyword Lab Collector",
   "short_name": "Keyword Lab",
-  "version": "0.1.3",
+  "version": "0.1.4",
+  "background": { "service_worker": "supplier-worker.js" },
+  "action": { "default_title": "1688 판매자 확인", "default_popup": "supplier-check.html" },
   "description": "1688 실제 렌더링 화면에서 중국 상품 정보와 고정링크 오류 상태를 안정적으로 읽어 Commerce OS로 전달합니다.",
   "host_permissions": [
     "https://detail.1688.com/*",
     "https://*.1688.com/*",
     "https://commerce-os-ops-center.vercel.app/*",
     "https://*.vercel.app/*"
+  ],
+  "web_accessible_resources": [
+    { "resources": ["supplier-shop.mjs"], "matches": ["https://detail.1688.com/*"] }
   ],
   "content_scripts": [
     {
@@ -35,6 +40,17 @@
       ],
       "js": ["content-ops.js"],
       "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://detail.1688.com/offer/*"],
+      "js": ["supplier-detail.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://commerce-os-ops-center.vercel.app/*"],
+      "all_frames": true,
+      "js": ["supplier-ops.js"],
+      "run_at": "document_start"
     }
   ]
 }

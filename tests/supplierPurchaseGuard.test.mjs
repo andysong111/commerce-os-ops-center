@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { decideSupplier, supplierIdentity } from "../public/product-launch-tracker-app/lib/supplier-identity.mjs";
 import { chinaLinkUsagePatch, replaceWithPurchaseAlternate } from "../public/product-launch-tracker-app/lib/china-product-links.mjs";
-import { applySupplierAction, changeSupplierRegistry, readSupplierRegistry } from "../src/lib/supplierPurchaseRegistry.ts";
+import { applySupplierAction, changeSupplierRegistry, readSupplierRegistry, recordObservedSupplier } from "../src/lib/supplierPurchaseRegistry.ts";
 import { assertChangedLaunchLinks, assertPurchaseLinksAllowed, preparePurchaseMetadataLinks } from "../src/lib/supplierPurchaseGuard.ts";
 import { requestLaunchEditorJson } from "../src/lib/productLaunchEditorRequest.ts";
 import { parse1688OfferLink } from "../local-agent/src/alibaba1688-cart-plan.mjs";
 import { createOpsCenterDraftClient } from "../local-agent/src/ops-center-draft-client.mjs";
 
 const first = "910000000001", second = "910000000002", alternative = "910000000003";
-const shop = "shop9000000000001.1688.com", otherShop = "shop9000000000002.1688.com";
+const shop = "shop9000000000001.1688.com", otherShop = "samplefactory.1688.com";
 const label = "예시 공급처";
 const sample = { action: "block", kind: "shop", value: "https://" + shop + "/?offerId=" + first,
   name: label, reason: "기타", offers: [first, second] };
@@ -47,6 +47,16 @@ test("only product URLs establish an offer; companion cart parser uses the same 
     "https://detail.m.1688.com/page/index.htm?offerId=" + first + "&offerId=" + second, offer(second) + "/bad"]) {
     assert.notEqual(supplierIdentity(value).kind, "offer");
     assert.equal(parse1688OfferLink(value), null);
+  }
+});
+
+test("named storefronts retain their host identity and 1688 service pages cannot become a supplier", () => {
+  assert.deepEqual(supplierIdentity("https://" + otherShop + "/?offerId=" + first), { kind: "shop", key: otherShop });
+  for (const host of ["detail", "m", "trade", "login", "cart", "s", "winport", "company", "api", "www"]) {
+    assert.notEqual(supplierIdentity("https://" + host + ".1688.com/").kind, "shop");
+  }
+  for (const url of ["https://" + otherShop + "/redirect", "https://" + otherShop + ".invalid/", "https://user@" + otherShop]) {
+    assert.notEqual(supplierIdentity(url).kind, "shop");
   }
 });
 
@@ -149,6 +159,29 @@ test("blocked saves are surfaced exactly once and temporary server failures stil
   assert.equal(fetchMock.mock.callCount(), 1);
   assert.deepEqual(await requestLaunchEditorJson("/edit"), { ok: true });
   assert.equal(fetchMock.mock.callCount(), 3);
+});
+
+test("seller card links a new offer to its exact restricted shop before ordering and never replaces a confirmed seller", async (t) => {
+  const db = storage(t);
+  await changeSupplierRegistry({ ...sample, revision: null }, "owner");
+  const sighting = { offerId: alternative, detailUrl: offer(alternative), shop, name: label };
+  for (const bad of [{ ...sighting, detailUrl: offer(first) }, { ...sighting, detailUrl: "https://" + shop + "/?offerId=" + alternative },
+    { ...sighting, shop: shop + ".example" }, { ...sighting, shop: otherShop + "/?shop=" + shop }]) {
+    await assert.rejects(recordObservedSupplier(bad, "owner"), matches(400));
+  }
+  const [one, again] = await Promise.all([recordObservedSupplier(sighting, "owner"), recordObservedSupplier(sighting, "owner")]);
+  assert.deepEqual(one, again);
+  assert.equal(one.decision.status, "blocked");
+  assert.equal(db.writes(), 2);
+  await assert.rejects(assertPurchaseLinksAllowed([alternative]), matches(422));
+  await assert.rejects(recordObservedSupplier({ ...sighting, shop: otherShop }, "owner"), matches(409));
+  const otherId = "910000000004";
+  const clear = await recordObservedSupplier({ ...sighting, offerId: otherId, detailUrl: offer(otherId), shop: otherShop, name: "다른 상점" }, "owner");
+  assert.equal(clear.decision.status, "clear");
+  await assertPurchaseLinksAllowed([otherId]);
+  const { registry } = await readSupplierRegistry();
+  assert.equal(registry.links.find((link) => link.offerId === alternative)?.source, "detail-seller-card");
+  assert.equal(registry.links.find((link) => link.offerId === first)?.source, undefined);
 });
 
 test("cart only accepts a fresh positive reply for the exact requested offer IDs", async () => {

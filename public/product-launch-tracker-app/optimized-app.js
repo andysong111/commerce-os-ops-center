@@ -1,4 +1,4 @@
-import "./lib/supplier-notice.mjs";
+import { checkNewPurchaseLinks } from "./lib/supplier-notice.mjs";
 import {
   buildShoplingPreview,
   DEFAULT_POLICY,
@@ -15,6 +15,7 @@ import {
 import {
   MAX_CHINA_PRODUCT_LINKS,
   addChinaPurchaseAlternate,
+  changedChinaPurchaseLinks,
   chinaLinkUsagePatch,
   normalizeChinaProductUrl,
   readChinaLinkUsage,
@@ -1183,6 +1184,7 @@ async function saveDetailForm(event) {
   saveButton.disabled = true;
   setSaveStatus("상품 상세 저장 중");
   try {
+    await checkNewPurchaseLinks(changedChinaPurchaseLinks(state.detailMode === "create" ? null : state.detailItem, changed));
     const body = await mutate(
       state.detailMode === "create"
         ? { operation: "create_items", items: [changed] }
@@ -1684,6 +1686,7 @@ async function savePastedItems(event) {
   if (!parsed.length) return showToast("추가할 상품이 없습니다.");
   event.submitter.disabled = true;
   try {
+    await checkNewPurchaseLinks(parsed.flatMap((item) => changedChinaPurchaseLinks(null, item)));
     await mutate({ operation: "create_items", items: parsed });
     elements.addDialog?.close();
     state.page = 1;

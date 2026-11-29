@@ -1,6 +1,6 @@
 import { isSameOriginOpsRequest, temporaryOpsIdentity } from "@/lib/opsLoginBypass";
 import { getOpsCurrentUser } from "@/lib/supabase/currentUser";
-import { changeSupplierRegistry, policyErrorResponse, readSupplierRegistry } from "@/lib/supplierPurchaseRegistry";
+import { changeSupplierRegistry, policyErrorResponse, readSupplierRegistry, recordObservedSupplier } from "@/lib/supplierPurchaseRegistry";
 
 export const dynamic = "force-dynamic";
 
@@ -15,7 +15,7 @@ async function handle(request: Request, write: boolean) {
     if (write) {
       const input = await request.json().catch(() => null);
       if (!input || typeof input !== "object" || Array.isArray(input)) return Response.json({ ok: false, message: "변경 내용을 확인하세요." }, { status: 400 });
-      result = await changeSupplierRegistry(input, user.id);
+      result = input.action === "observe" ? await recordObservedSupplier(input, user.id) : await changeSupplierRegistry(input, user.id);
     } else {
       result = await readSupplierRegistry();
     }

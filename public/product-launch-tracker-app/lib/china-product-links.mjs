@@ -173,6 +173,12 @@ export function readChinaPurchaseLink(item) {
   return purchaseUrl || (detailPageUrl ? "" : commonUrl);
 }
 
+export function changedChinaPurchaseLinks(before, after) {
+  const slots = (item) => [readChinaPurchaseLink(item), ...readChinaLinkUsage(item).purchaseAlternates];
+  const previous = slots(before);
+  return slots(after).filter((value, index) => value && value !== previous[index]);
+}
+
 export function readChinaDetailPageLink(item) {
   const { commonUrl, purchaseUrl, detailPageUrl } = readChinaLinkUsage(item);
   return detailPageUrl || (purchaseUrl ? "" : commonUrl);

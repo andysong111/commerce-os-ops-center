@@ -13,15 +13,25 @@ const FILES = [
   "content-1688-health.js",
   "content-1688.js",
   "content-ops.js",
+  "supplier-detail.js",
+  "supplier-shop.mjs",
+  "supplier-ops.js",
+  "supplier-worker.js",
+  "supplier-check.html",
+  "supplier-check.js",
   "README.txt",
 ] as const;
 
-export async function GET() {
+const SELLER_FILES = FILES.filter((name) => name === "manifest.json" || name.startsWith("supplier-"));
+
+export async function GET(request: Request) {
+  const sellerOnly = new URL(request.url).searchParams.get("tool") === "supplier";
   try {
     const root = resolve(process.cwd(), "public/keyword-lab-collector");
     const entries: Record<string, Uint8Array> = {};
-    for (const name of FILES) {
-      const buffer = await readFile(resolve(root, name));
+    for (const name of sellerOnly ? SELLER_FILES : FILES) {
+      const source = sellerOnly && name === "manifest.json" ? "supplier-manifest.json" : name;
+      const buffer = await readFile(resolve(root, source));
       entries[name] = new Uint8Array(buffer);
     }
     const archive = zipSync(entries, { level: 7 });
@@ -29,8 +39,9 @@ export async function GET() {
       status: 200,
       headers: {
         "Content-Type": "application/zip",
-        "Content-Disposition":
-          'attachment; filename="commerce-os-keyword-lab-collector-v0.1.3.zip"',
+        "Content-Disposition": sellerOnly
+          ? 'attachment; filename="commerce-os-1688-seller-reader-v1.0.0.zip"'
+          : 'attachment; filename="commerce-os-keyword-lab-collector-v0.1.4.zip"',
         "Cache-Control": "no-store",
       },
     });

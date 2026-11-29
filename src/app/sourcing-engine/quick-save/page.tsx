@@ -154,7 +154,7 @@ export default function SourcingQuickSavePage() {
                 <div key={candidate.id} className="rounded-xl border border-slate-200 p-3 text-sm text-slate-600">
                   <p className="font-semibold text-slate-900">{index + 1}. {candidate.titleKr || candidate.titleCn || "candidate"}</p>
                   <p className="truncate text-xs text-slate-500">{candidate.url}</p>
-                  <SupplierPurchaseNotice value={candidate.url} name={candidate.shopName} />
+                  <SupplierPurchaseNotice value={candidate.url} name={candidate.shopName} checkPreview />
                   <p className="mt-1 text-xs">{candidate.unitPriceCny} CNY / MOQ {candidate.moq}</p>
                 </div>
               ))}

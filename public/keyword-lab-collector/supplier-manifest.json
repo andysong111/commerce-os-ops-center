@@ -1,0 +1,48 @@
+{
+  "manifest_version": 3,
+  "name": "Commerce OS 1688 판매자 확인",
+  "description": "입력한 1688 상품의 판매자를 확인해 커머스OS의 주문불가 상점과 대조합니다.",
+  "version": "1.0.0",
+  "host_permissions": [
+    "https://detail.1688.com/*",
+    "https://commerce-os-ops-center.vercel.app/*"
+  ],
+  "background": {
+    "service_worker": "supplier-worker.js"
+  },
+  "action": {
+    "default_title": "1688 판매자 확인",
+    "default_popup": "supplier-check.html"
+  },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "supplier-shop.mjs"
+      ],
+      "matches": [
+        "https://detail.1688.com/*"
+      ]
+    }
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://detail.1688.com/offer/*"
+      ],
+      "js": [
+        "supplier-detail.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://commerce-os-ops-center.vercel.app/*"
+      ],
+      "all_frames": true,
+      "js": [
+        "supplier-ops.js"
+      ],
+      "run_at": "document_start"
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 "use client";
 
-import { SupplierPurchaseNotice } from "@/components/SupplierPurchaseNotice";
+import { checkNewPurchaseLinks, SupplierPurchaseNotice } from "@/components/SupplierPurchaseNotice";
 import { expand1688ProductNumber } from "../../../public/product-launch-tracker-app/lib/supplier-identity.mjs";
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -127,6 +127,7 @@ export function InternalChinaSupplierLinkEditor({
       },
     }));
     try {
+      await checkNewPurchaseLinks([supplierLink]);
       const response = await fetch(
         `/api/china-order-manager/drafts/${encodeURIComponent(initialDraft.draftId)}`,
         {

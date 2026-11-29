@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { decideSupplier, supplierIdentity } from "../../../public/product-launch-tracker-app/lib/supplier-identity.mjs";
+import { SupplierPurchaseNotice } from "@/components/SupplierPurchaseNotice";
+import { supplierIdentity } from "../../../public/product-launch-tracker-app/lib/supplier-identity.mjs";
 import { loadSupplierList, notifySupplierListChange, type SupplierList } from "../../../public/product-launch-tracker-app/lib/supplier-notice.mjs";
 
 const inputClass = "mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm";
@@ -28,8 +29,10 @@ export default function SupplierGuardManager({ initialOffer, initialShop, initia
   ), []);
   useEffect(() => {
     let mounted = true;
-    void reload(() => mounted);
-    return () => { mounted = false; };
+    const refresh = () => { void reload(() => mounted); };
+    refresh();
+    window.addEventListener("commerce-os-supplier-policy-updated", refresh);
+    return () => { mounted = false; window.removeEventListener("commerce-os-supplier-policy-updated", refresh); };
   }, [reload]);
 
   async function save(action: Record<string, unknown>, success: string) {
@@ -55,11 +58,16 @@ export default function SupplierGuardManager({ initialOffer, initialShop, initia
     event.preventDefault();
     void save({ action: "block", kind, value, name, reason, note, offers: kind === "shop" ? confirmedOffers.trim().split(/\s+/u).filter(Boolean) : undefined }, "주문불가 목록에 등록했습니다.");
   }
-  const match = data && offer ? decideSupplier(data.registry, offer) : null;
   const linked = data?.registry.links.find((row) => row.offerId === supplierIdentity(offer).key);
   const filtered = (data?.registry.rules ?? []).filter((r) => (r.label + r.key + r.reason + r.note).toLowerCase().includes(search.trim().toLowerCase()));
   return <main className="mx-auto max-w-4xl space-y-4">
     <h1 className="text-2xl font-black">1688 주문불가 관리</h1>
+    <details className={card}>
+      <summary className="cursor-pointer text-sm font-bold">새 상품의 판매자 자동 확인 설정</summary>
+      <p className="text-sm">이 PC에서 한 번만 설치하면 상품 링크를 입력할 때 판매자를 확인합니다.</p>
+      <a className="text-sm text-blue-700 underline" href="/api/keyword-engine-elon-lab/collector-zip?tool=supplier">Chrome 확장 다운로드</a>
+      <p className="text-sm">압축을 풀고 Chrome 확장 프로그램 관리에서 개발자 모드를 켜세요. ‘압축해제된 확장 프로그램을 로드합니다’에서 해당 폴더를 선택한 뒤 커머스OS와 열려 있는 1688 상품 탭을 새로고침하세요.</p>
+    </details>
     <div className="grid items-start gap-4 md:grid-cols-2">
       <form className={card} onSubmit={register}>
         <h2 className="font-bold">주문불가 등록</h2>
@@ -77,13 +85,13 @@ export default function SupplierGuardManager({ initialOffer, initialShop, initia
       </form>
       <form className={card} onSubmit={(e) => { e.preventDefault(); void save({ action: "link", offer, shop }, "상품과 상점을 연결했습니다."); }}>
         <h2 className="font-bold">상품의 판매 상점 확인</h2>
-        <label className="block text-sm">확인할 상품 링크 또는 번호<input className={inputClass} value={offer} maxLength={4000} onChange={(e) => setOffer(e.target.value)} required /></label>
+        <div data-supplier-field><label className="block text-sm">확인할 상품 링크 또는 번호<input className={inputClass} value={offer} maxLength={4000} onChange={(e) => setOffer(e.target.value)} required /></label>
+          <SupplierPurchaseNotice value={offer} /></div>
         {supplierIdentity(offer).kind === "offer" && <a className="text-sm text-blue-700 underline" target="_blank" rel="noreferrer"
           href={`https://detail.1688.com/offer/${supplierIdentity(offer).key}.html`}>1688 상품 열기</a>}
-        <label className="block text-sm">상품에서 판매자 이름을 눌러 연 상점 주소<input className={inputClass} placeholder="https://shop….1688.com/" value={shop} maxLength={4000} onChange={(e) => setShop(e.target.value)} required /></label>
+        <label className="block text-sm">수동으로 연결할 상점 주소<input className={inputClass} placeholder="https://상점이름.1688.com/" value={shop} maxLength={4000} onChange={(e) => setShop(e.target.value)} required /></label>
         <button className={primary} disabled={!data || busy}>상점 연결</button>
-        {match && <p className="text-sm font-bold" aria-live="polite">{match.message}</p>}
-        {linked && <div className="text-sm">{linked.shop} · 확인 {linked.confirmedAt.slice(0, 10)} <button type="button" className="ml-2 underline" disabled={busy}
+        {linked && <div className="text-sm">{linked.shop} · {linked.source === "detail-seller-card" ? "판매자 카드에서 자동 확인" : "확인"} {linked.confirmedAt.slice(0, 10)} <button type="button" className="ml-2 underline" disabled={busy}
           onClick={() => void save({ action: "unlink", offer }, "이 상품의 상점 연결을 해제했습니다.")}>연결 해제</button></div>}
       </form>
     </div>
