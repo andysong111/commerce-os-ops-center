@@ -154,6 +154,7 @@ function mobileLoginFixture(phases, { disable = false, occupied = false, advance
   });
   const phasesSeen = [];
   const loginRequests = [];
+  const sessionChecks = [];
   const businessRequests = [];
   let clock = start;
   let ready = false;
@@ -162,13 +163,16 @@ function mobileLoginFixture(phases, { disable = false, occupied = false, advance
     wait: async () => { clock += advanceBy; },
     fetchImpl: async (url, options) => {
       if (url.includes(":43122/")) return json({ ok: false }, 404);
-      if (url.endsWith("/api/state")) return json({ ok: true, state: center({
-        shoplingSession: { ready, matchedAccount: ready ? "fixture-account" : null }, settings: { shoplingAutoLoginEnabled: !disable }, shoplingAutoLogin: { credentialConfigured: true },
-        shoplingCaptcha: captcha,
-        actions: [{ id: input.actionId, mutates: true, requiresShoplingLogin: true }],
-        pendingLoginAction: ready && occupied ? { actionId: input.actionId } : null,
-        recentRuns: businessRequests.length ? [{ actionId: input.actionId, runId: "original", status: "succeeded" }] : [],
-      }) });
+      if (url.endsWith("/api/state")) {
+        sessionChecks.push(options.headers?.["x-commerce-os-session-check"]);
+        return json({ ok: true, state: center({
+          shoplingSession: { ready, matchedAccount: ready ? "fixture-account" : null }, settings: { shoplingAutoLoginEnabled: !disable }, shoplingAutoLogin: { credentialConfigured: true },
+          shoplingCaptcha: captcha,
+          actions: [{ id: input.actionId, mutates: true, requiresShoplingLogin: true }],
+          pendingLoginAction: ready && occupied ? { actionId: input.actionId } : null,
+          recentRuns: businessRequests.length ? [{ actionId: input.actionId, runId: "original", status: "succeeded" }] : [],
+        }) });
+      }
       if (url.endsWith("/")) return new Response(`let TOKEN = "${"a".repeat(48)}";`);
       if (url.endsWith("/api/shopling/mobile-login")) {
         const body = JSON.parse(options.body);
@@ -184,13 +188,15 @@ function mobileLoginFixture(phases, { disable = false, occupied = false, advance
       return json({ ok: true, run: { actionId: input.actionId, runId: "original" } });
     },
   });
-  return { adapter, input, loginRequests, businessRequests, phasesSeen, run: () => adapter.execute(input, (phase) => phasesSeen.push(phase)) };
+  return { adapter, input, loginRequests, sessionChecks, businessRequests, phasesSeen, run: () => adapter.execute(input, (phase) => phasesSeen.push(phase)) };
 }
 
 test("a restock SMS with an expired Shopling session requests only existing login recovery", async () => {
   const flow = mobileLoginFixture(["ready"]);
   await flow.adapter.requestShoplingSession(flow.input.id);
   await flow.adapter.requestShoplingSession(flow.input.id);
+  assert.equal(flow.sessionChecks[0], "work");
+  assert.equal(flow.sessionChecks.at(-1), "work");
   assert.deepEqual(flow.loginRequests, [{ requestId: flow.input.id }]);
   assert.deepEqual(flow.businessRequests, []);
   const disabled = mobileLoginFixture([], { disable: true });

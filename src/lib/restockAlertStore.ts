@@ -659,7 +659,7 @@ export async function restockWorker(
       throw new RestockInputError("잘못된 보류 사유입니다.");
     rows(
       await base()
-        .update({ note, next_check_at: deferTime(5) })
+        .update({ note, next_check_at: deferTime(note === "SHOPLING" && raw.waitingForLogin === true ? 0.5 : 5) })
         .eq("id", alert.id)
         .eq("owner_id", owner)
         .eq("status", "READY"),

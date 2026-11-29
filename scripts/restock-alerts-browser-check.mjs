@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import path from "node:path";
+import { readDashboardAccount } from "../local-agent/src/shopling-dashboard-session.mjs";
 import { createRequire } from "node:module";
 import {
   storefrontProbe,
@@ -328,6 +329,25 @@ try {
     true,
   );
   assert.equal((await ledger())?.[0]?.[6], "성공");
+  // The Nov 29 dashboard still showed the operator while a fresh GET returned only a login redirect.
+  const origin = "https://kt.shopling.co.kr";
+  let dashboard = "<script>window.top.document.location = '/login.phtml';</script>";
+  await page.route(origin + "/session-fixture", route => route.fulfill({contentType:"text/html", body:"[fixture-operator]"}));
+  await page.route(origin + "/main.phtml", route => {
+    assert.equal(route.request().method(), "GET");
+    return route.fulfill({contentType:"text/html; charset=utf-8", body:dashboard});
+  });
+  await page.goto(origin + "/session-fixture");
+  const fresh = () => page.evaluate(({fn,origin}) => Function("return (" + fn + ")")()(origin, ["fixture-operator"]),
+    {fn:String(readDashboardAccount), origin});
+  assert.equal((await fresh()).reason, "LOGIN_REQUIRED");
+  dashboard = "<nav>[other-account] 로그아웃</nav>";
+  assert.equal((await fresh()).ready, undefined);
+  dashboard = "<script> /* [fixture-operator] */ </script><div>서비스 점검 중</div>";
+  assert.equal((await fresh()).ready, undefined);
+  dashboard = "<nav>[fixture-operator] 로그아웃</nav>";
+  assert.equal((await fresh()).matchedAccount, "fixture-operator");
+  console.log("PASS stale dashboard, login redirect, wrong account, unknown response, verified operator");
   await page.goto("http://127.0.0.1/captcha-fixture");
   await page.getByText(/1분 넘게 업무용 PC에서 로그인 결과가 오지 않았습니다/).waitFor();
   phoneStatus = "CANCELLED";
