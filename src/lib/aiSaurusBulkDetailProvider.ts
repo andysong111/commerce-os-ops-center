@@ -33,6 +33,7 @@ export async function readOpsSaurusRelease() {
     deployment: contract.deployment, engine: contract.engine, importer: manifest.version, maxCredits: Number(contract.credits),
     ...(contract.sourceReview === true ? { sourceReview: true as const } : {}),
     ...(contract.inlineReview === true ? { inlineReview: true as const } : {}),
+    ...(contract.backgroundReview === true ? { backgroundReview: true as const } : {}),
   };
 }
 
@@ -70,11 +71,12 @@ export async function readOpsSaurusStatus(product: AiSaurusBatchProduct, now = D
 
 export function startOpsSaurusProduct(
   batch: AiSaurusDetailBatch, id: string, email: string, now: string,
-  release: Awaited<ReturnType<typeof readOpsSaurusRelease>>,
+  release: Awaited<ReturnType<typeof readOpsSaurusRelease>>, collectQueued = false,
 ) {
   const product = batch.products.find((row) => row.id === id);
   if (!product || product.stage !== "waiting_connection" || product.attempts >= AI_SAURUS_MAX_ATTEMPTS ||
-      batch.products.some((row) => row.stage === "running")) {
+      (batch.products.some((row) => row.stage === "running") &&
+       !(collectQueued && release.backgroundReview && batch.queuedIds?.[0] === id))) {
     throw new Error("현재 제작 중인 상품을 마치고 준비된 상품을 선택해 주세요.");
   }
   if (product.reviewOptions !== undefined && !release.sourceReview) {

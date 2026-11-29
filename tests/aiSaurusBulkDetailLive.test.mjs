@@ -52,6 +52,22 @@ test("OPS inline option review follows the capability of the currently deployed 
   assert.equal((await readOpsSaurusRelease()).inlineReview, true);
 });
 
+test("background collection admits only the persisted queue head before the previous product is confirmed", () => {
+  const items = ["p1","p2","p3"].map(id => ({...product,id}));
+  const initial = newSaurusBatch("batch", items.map(row => row.id), items, date);
+  const ready = updateSaurusPreparation(initial, items.map(row => ({id:row.id, options:["단품"]})), true, date);
+  const release = {deployment, importer:"0.4.64", engine:"engine", maxCredits:13, sourceReview:true, backgroundReview:true};
+  const first = startOpsSaurusProduct(ready,"p1","owner@example.com",date,release);
+  const waiting = {...first.batch, queuedIds:["p2","p3"]};
+  assert.throws(() => startOpsSaurusProduct(waiting,"p3","owner@example.com",date,release,true));
+  assert.throws(() => startOpsSaurusProduct(waiting,"p2","owner@example.com",date,release));
+  assert.throws(() => startOpsSaurusProduct(waiting,"p2","owner@example.com",date,{...release,backgroundReview:false},true));
+  const second = startOpsSaurusProduct(waiting,"p2","owner@example.com",date,release,true);
+  assert.notEqual(second.product.dispatch.attempt,first.product.dispatch.attempt);
+  assert.equal(second.batch.products.filter(p => p.stage === "running" && !p.dispatch.providerJobId).length,2);
+  assert.equal(second.batch.products[2].attempts,0);
+});
+
 test("inline review reconnects only the current product and its own Studio across queue changes", () => {
   const parent = {};
   const studio = { opener: parent, closed: false };

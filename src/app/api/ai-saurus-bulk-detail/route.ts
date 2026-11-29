@@ -117,7 +117,8 @@ export async function GET(request: NextRequest) {
       return current ? { ...item, bCodes: saurusProductBCodes(current) } : item;
     }) } : batch;
     return result({ ok: true, connection: release?.sourceReview ? connection() : AI_SAURUS_CONNECTION,
-      batches, batch: displayBatch, maxCredits: release?.maxCredits ?? null, inlineReview: release?.inlineReview === true });
+      batches, batch: displayBatch, maxCredits: release?.maxCredits ?? null, inlineReview: release?.inlineReview === true,
+      backgroundReview: release?.backgroundReview === true });
   } catch (error) {
     return handleError(error);
   }
@@ -246,7 +247,8 @@ export async function POST(request: NextRequest) {
           const withIdentity = { ...batch, products: batch.products.map((row) => row.id === product.id
             ? { ...row, bCodes: current.bCodes, originalImageMaterials: current.originalImageMaterials }
             : row) };
-          const start = startOpsSaurusProduct(withIdentity, ids[0], email, now, release);
+          const start = startOpsSaurusProduct(withIdentity, ids[0], email, now, release,
+            input.backgroundReview === true && input.queueIds === undefined);
           const launchUrl = browserLaunchUrl(start.product);
           const saved = await saveSaurusReviewBatch(config.value, owner, { ...start.batch, queuedIds: queuedIds.slice(1) }, ids);
           return result({ ok: true, batch: saved, launchUrl });
