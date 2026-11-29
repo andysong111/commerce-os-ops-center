@@ -5,6 +5,10 @@ export default function AiSaurusCardStatus({item, phase, sending, fallback}: {
   item: AiSaurusBatchProduct; phase?: BackgroundStatus["phase"]; sending?: boolean; fallback: string;
 }) {
   const running = item.stage === "running";
+  if (running && item.dispatch?.attention) {
+    const label = {quality:"이미지 보정 필요", analysis:"분석 복구 필요", provider:"제작 결과 확인 필요", input:"수집 자료 확인 필요"};
+    return <span role="status" className="rounded bg-amber-100 px-2 py-1 text-amber-900">{label[item.dispatch.attention]}</span>;
+  }
   const producing = running && (Boolean(item.dispatch?.providerJobId) || phase === "started");
   const spinning = running && (producing || sending || !phase || phase === "missing" || phase === "collecting");
   const label = producing ? "제작 중" + (item.dispatch?.progress == null ? "" : " " + item.dispatch.progress + "%") :

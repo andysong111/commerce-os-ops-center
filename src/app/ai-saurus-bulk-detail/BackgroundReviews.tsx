@@ -5,6 +5,7 @@ import type { AiSaurusDetailBatch, AiSaurusBatchProduct } from "@/lib/aiSaurusBu
 import { backgroundRequest, reviewDraft, type BackgroundStatus, type ReviewDraft } from "@/lib/aiSaurusBulkDetailBackground";
 
 import AiSaurusCardStatus from "./AiSaurusCardStatus";
+import OpsQualityPanel from "./OpsQualityPanel";
 import AiSaurusCardLinks from "./AiSaurusCardLinks";
 
 type Props = {
@@ -76,6 +77,7 @@ export function BackgroundProductCard({batchId, product, status}: {batchId:strin
         phase={sent ? "started" : status.phase} sending={sending} fallback="수집 중" /></span>
     </div>
     <AiSaurusCardLinks batchId={batchId} item={product} />
+    {product.dispatch?.attention && <OpsQualityPanel key={product.dispatch.attention} batchId={batchId} item={product} />}
     {review ? <fieldset className="mt-3 space-y-3" disabled={sending}>
       {status.isSingle && <label className="block text-sm font-semibold">단품 판매명<input className={field} value={draft.single} maxLength={100}
         onChange={e => change(d => {d.single = e.target.value;})} /></label>}
@@ -132,7 +134,7 @@ export default function BackgroundReviewMonitor(props:Props) {
           tracked.delete(attempt);
         }
         if (!rows.length && !batch.queuedIds?.length) return;
-        await rpc("ping","");
+        if (rows.some(row => !row.dispatch?.providerJobId) || batch.queuedIds?.length) await rpc("ping","");
         let advance = true;
         const snapshots:Record<string,BackgroundStatus> = {};
         for (const row of rows) {
@@ -172,6 +174,17 @@ export default function BackgroundReviewMonitor(props:Props) {
           if (active) { tracked.set(due.dispatch!.attempt,Date.now()); onSaved(saved.batch); }
         }
       } catch (cause) {
+        // Provider-side jobs can finish or need review even while the browser importer is offline.
+        const {batch,request,onSaved} = latest.current;
+        const due = batch.products.filter(row => row.stage === "running" && row.dispatch?.providerJobId)
+          .sort((a,b) => (tracked.get(a.dispatch!.attempt) || 0) - (tracked.get(b.dispatch!.attempt) || 0))[0];
+        if (active && due?.dispatch && Date.now() - (tracked.get(due.dispatch.attempt) || 0) > 8000) {
+          tracked.set(due.dispatch.attempt,Date.now());
+          try {
+            const reply = await request({action:"refresh",batchId:batch.id,revision:batch.revision,itemIds:[due.id]});
+            if (active) onSaved(reply.batch);
+          } catch { /* Retry on the next poll. */ }
+        }
         if (active) setError(cause instanceof Error ? cause.message : "수집 연결을 확인해 주세요.");
         delay = 8000;
       } finally { if (active) timer = setTimeout(() => void tick(),delay); }

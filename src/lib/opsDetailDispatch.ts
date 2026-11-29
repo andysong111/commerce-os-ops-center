@@ -59,6 +59,12 @@ function validDispatch(value: unknown): value is OpsDetailDispatch {
     Number.isSafeInteger(row.expires);
 }
 
+
+export function opsCorrectionKey(secret: string, jobId: string, version: string, roles: string[]) {
+  if (!secret) return "";
+  return createHmac("sha256", secret).update(JSON.stringify(["ops-quality-correction-v1", jobId, version, roles])).digest("hex");
+}
+
 export function signOpsDispatch(claims: OpsDetailDispatch, secret: string) {
   if (!validDispatch(claims) || !secret) throw new Error("잘못된 OPS 제작 요청입니다.");
   const payload = Buffer.from(JSON.stringify(claims)).toString("base64url");

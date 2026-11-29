@@ -6,6 +6,7 @@ import AiSaurusInlineReview from "./AiSaurusInlineReview";
 import BackgroundReviewMonitor, { BackgroundProductCard } from "./BackgroundReviews";
 import { backgroundRequest, type BackgroundStatus } from "@/lib/aiSaurusBulkDetailBackground";
 import AiSaurusCardStatus from "./AiSaurusCardStatus";
+import OpsQualityPanel from "./OpsQualityPanel";
 import AiSaurusCardLinks from "./AiSaurusCardLinks";
 import AiSaurusReviewDecisions, { CompletedProductActions, type ReviewAction } from "./AiSaurusReviewDecisions";
 import AiSaurusManualImageForm, { type ManualImages } from "./AiSaurusManualImageForm";
@@ -255,6 +256,13 @@ export default function AiSaurusBulkDetailWorkbench({ batchId }: { batchId: stri
       if (action === "start") {
         const ids = chosen.map(({ id }) => id);
         if (!ids.length) return;
+        if (background && (running || nextQueued)) {
+          const saved = await batchRequest({action:"enqueue", batchId, revision:batch.revision,
+            edits:ids.map(id => ({id, options:lines(options[id] ?? "")}))});
+          setBatch(saved.batch);
+          setMessage(`선택한 상품 ${ids.length}개를 1688 수집 대기열에 추가했습니다.`);
+          return;
+        }
         if (background) await backgroundRequest(batchId, "ping");
         else popup = openStudio();
         const prepared = await batchRequest({
@@ -357,8 +365,8 @@ export default function AiSaurusBulkDetailWorkbench({ batchId }: { batchId: stri
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm text-slate-600">선택 {chosen.length}개</span>
                 <button type="button" className="rounded-lg bg-blue-700 px-3 py-2 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-50"
-                  disabled={!connected || busy || !chosen.length || Boolean(running || nextQueued)}
-                  onClick={() => void connectAction("start")}>선택 상품 1688 정보 수집</button>
+                  disabled={!connected || busy || !chosen.length || (!background && Boolean(running || nextQueued))}
+                  onClick={() => void connectAction("start")}>{background && (running || nextQueued) ? "선택 상품 수집 대기열에 추가" : "선택 상품 1688 정보 수집"}</button>
               </div>
               <details className="space-y-2 text-sm text-slate-600">
                 <summary className="cursor-pointer">검토 화면에 표시할 판매명 편집 (선택)</summary>
@@ -419,11 +427,12 @@ export default function AiSaurusBulkDetailWorkbench({ batchId }: { batchId: stri
                       <span>{item.model ? `${item.model} · ` : ""}{item.name || item.id}</span>
                     </label>
                     <span className={`rounded-md px-2 py-1 text-xs font-bold ${item.stage === "failed" ? "bg-rose-100 text-rose-900" : matching.success(item.stage) ? "bg-emerald-100 text-emerald-900" : "bg-slate-100 text-slate-700"}`}>
-                      <AiSaurusCardStatus item={item} phase={item.dispatch && backgroundStates[item.dispatch.attempt]?.phase} fallback={labels[item.stage]} />
+                      <AiSaurusCardStatus item={item} phase={item.dispatch && backgroundStates[item.dispatch.attempt]?.phase} fallback={item.stage === "waiting_connection" ? (batch.queuedIds?.includes(item.id) ? "수집 순서 대기" : "수집 신청 전") : labels[item.stage]} />
                     </span>
                   </div>
                   {Boolean(item.bCodes?.length) && <div className="text-xs font-semibold text-slate-600">B코드 {item.bCodes?.join(" · ")}</div>}
                   <AiSaurusCardLinks batchId={batch.id} item={item} />
+                  {item.stage === "running" && item.dispatch?.attention && <OpsQualityPanel key={item.dispatch.attention} batchId={batch.id} item={item} />}
                   {!background && item === running && reviewAttempt && (
                     <AiSaurusInlineReview key={reviewAttempt} attempt={reviewAttempt} product={item.name || item.id} studio={studio}
                       openCollector={() => {
