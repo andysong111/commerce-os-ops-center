@@ -176,47 +176,34 @@ try {
   await page.getByLabel("상품 B코드").fill("BCE6");
   await page.getByRole("button",{name:/AAA415.*붙이는줄자/}).click();
   assert.equal(await page.getByLabel("상품 B코드").inputValue(),"BCE6-1");
-  assert.match(await page.locator("aside").innerText(),/붙이는줄자 · 1미터 역방향 · \(AAA415\)/);
+  assert.match(await page.locator("aside").innerText(),/붙이는줄자/);
   await page.getByLabel("상품 B코드").fill("BCE6");
   assert.ok(!(await page.locator("aside").innerText()).includes("AAA415"));
   await page.getByRole("button",{name:/AAA415.*붙이는줄자/}).click();
   await page.getByLabel("고객 휴대폰 번호").fill("01000001234");
-  await page.getByText("원래 구매한 마켓 추가 · 선택").click();
-  await page.getByLabel("마켓명").fill("도매꾹");
-  await page.getByLabel("원구매처 상품번호").fill("M-01234");
-  await page
-    .getByLabel("원구매처 상품 링크")
-    .fill("https://domeggook.com/12345");
-  await page.getByLabel("최저가 구매처를 문자에 추가").check();
-  await page.getByText("판매중인 4개 마켓 중 스마트스토어 · 4,100원").waitFor();
+  assert.equal(await page.getByLabel("마켓명").count(), 0);
+  assert.equal(await page.getByLabel("원구매처 상품번호").count(), 0);
+  assert.equal(await page.getByLabel("최저가 구매처를 문자에 추가").count(), 0);
+  const originalLink = page.getByLabel("원래 구매한 상품 링크 (선택)");
+  await originalLink.fill("https://domeggook.com/12345");
+  await page.getByText(/연결된 상품 · 기존 상품명/).waitFor();
   const preview = await page.locator("aside").innerText();
-  assert.ok(preview.includes("스마트스토어 판매가 4,100원"));
-  assert.ok(preview.includes("https://smartstore.naver.com/example/products/13"));
-  await page.getByLabel("최저가 구매처를 문자에 추가").uncheck();
-  assert.ok(!(await page.locator("aside").innerText()).includes("4,100원"));
-  assert.match(preview, /문의하신 도매꾹 상품번호 M-01234/);
   assert.ok(preview.includes("https://domeggook.com/12345"));
-  assert.doesNotMatch(preview, /자사몰 상품/);
+  assert.doesNotMatch(preview, /AAA415|1미터 역방향|자사몰 상품/);
   assert.match(preview, /도소매사우루스 링크에서 가능합니다\s+https:\/\/dosomesaurus\.com\/product\/detail\.html\?product_no=705/);
-  assert.ok(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth,
-    ),
-  );
-  await page.getByLabel("최저가 구매처를 문자에 추가").check();
-  await page.getByLabel("원구매처 상품번호").fill("");
-  await page.getByLabel("원구매처 상품 링크").fill("");
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  await originalLink.fill("");
   const aiPromo = page.getByLabel(/AI 사우루스 홍보 문구와 링크 추가/);
   assert.equal(await aiPromo.isChecked(), false);
   await aiPromo.check();
   assert.match(await page.locator("aside").innerText(), /https:\/\/ai-saurus\.com/);
   await page.getByRole("button", { name: "신청 등록" }).click();
   await page.getByText("입고알림 신청을 등록했습니다.").waitFor();
-  assert.equal(posted.includeLowestOffer, true);
-  assert.equal(posted.marketItem, "");
+  assert.equal(posted.includeLowestOffer, undefined);
+  assert.equal(posted.marketItem, undefined);
   assert.equal(posted.marketUrl, "");
   assert.equal(posted.includeAiSaurus, true);
-  assert.equal(posted.marketName, "도매꾹");
+  assert.equal(posted.marketName, undefined);
   assert.ok(posted.id);
   assert.equal(posted.selectedModel.modelNo, "AAA415");
   await page.locator("summary").filter({hasText:"샵플링 문자 설정"}).click();
@@ -255,10 +242,9 @@ try {
   const firstPreview = posted.id;
   await page.getByLabel("상품 B코드").fill("BCE6-1");
   await page.getByRole("button",{name:/AAA415.*붙이는줄자/}).click();
-  await page.getByLabel("마켓명").fill("도매꾹");
   await aiPromo.check();
   await draftField.fill("   재입고 {상품}   \n");
-  await page.getByLabel("원구매처 상품 링크").fill("https://domeggook.com");
+  await originalLink.fill("https://domeggook.com");
   await page.getByRole("button",{name:"지금 시험 문자 발송"}).dblclick();
   await page.getByRole("button",{name:"시험 발송 접수됨"}).waitFor();
   assert.equal(posted.action,"send-preview");
@@ -266,7 +252,8 @@ try {
   assert.match(posted.expectedBody, /AI 사우루스\nhttps:/u);
   assert.equal(posted.selectedModel.barcode,"BCE6-1");
   assert.match(posted.expectedBody,/\[시험\]/);
-  assert.match(posted.expectedBody,/붙이는줄자 · 1미터 역방향 · \(AAA415\)/);
+  assert.match(posted.expectedBody,/붙이는줄자/);
+  assert.doesNotMatch(posted.expectedBody,/AAA415|1미터 역방향/);
   assert.ok(await page.getByRole("button",{name:"시험 발송 접수됨"}).isDisabled());
   assert.match(posted.expectedBody, /\n재입고 붙이는줄자/);
   assert.match(posted.expectedBody, /https:\/\/domeggook\.com\/\n/);

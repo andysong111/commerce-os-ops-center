@@ -17,7 +17,6 @@ import {
   type RestockDetails,
 } from "./restockAlertCore";
 import { mobileWorkCenterConfig } from "./mobileWorkCenterAuth";
-import { restockMarketQuote } from "./restockMarketQuoteStore";
 import { restockCatalog, type RestockProduct } from "./restockAlertCatalog";
 
 import { selectedRestockModel } from "./restockAlertModels";
@@ -33,6 +32,8 @@ type Alert = {
   last_four: string;
   details: RestockDetails & {
     previewTest?: true;
+    marketName?: string;
+    marketItem?: string;
     testBarcode?: string;
     mode?: string;
   };
@@ -267,20 +268,12 @@ export async function manageRestock(
         : await loadIndexedShoplingGoodsKeys(barcode)
             .then((keys) => restockCatalog(barcode, details.storeUrl, keys, false))
             .catch(() => null);
-      const quote = details.includeLowestOffer
-        ? await restockMarketQuote(owner, barcode)
-        : null;
-      if (quote?.state === "pending")
-        throw new RestockInputError(
-          "판매가 조회가 끝난 뒤 시험 발송해 주세요.",
-        );
       preview = composeRestock(
         details,
-        catalog?.name || barcode,
+        catalog?.name || "상품",
         details.storeUrl || catalog?.url || "",
         new Date(),
         cfg.opt_out,
-        quote?.state === "ready" ? quote.result?.offer : null,
       );
       body = restockTestBody(preview);
     }
@@ -372,17 +365,6 @@ export async function manageRestock(
       input.selectedModel,
     );
     if (
-      details.promotion &&
-      existing.details.promotion &&
-      !input.rechecked &&
-      details.marketPrice === existing.details.marketPrice &&
-      details.ownPrice === existing.details.ownPrice &&
-      details.marketItem === existing.details.marketItem &&
-      details.marketUrl === existing.details.marketUrl &&
-      details.marketName === existing.details.marketName
-    )
-      details.comparedAt = existing.details.comparedAt;
-    if (
       estimatedSmsBytes(
         composeRestock(
           details,
@@ -433,7 +415,7 @@ export async function manageRestock(
       input.id,
       barcode,
       phone,
-      { ...details, comparedAt: "" },
+      details,
     ]),
   );
   const result = await db.from(table).insert({
@@ -578,37 +560,6 @@ export async function restockWorker(
         return { job: null };
       }
     }
-    if (product && alert.barcode && alert.details.includeLowestOffer) {
-      const view = await restockMarketQuote(owner, alert.barcode, true).catch(
-        () => null,
-      );
-      if (view?.state === "pending") {
-        rows(
-          await db
-            .from(table)
-            .update({ next_check_at: deferTime(0.5) })
-            .eq("owner_id", owner)
-            .eq("id", alert.id)
-            .eq("status", "READY"),
-        );
-        return { job: null };
-      }
-      const offer = view?.result?.offer;
-      if (
-        offer &&
-        estimatedSmsBytes(
-          composeRestock(
-            alert.details,
-            product.name,
-            product.url,
-            new Date(),
-            cfg.opt_out,
-            offer,
-          ),
-        ) <= 2000
-      )
-        product.offer = offer;
-    }
     const body = product
       ? composeRestock(
           alert.details,
@@ -616,7 +567,6 @@ export async function restockWorker(
           product.url,
           new Date(),
           cfg.opt_out,
-          product.offer,
         )
       : alert.details.previewTest
         ? alert.sent_body!
@@ -706,7 +656,6 @@ export async function restockWorker(
           p.url,
           new Date(),
           cfg.opt_out,
-          p.offer,
         ) !== body)
     ) {
       return { claimed: false };

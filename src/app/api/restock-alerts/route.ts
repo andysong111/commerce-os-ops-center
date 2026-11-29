@@ -10,7 +10,6 @@ import {
 import { RestockInputError, RestockPreviewChanged, storeProductNumber } from "@/lib/restockAlertCore";
 import { loadIndexedShoplingGoodsKeys } from "@/lib/shopling/shoplingBcodeIndex";
 import { restockCatalog } from "@/lib/restockAlertCatalog";
-import { restockMarketQuote } from "@/lib/restockMarketQuoteStore";
 import { restockModels } from "@/lib/restockAlertModels";
 import {
   readRestockTemplates,
@@ -50,21 +49,6 @@ async function handle(request: Request, write: boolean) {
         return json({ error: "입력을 확인해 주세요." }, 400);
       if (input.action === "save-template")
         return json(await saveRestockTemplate(cfg.ownerId, input));
-      if (input.action === "quote") {
-        if (
-          typeof input.barcode !== "string" ||
-          !/^B[A-Z]{1,2}\d+-\d+$/.test(input.barcode)
-        )
-          return json({ error: "B코드를 확인해 주세요." }, 400);
-        return json(
-          await restockMarketQuote(
-            cfg.ownerId,
-            input.barcode,
-            true,
-            input.retry === true,
-          ),
-        );
-      }
       await manageRestock(cfg.ownerId, input);
       return json({ ok: true });
     }
@@ -76,12 +60,6 @@ async function handle(request: Request, write: boolean) {
           (url.searchParams.get("models") || "").trim().toUpperCase(),
         ),
       );
-    if (url.searchParams.has("offer")) {
-      const barcode = url.searchParams.get("offer") || "";
-      if (!/^B[A-Z]{1,2}\d+-\d+$/.test(barcode))
-        return json({ error: "B코드를 확인해 주세요." }, 400);
-      return json(await restockMarketQuote(cfg.ownerId, barcode));
-    }
     if (url.searchParams.has("lookup")) {
       const barcode = url.searchParams.get("lookup") || "",
         store = url.searchParams.get("store") || "";

@@ -47,6 +47,8 @@ begin
   update receipt_restock_alerts set status='SENT',phone=null,sent_body=null,delivery_key='confirmed-test' where id=a;
   perform refresh_receipt_restock_alerts(owner);
   if exists(select * from next_receipt_restock_alert(owner,null)) then raise exception 'future or completed request dispatched';end if;
+  if not (receipt_restock_draft_page(owner,draft,0)->'items' @> jsonb_build_array(jsonb_build_object('id',a,'status','SENT')))
+    then raise exception 'completed reservation lost from purchase-run history'; end if;
 end $$;
 do $$
 declare

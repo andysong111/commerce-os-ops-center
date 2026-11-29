@@ -55,28 +55,7 @@ test("lowest price follows the exact option and allowed selling accounts across 
     assert.equal(view.marketCount, 4);
     assert.equal(view.offer.market, market);
     assert.equal(view.offer.price, 2250);
-    const d = parse({ includeLowestOffer: true }).details;
-    assert.equal(d.includeLowestOffer, true);
-    const body = composeRestock(
-      d,
-      "제품",
-      view.offer.url,
-      noon,
-      "",
-      view.offer,
-    );
-    assert.equal(body.split(view.offer.url).length, 2);
-    assert.ok(body.includes("2,250원"));
-    assert.ok(
-      !composeRestock(
-        blankRestock,
-        "제품",
-        link,
-        noon,
-        "",
-        view.offer,
-      ).includes("2,250원"),
-    );
+
   }
   const t = [
     { goodsKey: "21", adjustment: 400 },
@@ -133,33 +112,20 @@ test("ordinary request needs only the exact B-code and one mobile number", () =>
     }),
   );
 });
-test("wholesale or retail can supply just a URL, just an item ID, or both", () => {
-  const url = "https://domeggook.com/12345678";
-  for (const [name, ref, no] of [
-    ["도매꾹", url, ""],
-    ["스마트스토어", "", "P-01234"],
-    ["도매꾹", url, "012345"],
-  ]) {
-    const body = composeRestock(
-      parse({ marketName: name, marketUrl: ref, marketItem: no }).details,
-      "컨트롤러 PS5",
-      link,
-      noon,
-    );
-    for (const s of [name, ...[ref, no].filter(Boolean), link, "PS5"])
-      assert.ok(body.includes(s));
-    assert.doesNotMatch(body, /더 저렴|\(광고\)/);
-  }
-  assert.throws(() => parse({ marketItem: "0101" }));
+test("optional original product URL is included once and invalid links are rejected", () => {
+  const original = "https://domeggook.com/12345678";
+  const text = composeRestock(parse({marketUrl: original}).details, "상품", link, noon);
+  assert.ok(text.includes("원래 구매한 상품\n" + original));
+  assert.ok(composeRestock(parse({marketUrl: link}).details, "상품", link, noon).split(link).length === 2);
   assert.throws(() => parse({ marketUrl: "javascript:alert(1)" }));
   assert.throws(() =>
     parse({ marketUrl: "https://private@mall.example/item/1" }),
   );
   assert.throws(() => parse({ body: "무조건 최저가입니다." }));
 });
-test("market name alone is kept and the invitation leads directly to the product", () => {
+test("retired fields are ignored and the invitation leads directly to the product", () => {
   const { details } = parse({ marketName: "도매꾹", storeUrl: "https://andy801.cafe24.com/product/상품/608/" });
-  assert.equal(details.marketName, "도매꾹");
+  assert.equal(details.marketName, undefined);
   const url = ownStoreLink("608");
   const invitation = "사업자용 최저가 주문은 아래 도소매사우루스 링크에서 가능합니다";
   const body = composeRestock(details, "카피바라", details.storeUrl, noon);
@@ -185,33 +151,16 @@ test("displayed test draft uses the same trimmed fields and canonical market URL
   const display = composeRestock(parseRestockDetails(form, noon), "상품", link, noon);
   const send = composeRestock(parseRestock(form, noon).details, "상품", link, noon);
   assert.equal(display, send);
-  assert.ok(display.includes("\n알림 상품\n문의하신 도매꾹 상품번호 123\nhttps://domeggook.com/\n"));
+  assert.ok(display.includes("\n알림 상품\n원래 구매한 상품\nhttps://domeggook.com/\n"));
   assert.notEqual(composeRestock({ ...blankRestock, ...form }, "상품", link, noon), send);
 });
-test("price comparison requires lower price, consent, recent check, opt-out and daytime in Korea", () => {
-  const input = {
-    promotion: true,
-    ownPrice: 11000,
-    marketPrice: 12000,
-    marketName: "테스트몰",
-    marketItem: "123",
-  };
-  const d = parse(input).details;
-  const body = composeRestock(d, "상품", link, noon, optOut);
-  assert.match(body, /^\(광고\)/);
-  assert.match(body, /11,000원/);
-  assert.match(body, /무료수신거부/);
-  for (const [date, tel] of [
-    [new Date(+noon + 25 * 3600000), optOut],
-    [new Date("2026-11-28T13:00:00Z"), optOut],
-    [noon, ""],
-  ]) {
-    const fallback = composeRestock(d, "상품", link, date, tel);
-    assert.doesNotMatch(fallback, /11,000|광고/);
-    assert.ok(fallback.includes("123"));
-  }
-  assert.throws(() => parse({ ...input, ownPrice: 12000 }));
-  assert.ok(estimatedSmsBytes(body) > 90);
+test("pending legacy requests send only the model name and optional original link", () => {
+  const selectedModel = {barcode: "BBA7-1", skuId: "fixture", modelNo: "AAA405", productName: "사이드미러 스퀴즈", optionName: "단품"};
+  const legacy = { ...blankRestock, selectedModel, includeLowestOffer: true, promotion: true, comparedAt: noon.toISOString(), marketName: "도매꾹", marketItem: "123", ownPrice: 100, marketPrice: 200 };
+  const body = composeRestock(legacy, "다른 이름", link, noon, optOut);
+  assert.ok(body.includes("\n사이드미러 스퀴즈\n"));
+  assert.doesNotMatch(body, /AAA405|단품|도매꾹|판매가|무료수신거부/);
+  assert.equal(parse(legacy).details.includeLowestOffer, undefined);
 });
 test("a lost submit response moves exclusively to history reconciliation", async () => {
   const log = [];

@@ -118,7 +118,7 @@ export async function restockCatalog(
   return {
     number,
     url: ownStoreLink(number),
-    name: [row.productName, ...options].join(" "),
+    name: row.productName.trim(),
     options,
   };
 }
