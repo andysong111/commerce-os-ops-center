@@ -17,6 +17,8 @@ import {
   estimatedSmsBytes,
   operatorTestMessage,
   restockTestBody,
+  storeProductNumber,
+  missingStoreLink,
   parseRestockDetails,
   RestockPreviewChanged,
   type RestockModel,
@@ -215,12 +217,11 @@ export function RestockAlerts({ draft }: { draft: string }) {
   } catch {
     // Keep the draft visible while a field is incomplete. Submission validates it.
   }
+  const productUrl = details.storeUrl || match?.url || "";
   const localPreview = composeRestock(
     details,
     match?.name || "상품",
-    details.storeUrl ||
-      match?.url ||
-      "",
+    productUrl,
     now,
     data?.settings.opt_out || "",
   );
@@ -434,7 +435,7 @@ export function RestockAlerts({ draft }: { draft: string }) {
             <p aria-live="polite" className="text-xs text-slate-600">
               {match.name
                 ? "연결된 상품 · " + match.name
-                : "신청을 저장하면 입고 시 상품 연결을 다시 조회합니다."}
+                : storeProductNumber(details.storeUrl) ? "입력한 자사몰 상품 링크를 시험 문자에 사용합니다." : missingStoreLink}
             </p>
           )}
           <Field title="원래 구매한 상품 링크 (선택)">
@@ -540,7 +541,7 @@ export function RestockAlerts({ draft }: { draft: string }) {
                   !data ||
                   data.settings.mode === "off" ||
                   !/^010\d{8}$/.test(form.phone.replace(/[-()\s]/g, "")) ||
-                  (!!barcode && (!validBarcode || !match)) ||
+                  (!!barcode && (!validBarcode || !match || !storeProductNumber(productUrl))) ||
                   estimatedSmsBytes(testBody) > 2000 ||
                   submittedPreview === previewInput
                 }

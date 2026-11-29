@@ -82,6 +82,7 @@ try {
             : /^BCE6(?:-1)?$/.test(query) ? [option] : [];
           return route.fulfill({json:{models}});
         }
+        if (u.searchParams.get("lookup") === "BAB2-2") return route.fulfill({json:{product:null}});
         if (u.searchParams.has("lookup")) return route.fulfill({json:{product:{
           name:"기존 상품명",url:"https://dosomesaurus.com/product/detail.html?product_no=705"}}});
 
@@ -267,6 +268,10 @@ try {
   assert.equal(posted.action,"send-preview");
   assert.match(posted.expectedBody,/시험 문자/);
   const firstPreview = posted.id;
+  await page.getByLabel("상품 B코드").fill("BAB2-2");
+  await originalLink.fill("https://www.domeggook.com/61962753?from=lstGen");
+  await page.getByText(/도소매사우루스 상품 링크를 찾지 못했습니다/).waitFor();
+  assert.ok(await page.getByRole("button",{name:"지금 시험 문자 발송"}).isDisabled());
   await page.getByLabel("상품 B코드").fill("BCE6-1");
   await page.getByRole("button",{name:/AAA415.*붙이는줄자/}).click();
   await aiPromo.check();
@@ -276,6 +281,8 @@ try {
   await page.getByRole("button",{name:"시험 발송 접수됨"}).waitFor();
   assert.equal(posted.action,"send-preview");
   assert.notEqual(posted.id,firstPreview);
+  assert.match(posted.expectedBody, /https:\/\/dosomesaurus\.com\/product\/detail\.html\?product_no=705/);
+  assert.ok(posted.expectedBody.includes("https://domeggook.com"));
   assert.match(posted.expectedBody, /AI 사우루스\nhttps:/u);
   assert.equal(posted.selectedModel.barcode,"BCE6-1");
   assert.match(posted.expectedBody,/\[시험\]/);

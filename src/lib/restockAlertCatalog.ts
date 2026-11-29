@@ -1,5 +1,5 @@
 import { PRODUCT_GROUP_MARKET_REGISTRY } from "./productGroupMarketRegistry";
-import { ownStoreLink, storeProductNumber } from "./restockAlertCore";
+import { selectRestockListing } from "./restockAlertListing";
 import { normalizeShoplingBcode } from "./shopling/shoplingBcodeIndexCore";
 import { shoplingReadConfigFromEnv } from "./shopling/shoplingReadClient";
 import { readShoplingStockVariants } from "./shopling/shoplingOptionStatus";
@@ -93,32 +93,5 @@ export async function restockCatalog(
         ids.includes(String(r.goods_key)) &&
         /^[1-9]\d{0,12}$/.test(String(r.mall_goods_cd)),
     );
-  const allowed = selectedUrl
-    ? links.filter((r) => r.mall_goods_cd === storeProductNumber(selectedUrl))
-    : links;
-  if (allowed.length !== 1) throw new Error("CATALOG");
-  const source = rows.filter((r) => r.goodsKey === allowed[0].goods_key);
-  if (source.length !== 1) throw new Error("CATALOG");
-  const row = source[0],
-    number = String(allowed[0].mall_goods_cd);
-  if (
-    !row.productName.trim() ||
-    (requireSale && (row.productSaleStatus !== "B" || row.optionStatus !== "B"))
-  )
-    throw new Error("CATALOG");
-  const options = row.selection
-    .filter((option) => !(option.title === "단품" && option.value === "단품"))
-    .map((option) => option.value.trim());
-  if (
-    options.some((v) => !v) ||
-    (!options.length &&
-      fetched.filter((r) => r.goodsKey === row.goodsKey).length !== 1)
-  )
-    throw new Error("CATALOG");
-  return {
-    number,
-    url: ownStoreLink(number),
-    name: row.productName.trim(),
-    options,
-  };
+  return selectRestockListing(fetched, rows, links, selectedUrl, requireSale);
 }

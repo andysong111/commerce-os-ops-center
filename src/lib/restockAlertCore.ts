@@ -103,6 +103,15 @@ export function storeProductNumber(value: string) {
 export function ownStoreLink(id: string) {
   return "https://dosomesaurus.com/product/detail.html?product_no=" + id;
 }
+export const missingStoreLink = "도소매사우루스 상품 링크를 찾지 못했습니다. 링크를 입력하면 시험 문자를 보낼 수 있습니다.";
+export function requireRestockStoreLink(url: string) {
+  const number = storeProductNumber(url);
+  if (!number) throw new RestockInputError(missingStoreLink);
+  return ownStoreLink(number);
+}
+export function restockBodyHasStoreLink(body: string | null) {
+  return !!body?.split("\n").some((line) => storeProductNumber(line.trim()));
+}
 export function originalMarketFromUrl(url: string) {
   let host: string;
   try {

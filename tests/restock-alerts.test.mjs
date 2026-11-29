@@ -6,6 +6,8 @@ import {
   estimatedSmsBytes,
   operatorTestMessage,
   ownStoreLink,
+  requireRestockStoreLink,
+  restockBodyHasStoreLink,
   parseRestock,
   parseRestockDetails,
   storeProductNumber,
@@ -13,10 +15,36 @@ import {
 import { dispatchRestockJob } from "../local-agent/mobile-work-center/restock-sms.mjs";
 import { matchHistory } from "../local-agent/mobile-work-center/restock-browser.mjs";
 
+import { selectRestockListing } from "../src/lib/restockAlertListing.ts";
 import { rankRestockOffers } from "../src/lib/restockMarketOffer.ts";
 import { PRODUCT_GROUP_MARKET_REGISTRY } from "../src/lib/productGroupMarketRegistry.ts";
 
 import { searchProductMasterInventoryIdentities } from "../src/lib/productMasterInventoryIdentity.ts";
+
+test("BAB2-1 resolves two Cafe24 listings to one stable in-stock product URL", () => {
+  const variant = (goodsKey) => ({goodsKey, productSaleStatus:"B", optionStatus:"B",
+    productName:"카피바라 손목인형", selection:[{title:"단품",value:"단품"}]});
+  const rows = [variant("119834"), variant("119785")];
+  const links = [{goods_key:"119834", mall_goods_cd:"618"}, {goods_key:"119785", mall_goods_cd:"608"}];
+  const lookup = (url = "", requireSale = false) => selectRestockListing(rows, rows, links, url, requireSale);
+  assert.equal(lookup().url, ownStoreLink("608"));
+  assert.equal(lookup(ownStoreLink("618")).number, "618");
+  assert.throws(() => lookup(ownStoreLink("690")), /CATALOG/);
+  rows[1].optionStatus = "C";
+  assert.equal(lookup().number, "618");
+  assert.equal(lookup("", true).number, "618");
+  rows[0].optionStatus = "C";
+  assert.throws(() => lookup("", true), /CATALOG/);
+  assert.equal(lookup().number, "608");
+});
+test("an original market URL alone cannot authorize a product test SMS", () => {
+  const original = "https://www.domeggook.com/61962753?from=lstGen";
+  assert.throws(() => requireRestockStoreLink(""), /도소매사우루스/);
+  assert.throws(() => requireRestockStoreLink(original), /도소매사우루스/);
+  assert.equal(restockBodyHasStoreLink("기존 구매하셨던 도매꾹 링크\n"+original), false);
+  assert.equal(restockBodyHasStoreLink(composeRestock({...blankRestock,marketUrl:original},
+    "카피바라 손목인형",requireRestockStoreLink(ownStoreLink("608")),new Date())),true);
+});
 
 test("partial model names and model numbers search all ledger pages and return verified matching B-code options", async (t) => {
   const old = process.env.PRODUCT_MASTER_INTEGRATION_SECRET;
