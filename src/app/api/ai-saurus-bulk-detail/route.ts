@@ -19,6 +19,7 @@ import {
   reserveSaurusApproval, sameSaurusReviewOptions, saurusBatchRevisionMode, saurusSelectionHash, updateSaurusPreparation,
 } from "@/lib/aiSaurusBulkDetailCore";
 import { AI_SAURUS_CONNECTION } from "@/lib/aiSaurusBulkDetailTypes";
+import { saurusCardLinks } from "@/lib/aiSaurusBulkDetailLinks";
 import {
   sameSaurusLaunchMaterials, saurusLaunchMaterials, saurusManualMaterials, saurusProductBCodes,
   type SaurusLaunchMaterials,
@@ -26,6 +27,7 @@ import {
 import { opsDetailSecret } from "@/lib/opsDetailDispatch";
 import {
   browserLaunchUrl, readOpsSaurusRelease, readOpsSaurusStatus, reconcileOpsSaurusStatus, replaceProduct, startOpsSaurusProduct,
+  verifySaurusFailedRetry,
 } from "@/lib/aiSaurusBulkDetailProvider";
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
@@ -104,6 +106,16 @@ export async function GET(request: NextRequest) {
   const id = request.nextUrl.searchParams.get("batch");
   if (id !== null && !UUID.test(id)) return result({ ok: false, message: "잘못된 작업 묶음입니다." }, 400);
   try {
+    const linksFor = request.nextUrl.searchParams.get("links");
+    if (linksFor !== null) {
+      const batch = id && await findSaurusBatch(config.value, owner, { id });
+      const product = batch && batch.products.find(row => row.id === linksFor);
+      if (!product) return result({ ok: false, message: "이 작업 묶음에서 해당 상품을 찾지 못했습니다." }, 404);
+      const [item] = await readSelectedLaunchItems(config.value, owner, [product.id]);
+      try { requireSaurusProductIdentity(product, item); }
+      catch (error) { return result({ ok: false, message: (error as Error).message }, 409); }
+      return result({ok: true, links: saurusCardLinks(item, product.sourceUrl), bCodes: saurusProductBCodes(item)});
+    }
     const [batch, batches, release] = await Promise.all([
       id ? findSaurusBatch(config.value, owner, { id }) : null,
       listSaurusBatches(config.value, owner),
@@ -302,25 +314,23 @@ export async function POST(request: NextRequest) {
         } else {
           items = await readSelectedLaunchItems(config.value, owner, ids);
         }
-        let next;
-        try {
-          if (input.action === "retry") requireSaurusSourcingItems(items, ids);
-          next = planSaurusReviewDecision(batch, ids, items, input.action, now, targets);
-        } catch (error) {
-          return result({ ok: false, message: (error as Error).message }, 409);
-        }
-        // A successful review candidate already has a persisted final receipt.
-        // Check the provider for failed attempts before allowing another start.
+        const verifiedExpirations = new Set<string>();
         if (input.action === "retry") {
           for (const product of selected) {
             if (product?.stage !== "failed") continue;
             if (!product.dispatch) return result({ ok: false, message: "이전 제작 이력을 확인하지 못했습니다." }, 409);
             const current = await readOpsSaurusStatus(product);
-            if (current.state !== "failed" && (current.state !== "collecting" || product.dispatch.providerJobId)) {
-              return result({ ok: false, message: "이전 제작의 최종 상태가 아직 확인되지 않았습니다." }, 409);
-            }
+            try {
+              const expired = verifySaurusFailedRetry(product, current, Date.now());
+              if (expired) verifiedExpirations.add(expired);
+            } catch (error) { return result({ ok: false, message: (error as Error).message }, 409); }
           }
         }
+        let next;
+        try {
+          if (input.action === "retry") requireSaurusSourcingItems(items, ids);
+          next = planSaurusReviewDecision(batch, ids, items, input.action, now, targets, verifiedExpirations);
+        } catch (error) { return result({ ok: false, message: (error as Error).message }, 409); }
         return result({ ok: true, batch: await saveSaurusReviewBatch(config.value, owner, next, ids) });
       }
 

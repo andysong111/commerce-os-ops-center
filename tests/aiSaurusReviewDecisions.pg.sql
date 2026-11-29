@@ -86,6 +86,14 @@ begin
   exception when sqlstate 'PT409' then
     if sqlerrm not like '%재시도%' then raise; end if;
   end;
+  -- The app verifies the expired dispatch before reusing its numbered production slot.
+  for rev in 2..5 loop
+    select count(*) into total from public.commit_ai_saurus_review_batch(other_owner, other_batch, rev,
+      jsonb_build_object('id',other_batch,'revision',rev+1,'updatedAt','2026-11-28T12:00:00Z','products',
+        jsonb_build_array(candidate || jsonb_build_object('attempts',2,'dispatch',jsonb_build_object('attempt',repeat(rev::text,64))))),
+      array['alias-item']);
+    if total <> 1 then raise exception 'Could not replace an unbilled expiry at the retry limit'; end if;
+  end loop;
 end;
 $test$;
 

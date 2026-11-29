@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readChinaDetailPageLink, readChinaLinkUsage, readChinaPurchaseLink } from "../../public/product-launch-tracker-app/lib/china-product-links.mjs";
 import {
-  AI_SAURUS_BULK_LIMIT, AI_SAURUS_MAX_ATTEMPTS, AI_SAURUS_ORIGIN, hasSaurusRetryAvailable,
+  AI_SAURUS_BULK_LIMIT, AI_SAURUS_MAX_ATTEMPTS, AI_SAURUS_ORIGIN, hasSaurusRetryAvailable, isSaurusUnbilledExpiry,
   type AiSaurusBatchProduct, type AiSaurusDetailBatch, type AiSaurusHostedReceipt,
   type AiSaurusRelease,
 } from "./aiSaurusBulkDetailTypes.ts";
@@ -223,6 +223,7 @@ export function refreshSaurusPreparation(batch: AiSaurusDetailBatch, fresh: AiSa
     const next = { ...current, options, attempts: product.attempts,
       ...(product.attempts > 0 ? {
         stage: product.stage, dispatch: product.dispatch, run: product.run, receipt: product.receipt,
+        replacesExpiredAttempt: product.replacesExpiredAttempt,
         bCodes: [...new Set([...(product.bCodes ?? []), ...(current.bCodes ?? [])])].sort(),
       } : {}),
     };
@@ -358,7 +359,7 @@ function requireSaurusApprovalItem(product: AiSaurusBatchProduct, input: Item | 
 
 export function planSaurusReviewDecision(
   batch: AiSaurusDetailBatch, ids: string[], items: Item[], decision: "retry" | "reject", now: string,
-  approvedTargets?: { launchItems: Item[]; seoItems: Item[] },
+  approvedTargets?: { launchItems: Item[]; seoItems: Item[] }, verifiedExpirations: ReadonlySet<string> = new Set(),
 ) {
   const chosen = new Set(ids);
   return {
@@ -373,6 +374,12 @@ export function planSaurusReviewDecision(
         throw new Error(decision === "retry"
           ? "제작 재시도는 상품당 한 번만 가능합니다."
           : "승인 대기 또는 제작 실패 상품을 거절할 수 있습니다.");
+      }
+      if (decision === "retry" && isSaurusUnbilledExpiry(product)) {
+        const expired = product.dispatch!.attempt;
+        if (!verifiedExpirations.has(expired)) throw new Error("이 제작 요청의 미과금 만료를 확인해 주세요.");
+        return { ...product, stage: "waiting_connection", bCodes: saurusProductBCodes(item),
+          replacesExpiredAttempt: expired, error: undefined };
       }
       if (product.stage === "approved") {
         if (!approvedTargets || !product.receipt) throw new Error("이전에 승인한 이미지 주소를 확인하지 못했습니다.");
