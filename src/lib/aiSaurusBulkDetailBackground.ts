@@ -1,5 +1,5 @@
 export type ReviewGroup = {
-  id: string; sourceName: string; displayName: string; random: boolean; color: boolean;
+  id: string; sourceName: string; displayName: string; random: boolean; color: boolean; optional?: boolean;
   values: { id: string; sourceName: string; displayName: string; selected: boolean; imageUrl: string }[];
 };
 export type ReviewDraft = {

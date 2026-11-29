@@ -319,7 +319,8 @@ export default function AiSaurusBulkDetailWorkbench({ batchId }: { batchId: stri
           else if (!busy) void connectAction("resume");
         }} />}
       {loading && <p role="status" className="text-sm text-slate-600">작업을 불러오는 중입니다.</p>}
-      {error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-900">{error}</p>}
+      {error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-900">{error} {background && error.includes("Importer") &&
+        <a className="font-semibold underline" href="https://ai-saurus.com/kr/extension/install" target="_blank" rel="noreferrer">확장프로그램 업데이트</a>}</p>}
       {message && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">{message}</p>}
       {!batch && !loading && !error ? (
         <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">

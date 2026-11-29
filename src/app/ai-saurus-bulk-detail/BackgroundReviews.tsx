@@ -39,8 +39,13 @@ function OptionCard({batchId, product, status}: {batchId:string; product:AiSauru
     setEdited(entry);
     try { sessionStorage.setItem(storageKey, JSON.stringify(entry)); } catch { /* Editing still works in this tab. */ }
   }
+  const complete = status.isSingle ? Boolean(draft.single.trim()) : groups.length > 0 && groups.every((g,i) => {
+    const entry = draft.groups[i];
+    const selected = entry.values.filter(v => v.selected);
+    return selected.length ? Boolean(entry.displayName.trim()) && selected.every(v => v.displayName.trim()) : g.optional === true;
+  }) && draft.groups.some(g => g.values.some(v => v.selected));
   async function start() {
-    if (lock.current || sent) return;
+    if (lock.current || sent || !complete) return;
     lock.current = true;
     setSending(true);
     setError("");
@@ -76,6 +81,11 @@ function OptionCard({batchId, product, status}: {batchId:string; product:AiSauru
           {group.color && <label className="flex items-center gap-1.5 py-2 text-sm"><input type="checkbox" checked={draft.groups[i].random}
             onChange={e => change(d => {d.groups[i].random = e.target.checked;})} />색상 랜덤 발송</label>}
         </div>
+        <div className="flex items-center gap-3 text-xs"><span>{group.optional ? "선택 사항" : "필수"} · {draft.groups[i].values.filter(v => v.selected).length}개 선택</span>
+          {[true,false].map(all => <button type="button" key={String(all)} className="text-blue-800 underline" onClick={() => change(d => {
+            d.groups[i].values.forEach(v => {v.selected = all;});
+          })}>{all ? "전체 선택" : "전체 해제"}</button>)}
+        </div>
         {group.values.map((v,j) => <div key={v.id} className="grid grid-cols-[auto_1fr] items-center gap-2 border-t border-slate-100 pt-2 sm:grid-cols-[auto_minmax(9rem,1fr)_minmax(12rem,2fr)]">
           <input type="checkbox" aria-label={v.sourceName + " 판매 선택"} checked={draft.groups[i].values[j].selected}
             onChange={e => change(d => {d.groups[i].values[j].selected = e.target.checked;})} />
@@ -84,7 +94,7 @@ function OptionCard({batchId, product, status}: {batchId:string; product:AiSauru
             onChange={e => change(d => {d.groups[i].values[j].displayName = e.target.value;})} />
         </div>)}
       </div>)}
-      <button className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-50" type="button" onClick={() => void start()}>
+      <button className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-50" type="button" disabled={!complete || sending} onClick={() => void start()}>
         {sending ? "제작 요청 확인 중…" : "검토 완료 · 제작 시작 (" + dispatch.maxCredits + "크레딧)"}</button>
     </fieldset> : <p role="status" className="mt-2 text-sm text-slate-600">{sent || status.phase === "started" || dispatch.providerJobId ? "제작 중" :
       status.message || "1688 정보를 수집하고 있습니다."}</p>}
