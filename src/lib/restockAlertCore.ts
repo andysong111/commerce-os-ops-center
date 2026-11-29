@@ -115,13 +115,31 @@ export function restockBodyHasStoreLink(body: string | null) {
 export function originalMarketFromUrl(url: string) {
   let host: string;
   try {
-    host = new URL(url).hostname.toLowerCase();
+    host = new URL(url).hostname.toLowerCase().replace(/\.$/, "");
   } catch {
     return "";
   }
   if (host === "domeggook.com" || host.endsWith(".domeggook.com")) return "도매꾹";
   if (host === "ownerclan.com" || host.endsWith(".ownerclan.com")) return "오너클랜";
   return "";
+}
+export function domeggookItem(url: string, marketName = "") {
+  if (!url.trim()) return "";
+  if (originalMarketFromUrl(url) !== "도매꾹") {
+    if (marketName.trim() === "도매꾹")
+      throw new RestockInputError("도매꾹 상품 상세 링크를 입력해 주세요.");
+    return "";
+  }
+  const u = new URL(url);
+  const pathId = u.pathname.match(/^\/([1-9]\d{0,12})\/?$/)?.[1];
+  const queryIds = u.searchParams.getAll("no");
+  const detailPage = /^\/(?:main\/item\/itemDomeDetail\.php|mobile\/item\/itemDetail\.php)$/.test(u.pathname);
+  const id = pathId || (detailPage && queryIds[0]);
+  if (u.protocol !== "https:" || u.username || u.password || u.port ||
+      !["domeggook.com", "www.domeggook.com", "m.domeggook.com", "mobile.domeggook.com"].includes(u.hostname) ||
+      !id || !/^[1-9]\d{0,12}$/.test(id) || queryIds.some((value) => value !== id))
+    throw new RestockInputError("도매꾹 상품번호를 확인할 수 없습니다. 상품 상세 링크를 입력해 주세요.");
+  return id;
 }
 function marketLink(raw: string) {
   if (!raw) return "";

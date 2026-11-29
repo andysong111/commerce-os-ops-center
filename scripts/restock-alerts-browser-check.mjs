@@ -73,6 +73,11 @@ try {
           body: bundle.outputFiles[0].text,
         });
       if (u.pathname === "/api/restock-alerts") {
+        if (u.searchParams.has("domeggookItem")) {
+          const item = u.searchParams.get("domeggookItem");
+          return item === "12345" ? route.fulfill({json:{matched:true}})
+            : route.fulfill({status:409,json:{error:"선택한 B코드에 연결된 도매꾹 상품번호 중 " + item + "번이 없습니다."}});
+        }
         if (u.searchParams.has("templates")) return route.fulfill({json:{templates:[...templateStore.values()]}});
         if (u.searchParams.has("models")) {
           const query = u.searchParams.get("models");
@@ -276,7 +281,10 @@ try {
   await page.getByRole("button",{name:/AAA415.*붙이는줄자/}).click();
   await aiPromo.check();
   await draftField.fill("   재입고 {상품}   \n");
-  await originalLink.fill("https://domeggook.com");
+  await page.getByText(/61962753번이 없습니다/).waitFor();
+  assert.ok(await page.getByRole("button",{name:"신청 등록"}).isDisabled());
+  assert.ok(await page.getByRole("button",{name:"지금 시험 문자 발송"}).isDisabled());
+  await originalLink.fill("https://domeggook.com/12345");
   await page.getByRole("button",{name:"지금 시험 문자 발송"}).dblclick();
   await page.getByRole("button",{name:"시험 발송 접수됨"}).waitFor();
   assert.equal(posted.action,"send-preview");
@@ -290,7 +298,7 @@ try {
   assert.doesNotMatch(posted.expectedBody,/AAA415|1미터 역방향/);
   assert.ok(await page.getByRole("button",{name:"시험 발송 접수됨"}).isDisabled());
   assert.match(posted.expectedBody, /\n재입고 붙이는줄자/);
-  assert.match(posted.expectedBody, /https:\/\/domeggook\.com\/\n/);
+  assert.match(posted.expectedBody, /https:\/\/domeggook\.com\/12345\n/);
   await draftField.fill("오늘 재입고 {상품}");
   latestServerPreview = "[도소매사우루스]\n오늘 재입고 최신 모델\nhttps://dosomesaurus.com/product/detail.html?product_no=706";
   const acceptedBeforeChange = acceptedPreviews;

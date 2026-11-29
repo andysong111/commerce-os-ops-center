@@ -6,6 +6,7 @@ import {
   estimatedSmsBytes,
   operatorTestMessage,
   ownStoreLink,
+  domeggookItem,
   requireRestockStoreLink,
   restockBodyHasStoreLink,
   parseRestock,
@@ -37,6 +38,17 @@ test("BAB2-1 resolves two Cafe24 listings to one stable in-stock product URL", (
   assert.throws(() => lookup("", true), /CATALOG/);
   assert.equal(lookup().number, "608");
 });
+test("Domeggook lookup uses the linked product identifier regardless of the editable market label", () => {
+  assert.equal(domeggookItem("https://www.domeggook.com/61962753?from=lstGen","오너클랜"), "61962753");
+  assert.equal(domeggookItem("https://domeggook.com/main/item/itemDomeDetail.php?no=57559328"), "57559328");
+  for (const url of ["https://domeggook.com", "https://domeggook.com/123?no=456",
+    "https://www.domeggook.com/go?no=123","https://other.example/123"]) {
+    assert.throws(() => domeggookItem(url,"도매꾹"), /도매꾹/);
+  }
+  assert.equal(domeggookItem(""), "");
+  assert.equal(domeggookItem("https://ownerclan.com/123"), "");
+});
+
 test("an original market URL alone cannot authorize a product test SMS", () => {
   const original = "https://www.domeggook.com/61962753?from=lstGen";
   assert.throws(() => requireRestockStoreLink(""), /도소매사우루스/);

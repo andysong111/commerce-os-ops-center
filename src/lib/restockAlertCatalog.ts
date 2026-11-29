@@ -6,6 +6,8 @@ import { readShoplingStockVariants } from "./shopling/shoplingOptionStatus";
 import { postShoplingXml } from "./shopling/shoplingTlsTransport";
 import { parseSimpleXml } from "./shopling/simpleXml";
 
+import { RestockInputError } from "./restockAlertCore";
+
 type Row = Record<string, unknown>;
 const record = (v: unknown): Row =>
   v && typeof v === "object" && !Array.isArray(v) ? (v as Row) : {};
@@ -30,8 +32,14 @@ export async function restockCatalog(
   keys: string[],
   requireSale = true,
 ): Promise<RestockProduct> {
+  const { fetched, rows, ids } = await matchingVariants(barcode, keys);
+  const mall = PRODUCT_GROUP_MARKET_REGISTRY.find((m) => m.mallKey === "SMALL_00014")!;
+  const links = await marketLinks(ids, mall);
+  return selectRestockListing(fetched, rows, links, selectedUrl, requireSale);
+}
+
+async function matchingVariants(barcode: string, keys: string[]) {
   if (!keys.length) throw new Error("CATALOG");
-  const config = shoplingReadConfigFromEnv(process.env);
   const fetched = await readShoplingStockVariants(keys);
   const rows = fetched.filter(
     (r) =>
@@ -40,10 +48,11 @@ export async function restockCatalog(
       keys.includes(r.goodsKey),
   );
   if (!rows.length) throw new Error("CATALOG");
-  const mall = PRODUCT_GROUP_MARKET_REGISTRY.find(
-    (m) => m.mallKey === "SMALL_00014",
-  )!;
-  const ids = [...new Set(rows.map((r) => r.goodsKey))];
+  return { fetched, rows, ids: [...new Set(rows.map((row) => row.goodsKey))] };
+}
+
+async function marketLinks(ids: string[], mall: (typeof PRODUCT_GROUP_MARKET_REGISTRY)[number]) {
+  const config = shoplingReadConfigFromEnv(process.env);
   const infos = ids
     .map(
       (id) =>
@@ -93,5 +102,18 @@ export async function restockCatalog(
         ids.includes(String(r.goods_key)) &&
         /^[1-9]\d{0,12}$/.test(String(r.mall_goods_cd)),
     );
-  return selectRestockListing(fetched, rows, links, selectedUrl, requireSale);
+  return links;
+}
+
+export async function verifyDomeggookItem(barcode: string, item: string, keys: string[]) {
+  const { ids } = await matchingVariants(barcode, keys);
+  const accounts = PRODUCT_GROUP_MARKET_REGISTRY.filter((m) => m.mallKey === "SMALL_00069");
+  if (!accounts.length) throw new Error("CATALOG");
+  for (let offset = 0; offset < ids.length; offset += 40) {
+    const batch = ids.slice(offset, offset + 40);
+    const results = await Promise.all(accounts.map((mall) => marketLinks(batch, mall)));
+    if (results.some((links) => links.some((r) => String(r.mall_goods_cd) === item))) return;
+  }
+  throw new RestockInputError(barcode + "에 연결된 도매꾹 상품번호 중 " + item +
+    "번이 없습니다. 원래 구매한 상품 링크를 수정하거나 비워 주세요.");
 }
