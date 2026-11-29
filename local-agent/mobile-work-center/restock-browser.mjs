@@ -173,6 +173,9 @@ export function matchHistory(records, job) {
   const at = Date.parse(job.at);
   const text = (s) => s.replace(/\r/g, "").replace(/\s+/g, " ").trim();
   const digits = (s) => s.replace(/\D/g, "");
+  // Shopling's long-message ledger can omit literal line breaks. Preserve
+  // ordinary spaces, the direction of the transformation and duplicate checks.
+  const visibleBodies = new Set([text(job.body), text(job.body.replace(/\r\n?|\n/g, ""))]);
   const matches = records.filter((c) => {
     if (!/^\d+$/.test(c[0]) || !/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(c[1]))
       return false;
@@ -182,7 +185,7 @@ export function matchHistory(records, job) {
       time <= at + 5 * 60000 &&
       digits(c[2]) === job.sender &&
       digits(c[3]) === job.phone &&
-      text(c[4]) === text(job.body)
+      visibleBodies.has(text(c[4]))
     );
   });
   if (matches.length > 1) return { outcome: "AMBIGUOUS" };

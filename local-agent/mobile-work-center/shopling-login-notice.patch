@@ -1,0 +1,126 @@
+--- a/local-agent/src/shopling-captcha-approval.mjs
++++ b/local-agent/src/shopling-captcha-approval.mjs
+@@ -17,44 +17,8 @@
+ 
+ const TABLE = "commerce_os_shopling_captcha_challenges";
+ export const SHOPLING_CAPTCHA_TTL_MS = 4 * 60 * 60_000;
+-export const SHOPLING_CAPTCHA_REMINDER_INTERVAL_MS = 10 * 60_000;
+-export const SHOPLING_CAPTCHA_MAX_NOTIFICATIONS = 10;
+-
+-function notificationCount(challenge) {
+-  const stored = Number(challenge?.notificationCount);
+-  if (Number.isInteger(stored) && stored >= 0) return stored;
+-  return Number(challenge?.notifiedVersion || 0) > 0 ? 1 : 0;
+-}
+-
+-export function shoplingCaptchaNotificationDecision(challenge, time = Date.now(), policy = {}) {
+-  const configuredIntervalMs = Number(policy.reminderIntervalMs);
+-  const reminderIntervalMs = Number.isFinite(configuredIntervalMs) && configuredIntervalMs >= 60_000
+-    ? Math.floor(configuredIntervalMs)
+-    : SHOPLING_CAPTCHA_REMINDER_INTERVAL_MS;
+-  const configuredMaxNotifications = Number(policy.maxNotifications);
+-  const maxNotifications = Number.isInteger(configuredMaxNotifications) && configuredMaxNotifications >= 1
+-    ? configuredMaxNotifications
+-    : SHOPLING_CAPTCHA_MAX_NOTIFICATIONS;
+-  const count = notificationCount(challenge);
+-  if (count >= maxNotifications) {
+-    return { send: false, reason: "LIMIT_REACHED", count };
+-  }
+-  if (count === 0) return { send: true, reason: "INITIAL", count };
+-  const lastNotifiedAt = Date.parse(challenge?.lastNotifiedAt || challenge?.createdAt || "");
+-  if (!Number.isFinite(lastNotifiedAt)) {
+-    return { send: false, reason: "LAST_NOTIFICATION_UNKNOWN", count };
+-  }
+-  const elapsedMs = Number(time) - lastNotifiedAt;
+-  if (elapsedMs < reminderIntervalMs) {
+-    return {
+-      send: false,
+-      reason: "WAITING_INTERVAL",
+-      count,
+-      nextAt: new Date(lastNotifiedAt + reminderIntervalMs).toISOString(),
+-    };
+-  }
+-  return { send: true, reason: "REMINDER_DUE", count };
+-}
++import { notificationCount } from "./shopling-captcha-notification-policy.mjs";
++export { shoplingCaptchaNotificationDecision, SHOPLING_CAPTCHA_REMINDER_INTERVAL_MS, SHOPLING_CAPTCHA_MAX_NOTIFICATIONS } from "./shopling-captcha-notification-policy.mjs";
+ 
+ function fail(code, message, details = undefined) {
+   const error = new Error(message);
+--- a/local-agent/src/local-control-center.mjs
++++ b/local-agent/src/local-control-center.mjs
+@@ -405,6 +405,7 @@
+ 
+ export const DEFAULT_LOCAL_CONTROL_SETTINGS = Object.freeze({
+   shoplingAutoLoginEnabled: false,
++  shoplingLoginKakaoEnabled: false,
+   shoplingCaptchaReminderMinutes: SHOPLING_CAPTCHA_REMINDER_INTERVAL_MS / 60_000,
+   shoplingCaptchaMaxNotifications: SHOPLING_CAPTCHA_MAX_NOTIFICATIONS,
+   scheduleEnabled: false,
+@@ -769,6 +770,7 @@
+ 
+   return {
+     shoplingAutoLoginEnabled: value.shoplingAutoLoginEnabled === true,
++    shoplingLoginKakaoEnabled: value.shoplingLoginKakaoEnabled === true,
+     shoplingCaptchaReminderMinutes: integer(
+       value.shoplingCaptchaReminderMinutes,
+       SHOPLING_CAPTCHA_REMINDER_INTERVAL_MS / 60_000,
+@@ -2876,6 +2878,13 @@
+       shoplingSessionRefresh = Promise.resolve(check)
+         .catch(() => ({ ready: false, reason: "SHOPLING_SESSION_CHECK_FAILED" }))
+         .then(result => {
++          // An active challenge is closed by its owner before it is marked consumed.
++          if (result.ready && result.matchedAccount && state.settings.shoplingAutoLoginEnabled
++            && !["MANUAL_REQUIRED", "AUTHENTICATED"].includes(state.shoplingAutoLogin.status)) {
++            state.shoplingAutoLogin = { ...state.shoplingAutoLogin, status: "AUTHENTICATED",
++              failureCount: 0, lastSuccessAt: now().toISOString(), errorCode: null };
++            persistSoon();
++          }
+           shoplingSessionCache = result;
+           return result;
+         })
+@@ -3026,8 +3035,8 @@
+       maxNotifications: state.settings.shoplingCaptchaMaxNotifications,
+     });
+     if (!notification.send) return challenge;
+-    if (!state.settings.pickingKakaoEnabled || !state.settings.pickingKakaoApproved) {
+-      const error = new Error("카카오 요약 발송과 실서비스 발송 승인을 켜야 캡차 이미지를 받을 수 있습니다.");
++    if ((!state.settings.shoplingLoginKakaoEnabled && !state.settings.pickingKakaoEnabled) || !state.settings.pickingKakaoApproved) {
++      const error = new Error("로그인 카카오톡 알림과 카카오 실서비스 발송 승인을 켜 주세요.");
+       error.code = "SHOPLING_CAPTCHA_KAKAO_APPROVAL_REQUIRED";
+       throw error;
+     }
+--- a/local-agent/ui/control-center.html
++++ b/local-agent/ui/control-center.html
+@@ -673,6 +673,7 @@
+             <div class="setting-row"><div class="setting-label"><strong>공휴일·휴무일 제외</strong><span>쉬는 날짜를 달력에서 추가하면 모든 예약 업무가 그날 실행되지 않음</span></div><div class="holiday-control"><input id="scheduleSkipDate" type="date" aria-label="자동실행 제외 날짜"><button id="addScheduleSkipDate" type="button" class="secondary">날짜 추가</button></div></div>
+             <div id="scheduleSkipDates" class="holiday-list" aria-live="polite"></div>
+             <hr class="setting-divider">
++            <div class="setting-row"><div class="setting-label"><strong>로그인 캡차 카카오톡 알림</strong><span>피킹 요약 발송을 꺼도 내 카카오톡으로 인증 알림 받기</span></div><input id="shoplingLoginKakaoEnabled" class="toggle" type="checkbox"></div>
+             <div class="setting-row"><div class="setting-label"><strong>샵플링 캡차 재알림</strong><span>자동로그인 중 응답이 없을 때 카카오톡으로 다시 전송 · 최초 발송 포함 최대 횟수</span></div><div class="captcha-reminder-control"><input id="shoplingCaptchaReminderMinutes" type="number" min="1" max="240" aria-label="캡차 재알림 간격">분마다 <input id="shoplingCaptchaMaxNotifications" type="number" min="1" max="20" aria-label="캡차 최대 전송 횟수">회까지</div></div>
+             <div class="setting-row"><div class="setting-label"><strong>샵플링 읽기 API 승인</strong><span>주문·상품 조회만 허용하며 쓰기 API는 호출하지 않음</span></div><input id="pickingApiApproved" class="toggle" type="checkbox"></div>
+             <div class="setting-row"><div class="setting-label"><strong>카카오톡 요약 발송</strong><span>피킹 생성 후 나에게 요약과 전체 목록 링크 발송</span></div><input id="pickingKakaoEnabled" class="toggle" type="checkbox"></div>
+@@ -5612,6 +5613,7 @@
+         byId("scheduleMinute").value = settings.scheduleMinute;
+         byId("scheduledExecute").checked = settings.executeScheduledRun;
+         byId("scheduledPrint").checked = settings.printScheduledLabels;
++        byId("shoplingLoginKakaoEnabled").checked = settings.shoplingLoginKakaoEnabled;
+         byId("shoplingCaptchaReminderMinutes").value = settings.shoplingCaptchaReminderMinutes;
+         byId("shoplingCaptchaMaxNotifications").value = settings.shoplingCaptchaMaxNotifications;
+         byId("pickingApiApproved").checked = settings.pickingApiApproved;
+@@ -5800,6 +5802,7 @@
+             scheduleMinute: Number(byId("scheduleMinute").value),
+             executeScheduledRun: byId("scheduledExecute").checked,
+             printScheduledLabels: byId("scheduledPrint").checked,
++            shoplingLoginKakaoEnabled: byId("shoplingLoginKakaoEnabled").checked,
+             shoplingCaptchaReminderMinutes: Number(byId("shoplingCaptchaReminderMinutes").value),
+             shoplingCaptchaMaxNotifications: Number(byId("shoplingCaptchaMaxNotifications").value),
+             pickingApiApproved: byId("pickingApiApproved").checked,
+@@ -5909,6 +5912,7 @@
+       "scheduleMinute",
+       "scheduledExecute",
+       "scheduledPrint",
++      "shoplingLoginKakaoEnabled",
+       "shoplingCaptchaReminderMinutes",
+       "shoplingCaptchaMaxNotifications",
+       "pickingApiApproved",
