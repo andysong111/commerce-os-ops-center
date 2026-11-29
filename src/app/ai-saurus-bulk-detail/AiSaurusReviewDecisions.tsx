@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { hasSaurusRetryAvailable, type AiSaurusBatchProduct } from "@/lib/aiSaurusBulkDetailTypes";
+import { hasSaurusRetryAvailable, isSaurusUnbilledExpiry, type AiSaurusBatchProduct } from "@/lib/aiSaurusBulkDetailTypes";
 import { AI_SAURUS_REVIEW_ROLES, readSaurusReviewAssets } from "@/lib/aiSaurusReviewAssets";
 
 export type ReviewAction = "approve" | "retry" | "reject";
@@ -50,6 +50,7 @@ export default function AiSaurusReviewDecisions({ item, busy, error, decide, ret
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 p-2.5">
           <p className="min-w-0 flex-1 text-sm text-amber-950">{confirmation === "reject"
             ? "이 상품은 앞으로 AI 사우루스 제작이 차단됩니다. 직접 제작한 이미지 주소를 입력할 수 있습니다."
+            : isSaurusUnbilledExpiry(item) ? "이전 요청의 크레딧 미사용을 확인하고 재수집을 준비합니다. 진행 중인 일괄 수집이 있으면 대기열에 추가됩니다."
             : approved ? "이 상품을 한 번 더 제작할 수 있게 준비합니다. 새 결과를 승인하면 기존 상세페이지·대표·부가 이미지 주소가 교체됩니다."
             : "현재 결과를 검수에서 내리고 한 번 더 제작할 수 있게 준비합니다."}</p>
           <div className="flex shrink-0 gap-2">
@@ -67,7 +68,7 @@ export default function AiSaurusReviewDecisions({ item, busy, error, decide, ret
           )}
           {(awaiting || failed || approved) && (
             <button type="button" disabled={busy || !canRetry} onClick={() => setConfirmation("retry")} className={secondary}>
-              {canRetry ? "재시도 · 1회 남음" : "재시도 사용 완료"}
+              {isSaurusUnbilledExpiry(item) ? "다시 수집 · 횟수 제한 없음" : canRetry ? "재시도 · 1회 남음" : "재시도 사용 완료"}
             </button>
           )}
           {!retryOnly && (awaiting || approving) && (

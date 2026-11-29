@@ -4,7 +4,11 @@ import { useEffect, useRef, useState } from "react";
 import type { AiSaurusDetailBatch, AiSaurusBatchProduct } from "@/lib/aiSaurusBulkDetailTypes";
 import { backgroundRequest, reviewDraft, type BackgroundStatus, type ReviewDraft } from "@/lib/aiSaurusBulkDetailBackground";
 
+import AiSaurusCardStatus from "./AiSaurusCardStatus";
+import AiSaurusCardLinks from "./AiSaurusCardLinks";
+
 type Props = {
+  states: Record<string, BackgroundStatus>; onStates: (next: Record<string, BackgroundStatus>) => void;
   batch: AiSaurusDetailBatch; busy: boolean; maxCredits: number | null;
   request: (payload: Record<string, unknown>) => Promise<{batch: AiSaurusDetailBatch; launchUrl?: string}>;
   onSaved: (batch: AiSaurusDetailBatch) => void;
@@ -69,7 +73,12 @@ function OptionCard({batchId, product, status}: {batchId:string; product:AiSauru
   }
   const review = status.phase === "review" && !sent && !product.dispatch?.providerJobId;
   return <article className="rounded-xl border border-blue-200 bg-white p-4">
-    <h3 className="font-bold">{[product.model,product.name,product.bCodes?.join(" · ")].filter(Boolean).join(" · ")}</h3>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h3 className="font-bold">{[product.model,product.name,product.bCodes?.join(" · ")].filter(Boolean).join(" · ")}</h3>
+      <span className="text-xs font-semibold text-blue-800"><AiSaurusCardStatus item={product}
+        phase={sent ? "started" : status.phase} sending={sending} fallback="수집 중" /></span>
+    </div>
+    <AiSaurusCardLinks batchId={batchId} item={product} />
     {review ? <fieldset className="mt-3 space-y-3" disabled={sending}>
       {status.isSingle && <label className="block text-sm font-semibold">단품 판매명<input className={field} value={draft.single} maxLength={100}
         onChange={e => change(d => {d.single = e.target.value;})} /></label>}
@@ -96,8 +105,7 @@ function OptionCard({batchId, product, status}: {batchId:string; product:AiSauru
       </div>)}
       <button className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-50" type="button" disabled={!complete || sending} onClick={() => void start()}>
         {sending ? "제작 요청 확인 중…" : "검토 완료 · 제작 시작 (" + dispatch.maxCredits + "크레딧)"}</button>
-    </fieldset> : <p role="status" className="mt-2 text-sm text-slate-600">{sent || status.phase === "started" || dispatch.providerJobId ? "제작 중" :
-      status.message || "1688 정보를 수집하고 있습니다."}</p>}
+    </fieldset> : status.message && <p className="mt-2 text-sm text-slate-600">{status.message}</p>}
     {(status.phase === "attention" || status.phase === "failed") && <button type="button" className={control}
       onClick={() => void backgroundRequest(batchId, "focus", attempt).catch(e => setError(e.message))}>해당 상품의 수집 창 확인</button>}
     {error && <p role="alert" className="mt-2 text-sm text-rose-800">{error}</p>}
@@ -107,7 +115,7 @@ function OptionCard({batchId, product, status}: {batchId:string; product:AiSauru
 export default function BackgroundReviews(props:Props) {
   const latest = useRef(props);
   useEffect(() => { latest.current = props; }, [props]);
-  const [states, setStates] = useState<Record<string,BackgroundStatus>>({});
+  const states = props.states;
   const [error,setError] = useState("");
   useEffect(() => {
     let active = true;
@@ -148,7 +156,7 @@ export default function BackgroundReviews(props:Props) {
           if (!["review","started","failed"].includes(result.phase)) advance = false;
         }
         if (!active) return;
-        setStates(snapshots);
+        latest.current.onStates(snapshots);
         setError("");
         const next = batch.queuedIds?.[0];
         if (next && advance) {

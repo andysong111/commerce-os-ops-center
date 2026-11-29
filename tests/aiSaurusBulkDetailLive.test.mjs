@@ -10,6 +10,10 @@ import { saurusLaunchMaterials, saurusManualMaterials, saurusProductBCodes } fro
 import { productLaunchSeoMaterialReadiness } from "../src/lib/productLaunchSeoMaterialReadiness.ts";
 import { buildProductLaunchShoplingPayload } from "../src/lib/productLaunchTrackerShopling.ts";
 
+import { SAURUS_UNBILLED_EXPIRY, hasSaurusRetryAvailable } from "../src/lib/aiSaurusBulkDetailTypes.ts";
+import { verifySaurusFailedRetry } from "../src/lib/aiSaurusBulkDetailProvider.ts";
+import { saurusCardLinks } from "../src/lib/aiSaurusBulkDetailLinks.ts";
+
 const source = "https://detail.1688.com/offer/123.html";
 const product = { id: "p1", productName: "테스트", chinaLinkUsage: { commonUrl: source },
   modelNumber: "AAA496", barcode: "BDG6-2", shoplingCategory: "생활용품>세탁용품", selfCodeBase: "AAA496",
@@ -82,6 +86,61 @@ test("inline review reconnects only the current product and its own Studio acros
   assert.equal(readStudioReviewSignal(event, first, parent, { opener: parent, closed: false }), undefined);
   assert.deepEqual(readStudioReviewSignal({ ...event, data: { ...data, attempt: next, type: "attached" } },
     next, parent, studio), { sender: studio, attached: true });
+});
+
+test("BDG6-2 can replace repeated unbilled expirations at the retry limit with distinct dispatches", () => {
+  const release = {deployment, importer:"0.4.64", engine:"v3", maxCredits:13};
+  const initial = newSaurusBatch("batch",["p1"],[product],date);
+  const prepared = updateSaurusPreparation(initial,[{id:"p1",options:["단품"]}],true,date);
+  // Existing row: the first slot was used and the second request expired before any provider job.
+  prepared.products[0].attempts = 1;
+  let running = startOpsSaurusProduct(prepared,"p1","owner@example.com",date,release);
+  const seen = new Set([running.product.dispatch.attempt]);
+  const deadline = Date.parse(date) + 91 * 60_000;
+  for (let i=0; i<4; i++) {
+    const failed = reconcileOpsSaurusStatus(running.product,{state:"collecting"},deadline);
+    assert.equal(failed.error,SAURUS_UNBILLED_EXPIRY);
+    assert.equal(hasSaurusRetryAvailable(failed),true);
+    const batch = replaceProduct(running.batch,failed,date);
+    assert.throws(()=>planSaurusReviewDecision(batch,["p1"],[product],"retry",date),/미과금/);
+    for (const state of [{state:"running"},{state:"failed",creditCost:0},{state:"succeeded"},
+      {state:"collecting",creditCost:13},{state:"collecting",providerJobId:jobId}]) {
+      assert.throws(()=>verifySaurusFailedRetry(failed,state,deadline),/미사용/);
+    }
+    assert.throws(()=>verifySaurusFailedRetry(failed,{state:"collecting"},deadline-1),/미사용/);
+    const key = verifySaurusFailedRetry(failed,{state:"collecting"},deadline);
+    const ready = planSaurusReviewDecision(batch,["p1"],[product],"retry",date,undefined,new Set([key]));
+    const active = {...running.product,id:"active"};
+    const queued = planSaurusReviewDecision({...batch,products:[failed,active],queuedIds:["existing"]},
+      ["p1"],[product],"retry",date,undefined,new Set([key]),true);
+    assert.deepEqual(queued.queuedIds,["existing","p1"]);
+    assert.equal(queued.products[1],active);
+    assert.equal(ready.queuedIds,undefined);
+    const refreshed = refreshSaurusPreparation(ready,newSaurusBatch("batch",["p1"],[{...product,
+      orderOptions: [{...product.orderOptions[0],saleOption:"색상 랜덤"}]}],date));
+    running = startOpsSaurusProduct(refreshed, "p1","owner@example.com",date,release);
+    assert.equal(running.product.attempts,2);
+    assert.equal(running.product.replacesExpiredAttempt,undefined);
+    assert.ok(!seen.has(running.product.dispatch.attempt));
+    seen.add(running.product.dispatch.attempt);
+  }
+  const charged = reconcileOpsSaurusStatus(running.product,{state:"failed",engine:"v3",providerJobId:jobId,
+    creditCost:13,costReceiptId:"receipt",message:SAURUS_UNBILLED_EXPIRY},deadline);
+  assert.equal(hasSaurusRetryAvailable(charged),false);
+  assert.equal(hasSaurusRetryAvailable({...charged,stage:"rejected"}),false);
+});
+
+test("B-code link disclosure reads current supplier priorities, option-specific links and saved hosted images", () => {
+  const purchase = "https://detail.1688.com/offer/987.html";
+  const alt = "https://detail.1688.com/offer/345.html";
+  const links = saurusCardLinks({...product,chinaLinkUsage:{detailPageUrl:source,purchaseUrl:purchase,purchaseAlternates:[alt]},
+    orderOptions:[{...product.orderOptions[0],supplierLink:purchase}],detailPageAsset:{mainImageUrl:hostedUrl,
+      detailImageUrl:"https://cdn.example/detail.jpg",additionalImageUrls:["https://cdn.example/1.jpg","javascript:alert(1)"]}}, source);
+  assert.deepEqual(links.map(v=>v.label),["상세페이지 제작용","발주용 1순위","발주용 2순위","BDG6-2 · 단품 발주 링크","대표 이미지","부가 이미지 1","상세페이지 이미지"]);
+  assert.equal(links[2].url,alt);
+  assert.equal(links[4].url,hostedUrl);
+  assert.equal(saurusCardLinks(product,source)[0].url,source);
+  assert.equal(saurusCardLinks({...product,chinaLinkUsage:undefined,chinaProductLinks:[source,alt]},source)[1].label,"발주용 2순위");
 });
 
 test("B-code approval saves six QA-verified URLs and the HTML consumed by SEO registration", () => {

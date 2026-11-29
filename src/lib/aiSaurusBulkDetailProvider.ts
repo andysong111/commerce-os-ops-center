@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { acceptSaurusHostedReceipt, object } from "./aiSaurusBulkDetailCore";
 import { readSaurusReviewAssets, saurusResultImageUrl } from "./aiSaurusReviewAssets";
-import { AI_SAURUS_MAX_ATTEMPTS, type AiSaurusBatchProduct, type AiSaurusDetailBatch } from "./aiSaurusBulkDetailTypes";
+import { AI_SAURUS_MAX_ATTEMPTS, SAURUS_UNBILLED_EXPIRY, isSaurusUnbilledExpiry, type AiSaurusBatchProduct, type AiSaurusDetailBatch } from "./aiSaurusBulkDetailTypes";
 import {
   canonicalOpsOffer, OPS_SAURUS_CONTRACT, OPS_SAURUS_PRODUCTION, OPS_SAURUS_STATUS_PATH,
   opsDetailSecret, signOpsDispatch, type OpsDetailDispatch,
@@ -74,7 +74,11 @@ export function startOpsSaurusProduct(
   release: Awaited<ReturnType<typeof readOpsSaurusRelease>>, collectQueued = false,
 ) {
   const product = batch.products.find((row) => row.id === id);
-  if (!product || product.stage !== "waiting_connection" || product.attempts >= AI_SAURUS_MAX_ATTEMPTS ||
+  const replaces = product?.replacesExpiredAttempt;
+  const reuseSlot = Boolean(replaces && product?.dispatch?.attempt === replaces && !product.dispatch.providerJobId &&
+    !product.receipt && !product.run && product.attempts > 0);
+  if (!product || product.stage !== "waiting_connection" || (replaces && !reuseSlot) ||
+      product.attempts + (reuseSlot ? 0 : 1) > AI_SAURUS_MAX_ATTEMPTS ||
       (batch.products.some((row) => row.stage === "running") &&
        !(collectQueued && release.backgroundReview && batch.queuedIds?.[0] === id))) {
     throw new Error("현재 제작 중인 상품을 마치고 준비된 상품을 선택해 주세요.");
@@ -82,11 +86,14 @@ export function startOpsSaurusProduct(
   if (product.reviewOptions !== undefined && !release.sourceReview) {
     throw new Error("AI 사우루스의 1688 수집 후 검토 기능을 확인하지 못했습니다.");
   }
+  const attempts = product.attempts + (reuseSlot ? 0 : 1);
+  const identity = [OPS_SAURUS_CONTRACT, batch.id, product.id, product.inputHash, attempts];
+  if (replaces) identity.push(replaces);
   const attempt = createHash("sha256")
-    .update(JSON.stringify([OPS_SAURUS_CONTRACT, batch.id, product.id, product.inputHash, product.attempts + 1]))
+    .update(JSON.stringify(identity))
     .digest("hex");
   const next: AiSaurusBatchProduct = {
-    ...product, stage: "running", attempts: product.attempts + 1, error: undefined,
+    ...product, stage: "running", attempts, replacesExpiredAttempt: undefined, error: undefined,
     dispatch: { attempt, email, importer: release.importer, deployment: release.deployment, maxCredits: release.maxCredits, startedAt: now },
     run: undefined, receipt: undefined,
   };
@@ -98,12 +105,28 @@ export function replaceProduct(batch: AiSaurusDetailBatch, product: AiSaurusBatc
     products: batch.products.map((row) => row.id === product.id ? product : row) };
 }
 
+function expiredWithoutJob(product: AiSaurusBatchProduct, state: Record<string, unknown>, now: number) {
+  return state.state === "collecting" && !state.providerJobId && state.creditCost === undefined &&
+    product.dispatch && !product.dispatch.providerJobId && !product.receipt && !product.run &&
+    Date.parse(product.dispatch.startedAt) + BROWSER_WINDOW_MS + 60_000 <= now;
+}
+
+export function verifySaurusFailedRetry(product: AiSaurusBatchProduct, state: Record<string, unknown>, now: number) {
+  if (isSaurusUnbilledExpiry(product)) {
+    if (expiredWithoutJob(product, state, now)) return product.dispatch!.attempt;
+    throw new Error("크레딧 미사용 만료를 확인하지 못했습니다. 이전 제작 상태를 확인해 주세요.");
+  }
+  if (state.state !== "failed" && (state.state !== "collecting" || product.dispatch?.providerJobId)) {
+    throw new Error("이전 제작의 최종 상태가 아직 확인되지 않았습니다.");
+  }
+}
+
 export function reconcileOpsSaurusStatus(product: AiSaurusBatchProduct, state: Record<string, unknown>, now: number): AiSaurusBatchProduct {
   if (!product.dispatch || product.stage !== "running") return product;
   const dispatch = product.dispatch;
   if (state.state === "collecting") {
-    if (!dispatch.providerJobId && Date.parse(dispatch.startedAt) + BROWSER_WINDOW_MS + 60_000 <= now) {
-      return { ...product, stage: "failed", error: "제작 요청 시간이 지났습니다. 이 시도에서 사용된 크레딧은 없습니다." };
+    if (expiredWithoutJob(product, state, now)) {
+      return { ...product, stage: "failed", error: SAURUS_UNBILLED_EXPIRY };
     }
     return product;
   }

@@ -4,6 +4,7 @@ import type { SaurusLaunchMaterials } from "./aiSaurusLaunchMaterials";
 
 export const AI_SAURUS_BULK_LIMIT = 20;
 export const AI_SAURUS_MAX_ATTEMPTS = 2;
+export const SAURUS_UNBILLED_EXPIRY = "제작 요청 시간이 지났습니다. 이 시도에서 사용된 크레딧은 없습니다.";
 export const AI_SAURUS_ORIGIN = "https://ai-saurus.com";
 export const AI_SAURUS_BATCH_API = "/api/ai-saurus-bulk-detail";
 export const AI_SAURUS_BATCH_PAGE = "/ai-saurus-bulk-detail";
@@ -63,6 +64,8 @@ export type AiSaurusBatchProduct = {
   options: string[];
   stage: AiSaurusProductStage;
   attempts: number;
+  // A verified, expired dispatch reserves the same production slot for its replacement.
+  replacesExpiredAttempt?: string;
   inputHash: string;
   dispatch?: {
     attempt: string;
@@ -89,7 +92,15 @@ export type AiSaurusDetailBatch = {
   products: AiSaurusBatchProduct[];
 };
 
+export function isSaurusUnbilledExpiry(product: AiSaurusBatchProduct) {
+  return product.stage === "failed" && product.error?.trim() === SAURUS_UNBILLED_EXPIRY &&
+    product.attempts > 0 && product.attempts <= AI_SAURUS_MAX_ATTEMPTS &&
+    /^[a-f0-9]{64}$/.test(product.dispatch?.attempt ?? "") && !product.dispatch?.providerJobId &&
+    !product.run && !product.receipt;
+}
+
 export function hasSaurusRetryAvailable(product: AiSaurusBatchProduct) {
+  if (isSaurusUnbilledExpiry(product)) return true;
   return (product.stage === "awaiting_review" || product.stage === "approved" || product.stage === "failed") &&
     product.attempts > 0 && product.attempts < AI_SAURUS_MAX_ATTEMPTS;
 }

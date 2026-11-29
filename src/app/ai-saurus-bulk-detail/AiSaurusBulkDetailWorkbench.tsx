@@ -4,7 +4,9 @@ import Link from "next/link";
 import AiSaurusResultReview from "./AiSaurusResultReview";
 import AiSaurusInlineReview from "./AiSaurusInlineReview";
 import BackgroundReviews from "./BackgroundReviews";
-import { backgroundRequest } from "@/lib/aiSaurusBulkDetailBackground";
+import { backgroundRequest, type BackgroundStatus } from "@/lib/aiSaurusBulkDetailBackground";
+import AiSaurusCardStatus from "./AiSaurusCardStatus";
+import AiSaurusCardLinks from "./AiSaurusCardLinks";
 import AiSaurusReviewDecisions, { CompletedProductActions, type ReviewAction } from "./AiSaurusReviewDecisions";
 import AiSaurusManualImageForm, { type ManualImages } from "./AiSaurusManualImageForm";
 import { useEffect, useRef, useState } from "react";
@@ -68,6 +70,7 @@ export default function AiSaurusBulkDetailWorkbench({ batchId }: { batchId: stri
   const [connected, setConnected] = useState(false);
   const [inlineReview, setInlineReview] = useState(false);
   const [background, setBackground] = useState(false);
+  const [backgroundStates, setBackgroundStates] = useState<Record<string,BackgroundStatus>>({});
   const [maxCredits, setMaxCredits] = useState<number | null>(null);
   const studio = useRef<Window | null>(null);
   const [reviewedId, setReviewedId] = useState("");
@@ -202,13 +205,17 @@ export default function AiSaurusBulkDetailWorkbench({ batchId }: { batchId: stri
     setMessage("");
     setReviewError(null);
     try {
-      const { batch: saved } = await batchRequest({ action, batchId, revision: batch.revision, itemIds: ids, images });
+      const { batch: saved } = await batchRequest({ action, batchId, revision: batch.revision, itemIds: ids, images,
+        enqueueExpired: action === "retry" && background });
       setBatch(saved);
       setReviewedId("");
       if (action === "retry") {
-        setSelected(ids);
-        setView("ready");
-        setMessage("재시도할 상품을 선택했습니다. 1688 정보 수집을 눌러 다시 제작할 수 있습니다.");
+        const queued = ids.filter(id => saved.queuedIds?.includes(id));
+        const remaining = ids.filter(id => !queued.includes(id));
+        setSelected(remaining);
+        setView(queued.length ? "all" : "ready");
+        setMessage([queued.length ? "미과금 만료 상품 " + queued.length + "건을 수집 대기열에 추가했습니다." : "",
+          remaining.length ? "재시도할 상품을 선택했습니다. 1688 정보 수집을 눌러 주세요." : ""].filter(Boolean).join(" "));
       } else if (action === "reject") {
         setSelected((current) => current.filter((id) => !ids.includes(id)));
         setView("rejected");
@@ -311,6 +318,7 @@ export default function AiSaurusBulkDetailWorkbench({ batchId }: { batchId: stri
           <Link className="mt-2 inline-block underline" href={`/login?force=1&next=${encodeURIComponent(`${AI_SAURUS_BATCH_PAGE}?batch=${batchId}`)}`}>OPS 로그인</Link>}
       </section>
       {background && batch && connected && <BackgroundReviews key={batch.id} batch={batch} busy={busy} request={batchRequest} maxCredits={maxCredits}
+        states={backgroundStates} onStates={setBackgroundStates}
         onSaved={(next) => setBatch((prev) => !prev || next.id === prev.id && next.revision >= prev.revision ? next : prev)} />}
       {!background && running && reviewAttempt && <AiSaurusInlineReview key={reviewAttempt} attempt={reviewAttempt}
         product={[running.model, running.name, running.bCodes?.join(", ")].filter(Boolean).join(" · ")} studio={studio}
@@ -404,11 +412,11 @@ export default function AiSaurusBulkDetailWorkbench({ batchId }: { batchId: stri
                       <span>{item.model ? `${item.model} · ` : ""}{item.name || item.id}</span>
                     </label>
                     <span className={`rounded-md px-2 py-1 text-xs font-bold ${item.stage === "failed" ? "bg-rose-100 text-rose-900" : matching.success(item.stage) ? "bg-emerald-100 text-emerald-900" : "bg-slate-100 text-slate-700"}`}>
-                      {item.stage === "running" ? item.dispatch?.providerJobId ? `제작 중 ${item.dispatch.progress ?? 0}%` : inlineReview ? "1688 수집·옵션 검토 중" : "1688 로그인·수집 대기" : labels[item.stage]}
+                      <AiSaurusCardStatus item={item} phase={item.dispatch && backgroundStates[item.dispatch.attempt]?.phase} fallback={labels[item.stage]} />
                     </span>
                   </div>
                   {Boolean(item.bCodes?.length) && <div className="text-xs font-semibold text-slate-600">B코드 {item.bCodes?.join(" · ")}</div>}
-                  <div className="break-all text-xs text-slate-600">제작용 링크 {item.sourceUrl || "미입력"}</div>
+                  <AiSaurusCardLinks batchId={batch.id} item={item} />
                   {item.reviewOptions === undefined && matching.ready(item.stage) &&
                     <p className="text-xs text-slate-600">이전 준비 작업입니다. 상품출시 진행관리에서 제작 대상 상품을 다시 선택해 주세요.</p>}
                   {canEdit && <details className="space-y-2 text-sm">
