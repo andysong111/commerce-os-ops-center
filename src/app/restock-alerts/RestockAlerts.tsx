@@ -120,7 +120,7 @@ export function RestockAlerts({ draft }: { draft: string }) {
             truncated: result.truncated,
             message: result.conflict
               ? "상품 원장의 B코드 연결이 중복되어 확인이 필요합니다."
-              : "일치하는 모델이 없습니다. 다른 모델명이나 B코드로 검색해 주세요.",
+              : "일치하는 모델이 없습니다. 모델명, 모델번호 또는 B코드를 확인해 주세요.",
           });
       } catch {
         if (!ctrl.signal.aborted)
@@ -320,13 +320,13 @@ export function RestockAlerts({ draft }: { draft: string }) {
             {editing ? "입고알림 수정" : "입고알림 신청"}
           </h2>
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field title="상품 B코드 또는 모델명">
+            <Field title="상품 B코드 · 모델명 · 모델번호">
               <input
                 required
                 readOnly={!!editing}
                 maxLength={80}
                 className={inputClass}
-                placeholder="예: BBA7 또는 사이드미러"
+                placeholder="예: BBA7, 사이드미러, AAA405"
                 value={form.barcode}
                 onChange={(e) => {
                   setForm({
@@ -381,7 +381,7 @@ export function RestockAlerts({ draft }: { draft: string }) {
                 <p>모델 조회 중…</p>
               ) : modelSearch.models.length ? (
                 <ul className="space-y-1">
-                  {modelSearch.truncated && <li>옵션이 100개를 넘습니다. 모델명을 더 입력하거나 B코드로 검색해 주세요.</li>}
+                  {modelSearch.truncated && <li>옵션이 100개를 넘습니다. 모델명이나 모델번호를 더 입력해 주세요.</li>}
                   {modelSearch.models.map((model) => (
                     <li key={model.skuId}>
                       <button

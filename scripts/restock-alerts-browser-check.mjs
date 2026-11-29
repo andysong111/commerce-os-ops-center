@@ -77,7 +77,7 @@ try {
         if (u.searchParams.has("models")) {
           const query = u.searchParams.get("models");
           const option = {barcode:"BCE6-1", skuId:"fixture-option", modelNo:"AAA415", productName:"붙이는줄자", optionName:"1미터 역방향"};
-          const models = query === "줄자"
+          const models = ["줄자", "AAA41", "AAA415"].includes(query)
             ? [option, {...option, barcode:"BCE6-2", skuId:"fixture-second", optionName:"2미터"}]
             : /^BCE6(?:-1)?$/.test(query) ? [option] : [];
           return route.fulfill({json:{models}});
@@ -183,14 +183,20 @@ try {
   await page.getByRole("button",{name:/AAA415.*붙이는줄자/}).click();
   assert.equal(await page.getByLabel("상품 B코드").inputValue(),"BCE6-1");
   assert.match(await page.locator("aside").innerText(),/붙이는줄자/);
-  await page.getByLabel("상품 B코드 또는 모델명").fill("없는모델");
+  await page.getByLabel("상품 B코드 · 모델명 · 모델번호").fill("없는모델");
   await page.getByText(/일치하는 모델이 없습니다/).waitFor();
   assert.ok(!(await page.locator("aside").innerText()).includes("붙이는줄자"));
-  await page.getByLabel("상품 B코드 또는 모델명").fill("줄자");
+  const modelQuery = page.getByLabel("상품 B코드 · 모델명 · 모델번호");
+  await modelQuery.fill("aaa41");
+  await page.getByRole("button",{name:/AAA415.*2미터.*BCE6-2/}).waitFor();
+  await modelQuery.fill("AAA415");
+  await page.getByRole("button",{name:/AAA415.*1미터 역방향.*BCE6-1/}).click();
+  assert.equal(await modelQuery.inputValue(), "BCE6-1");
+  await page.getByLabel("상품 B코드 · 모델명 · 모델번호").fill("줄자");
   await page.getByRole("button",{name:/AAA415.*2미터.*BCE6-2/}).waitFor();
   assert.ok(await page.getByRole("button",{name:"신청 등록"}).isDisabled());
   await page.getByRole("button",{name:/AAA415.*2미터.*BCE6-2/}).click();
-  assert.equal(await page.getByLabel("상품 B코드 또는 모델명").inputValue(),"BCE6-2");
+  assert.equal(await page.getByLabel("상품 B코드 · 모델명 · 모델번호").inputValue(),"BCE6-2");
   await page.getByLabel("고객 휴대폰 번호").fill("01000001234");
   assert.equal(await page.getByLabel("마켓명").count(), 0);
   assert.equal(await page.getByLabel("원구매처 상품번호").count(), 0);

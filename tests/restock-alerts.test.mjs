@@ -18,7 +18,7 @@ import { PRODUCT_GROUP_MARKET_REGISTRY } from "../src/lib/productGroupMarketRegi
 
 import { searchProductMasterInventoryIdentities } from "../src/lib/productMasterInventoryIdentity.ts";
 
-test("partial model names search all ledger pages and return verified matching B-code options", async (t) => {
+test("partial model names and model numbers search all ledger pages and return verified matching B-code options", async (t) => {
   const old = process.env.PRODUCT_MASTER_INTEGRATION_SECRET;
   process.env.PRODUCT_MASTER_INTEGRATION_SECRET = "fixture";
   t.after(() => {
@@ -26,11 +26,12 @@ test("partial model names search all ledger pages and return verified matching B
     else process.env.PRODUCT_MASTER_INTEGRATION_SECRET = old;
   });
   const pages = [];
+  let term = "미러";
   t.mock.method(globalThis, "fetch", async (url, init) => {
     const endpoint = new URL(url);
     if (endpoint.pathname.endsWith("/core-page")) {
       const page = Number(endpoint.searchParams.get("page"));
-      assert.equal(endpoint.searchParams.get("search"), "미러");
+      assert.equal(endpoint.searchParams.get("search"), term);
       pages.push(page);
       const products = page === 1
         ? [{productName:"카메라", modelNumber:"AAA001", barcodes:["BBA7-2"]}]
@@ -47,6 +48,11 @@ test("partial model names search all ledger pages and return verified matching B
   const { identities } = await searchProductMasterInventoryIdentities(" 미러 ");
   assert.deepEqual(pages, [1,2]);
   assert.deepEqual(identities.map(row => [row.barcode,row.productName]), [["BBA7-1","사이드미러 스퀴즈"]]);
+  for (const number of ["aAa40", "AAA405"]) {
+    term = number.toLowerCase();
+    const result = await searchProductMasterInventoryIdentities(number);
+    assert.deepEqual(result.identities.map(row => row.barcode), ["BBA7-1"]);
+  }
 });
 test("lowest price follows the exact option and allowed selling accounts across all four markets", () => {
   const row = (mallKey, code, basePrice, status = "판매중") => {
