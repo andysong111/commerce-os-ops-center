@@ -11,6 +11,7 @@ import { RestockTemplatePicker } from "./RestockTemplatePicker";
 import {
   blankRestock,
   composeRestock,
+  domeggookItem,
   originalMarketFromUrl,
   aiSaurusUrl,
   currentRestockDraft,
@@ -104,6 +105,31 @@ export function RestockAlerts({ draft }: { draft: string }) {
   const [receiptId, setReceiptId] = useState("");
   const previewKey = useRef({ input: "", id: "", pending: false });
   const validBarcode = /^B[A-Z]{1,2}\d+-\d+$/.test(barcode);
+  const [originalCheck, setOriginalCheck] = useState<{ key: string; warning: string } | null>(null);
+  const [checkVersion, retryOriginal] = useState(0);
+  let item = "", linkError = "";
+  try {
+    item = domeggookItem(form.marketUrl, form.marketName);
+  } catch (err) {
+    linkError = (err as Error).message;
+  }
+  const originalKey = JSON.stringify([barcode, item, checkVersion]);
+  const checked = originalCheck?.key === originalKey ? originalCheck : null;
+  const originalWarning = linkError || (item && (!validBarcode ? "도매꾹 링크를 확인하려면 상품 B코드를 선택해 주세요."
+    : checked ? checked.warning : "도매꾹 상품번호와 B코드를 확인하고 있습니다."));
+  useEffect(() => {
+    if (!validBarcode || !item) return;
+    const ctrl = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const result = await request("/api/restock-alerts?" + new URLSearchParams({ barcode, domeggookItem: item }), { signal: ctrl.signal });
+        if (!ctrl.signal.aborted) setOriginalCheck({ key: originalKey, warning: result.matched === true ? "" : "도매꾹 상품 연결을 확인하지 못했습니다." });
+      } catch (err) {
+        if (!ctrl.signal.aborted) setOriginalCheck({ key: originalKey, warning: (err as Error).message });
+      }
+    }, 450);
+    return () => { clearTimeout(timer); ctrl.abort(); };
+  }, [barcode, validBarcode, item, originalKey]);
   const searchable = barcode.length >= 2 && barcode.length <= 80 && /[\p{L}\p{N}]/u.test(barcode);
   useEffect(() => {
     if (!searchable || form.selectedModel) return;
@@ -250,7 +276,7 @@ export function RestockAlerts({ draft }: { draft: string }) {
     };
   }, [awaitingPreview, submittedPreview]);
   async function sendPreview() {
-    if (previewKey.current.pending || submittedPreview === previewInput) return;
+    if (originalWarning || previewKey.current.pending || submittedPreview === previewInput) return;
     if (previewKey.current.input !== previewInput) {
       previewKey.current = {
         input: previewInput,
@@ -285,6 +311,7 @@ export function RestockAlerts({ draft }: { draft: string }) {
   }
   function register(e: FormEvent) {
     e.preventDefault();
+    if (originalWarning) return;
     if (!key.current) key.current = crypto.randomUUID();
     void save(
       {
@@ -454,6 +481,12 @@ export function RestockAlerts({ draft }: { draft: string }) {
               }}
             />
           </Field>
+          {originalWarning && (
+            <p role="status" className="text-sm text-amber-800">
+              {originalWarning}{" "}
+              {checked?.warning && <button type="button" className="underline" onClick={() => retryOriginal((v) => v + 1)}>다시 확인</button>}
+            </p>
+          )}
           {form.marketUrl.trim() && (
             <Field title="원구매처 마켓명 (선택)">
               <input
@@ -500,7 +533,7 @@ export function RestockAlerts({ draft }: { draft: string }) {
               onChange={(e) => set("body", e.target.value)}
             />
           </Field>
-          <button className={button} disabled={busy || !validBarcode}>
+          <button className={button} disabled={busy || !validBarcode || !!originalWarning}>
             {editing ? "수정 저장" : "신청 등록"}
           </button>
           {editing && (
@@ -541,6 +574,7 @@ export function RestockAlerts({ draft }: { draft: string }) {
                   !data ||
                   data.settings.mode === "off" ||
                   !/^010\d{8}$/.test(form.phone.replace(/[-()\s]/g, "")) ||
+                  !!originalWarning ||
                   (!!barcode && (!validBarcode || !match || !storeProductNumber(productUrl))) ||
                   estimatedSmsBytes(testBody) > 2000 ||
                   submittedPreview === previewInput

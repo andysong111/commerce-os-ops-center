@@ -16,13 +16,25 @@ import {
   restockTestBody,
   requireRestockStoreLink,
   restockBodyHasStoreLink,
+  domeggookItem,
   type RestockDetails,
 } from "./restockAlertCore";
 import { mobileWorkCenterConfig } from "./mobileWorkCenterAuth";
-import { restockCatalog, type RestockProduct } from "./restockAlertCatalog";
+import { verifyDomeggookItem, restockCatalog, type RestockProduct } from "./restockAlertCatalog";
 
 import { selectedRestockModel } from "./restockAlertModels";
 import { loadIndexedShoplingGoodsKeys } from "./shopling/shoplingBcodeIndex";
+
+export async function checkRestockOriginal(barcode: string, url: string, name = "") {
+  const item = domeggookItem(url, name);
+  if (!item) return;
+  try {
+    await verifyDomeggookItem(barcode, item, await loadIndexedShoplingGoodsKeys(barcode));
+  } catch (error) {
+    if (error instanceof RestockInputError) throw error;
+    throw new RestockInputError("샵플링에서 도매꾹 상품 연결을 확인하지 못했습니다. 잠시 후 다시 확인해 주세요.");
+  }
+}
 
 const table = "receipt_restock_alerts",
   settings = "receipt_restock_settings";
@@ -64,6 +76,7 @@ const uuid = (v: unknown) =>
   typeof v === "string" &&
   /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(v);
 export const restockNotes: Record<string, string> = {
+  ORIGINAL_LINK: "도매꾹 상품과 B코드의 연결을 확인할 수 없어 발송을 보류했습니다. 링크를 확인해 주세요.",
   CATALOG: "B코드와 자사몰 상품·옵션 연결을 확인해 주세요.",
   STORE: "자사몰에서 해당 옵션을 주문할 수 있는지 다시 확인합니다.",
   SHOPLING: "샵플링 로그인·발신번호·가용 문자 건수를 확인해 주세요.",
@@ -257,9 +270,12 @@ export async function manageRestock(
     let body = operatorTestMessage;
     let preview = operatorTestMessage;
     let code: string | null = null;
+    if (!String(input.barcode || "").trim() && domeggookItem(String(input.marketUrl || ""), String(input.marketName || "")))
+      throw new RestockInputError("도매꾹 링크를 확인하려면 상품 B코드를 선택해 주세요.");
     if (String(input.barcode || "").trim()) {
       const { barcode, details } = parseRestock(input);
       code = barcode;
+      await checkRestockOriginal(barcode, details.marketUrl, details.marketName);
       details.selectedModel = await selectedRestockModel(
         barcode,
         input.selectedModel,
@@ -361,6 +377,7 @@ export async function manageRestock(
       barcode: existing.barcode,
       phone: existing.phone,
     });
+    await checkRestockOriginal(existing.barcode, details.marketUrl, details.marketName);
     details.selectedModel = await selectedRestockModel(
       existing.barcode,
       input.selectedModel,
@@ -391,6 +408,7 @@ export async function manageRestock(
   if (input.action !== "register")
     throw new RestockInputError("지원하지 않는 요청입니다.");
   const { barcode, phone, details } = parseRestock(input);
+  await checkRestockOriginal(barcode, details.marketUrl, details.marketName);
   details.selectedModel = await selectedRestockModel(
     barcode,
     input.selectedModel,
@@ -685,6 +703,21 @@ export async function restockWorker(
       )
     )
       return { claimed: false };
+    try {
+      if (alert.barcode) {
+        await checkRestockOriginal(alert.barcode, alert.details.marketUrl || "", alert.details.marketName);
+      } else if (alert.details.previewTest && alert.details.testBarcode) {
+        for (const line of (alert.sent_body || "").split("\n")) {
+          if (line.trim().startsWith("https://"))
+            await checkRestockOriginal(alert.details.testBarcode, line.trim());
+        }
+      }
+    } catch {
+      rows(await db.from(table).update({ note: "ORIGINAL_LINK", next_check_at: deferTime(10) })
+        .eq("id", alert.id).eq("owner_id", owner).eq("status", "READY"));
+      return { claimed: false };
+    }
+    if (expires < Date.now()) return { claimed: false };
     const attempt = randomUUID();
     const res = await db.rpc("claim_receipt_restock_alert", {
       p_owner: owner,

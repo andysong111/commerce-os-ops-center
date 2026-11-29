@@ -4,6 +4,7 @@ import {
 } from "@/lib/mobileWorkCenterAuth";
 import {
   manageRestock,
+  checkRestockOriginal,
   restockDraftSummary,
   restockList,
 } from "@/lib/restockAlertStore";
@@ -60,6 +61,14 @@ async function handle(request: Request, write: boolean) {
           (url.searchParams.get("models") || "").trim().toUpperCase(),
         ),
       );
+    if (url.searchParams.has("domeggookItem")) {
+      const item = url.searchParams.get("domeggookItem") || "";
+      const barcode = url.searchParams.get("barcode") || "";
+      if (!/^[1-9]\d{0,12}$/.test(item) || !/^B[A-Z]{1,2}\d+-\d+$/.test(barcode))
+        throw new RestockInputError("B코드와 도매꾹 상품번호를 확인해 주세요.");
+      await checkRestockOriginal(barcode, "https://domeggook.com/" + item);
+      return json({ matched: true });
+    }
     if (url.searchParams.has("lookup")) {
       const barcode = url.searchParams.get("lookup") || "",
         store = url.searchParams.get("store") || "";
