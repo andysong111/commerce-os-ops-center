@@ -1,3 +1,4 @@
+import { shoplingCaptchaNotificationDecision } from "../local-agent/src/shopling-captcha-notification-policy.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
@@ -448,4 +449,12 @@ test("the invoice PC timer stops advancing a rejected or expired mobile login", 
   monitor.tick();
   assert.equal(monitor.check("second"), "expired");
   assert.equal(calls, 2);
+});
+
+test("Kakao announces a replacement login image once even within the reminder interval", () => {
+  const time = Date.parse("2026-11-29T04:48:34Z");
+  const delivered = { imageVersion: 2, notifiedVersion: 1, notificationCount: 1, lastNotifiedAt: "2026-11-29T04:47:27Z" };
+  assert.equal(shoplingCaptchaNotificationDecision(delivered, time).reason, "IMAGE_UPDATED");
+  assert.equal(shoplingCaptchaNotificationDecision({ ...delivered, notifiedVersion: 2 }, time).send, false);
+  assert.equal(shoplingCaptchaNotificationDecision({ ...delivered, notificationCount: 10 }, time).reason, "LIMIT_REACHED");
 });
