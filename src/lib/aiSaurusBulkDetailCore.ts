@@ -360,10 +360,15 @@ function requireSaurusApprovalItem(product: AiSaurusBatchProduct, input: Item | 
 export function planSaurusReviewDecision(
   batch: AiSaurusDetailBatch, ids: string[], items: Item[], decision: "retry" | "reject", now: string,
   approvedTargets?: { launchItems: Item[]; seoItems: Item[] }, verifiedExpirations: ReadonlySet<string> = new Set(),
+  enqueueExpired = false,
 ) {
   const chosen = new Set(ids);
+  const queueActive = Boolean(batch.queuedIds?.length) || batch.products.some(p => p.stage === "running");
+  const expiredIds = enqueueExpired && queueActive && decision === "retry"
+    ? batch.products.filter(p => chosen.has(p.id) && isSaurusUnbilledExpiry(p) && verifiedExpirations.has(p.dispatch!.attempt)).map(p => p.id) : [];
   return {
     ...batch, revision: batch.revision + 1, updatedAt: now,
+    ...(expiredIds.length ? { queuedIds: [...new Set([...(batch.queuedIds ?? []), ...expiredIds])] } : {}),
     products: batch.products.map((product): AiSaurusBatchProduct => {
       if (!chosen.has(product.id)) return product;
       const current = items.find(({ id }) => id === product.id);

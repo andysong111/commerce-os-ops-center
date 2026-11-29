@@ -110,6 +110,12 @@ test("BDG6-2 can replace repeated unbilled expirations at the retry limit with d
     assert.throws(()=>verifySaurusFailedRetry(failed,{state:"collecting"},deadline-1),/미사용/);
     const key = verifySaurusFailedRetry(failed,{state:"collecting"},deadline);
     const ready = planSaurusReviewDecision(batch,["p1"],[product],"retry",date,undefined,new Set([key]));
+    const active = {...running.product,id:"active"};
+    const queued = planSaurusReviewDecision({...batch,products:[failed,active],queuedIds:["existing"]},
+      ["p1"],[product],"retry",date,undefined,new Set([key]),true);
+    assert.deepEqual(queued.queuedIds,["existing","p1"]);
+    assert.equal(queued.products[1],active);
+    assert.equal(ready.queuedIds,undefined);
     const refreshed = refreshSaurusPreparation(ready,newSaurusBatch("batch",["p1"],[{...product,
       orderOptions: [{...product.orderOptions[0],saleOption:"색상 랜덤"}]}],date));
     running = startOpsSaurusProduct(refreshed, "p1","owner@example.com",date,release);

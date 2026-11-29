@@ -205,13 +205,17 @@ export default function AiSaurusBulkDetailWorkbench({ batchId }: { batchId: stri
     setMessage("");
     setReviewError(null);
     try {
-      const { batch: saved } = await batchRequest({ action, batchId, revision: batch.revision, itemIds: ids, images });
+      const { batch: saved } = await batchRequest({ action, batchId, revision: batch.revision, itemIds: ids, images,
+        enqueueExpired: action === "retry" && background });
       setBatch(saved);
       setReviewedId("");
       if (action === "retry") {
-        setSelected(ids);
-        setView("ready");
-        setMessage("재시도할 상품을 선택했습니다. 1688 정보 수집을 눌러 다시 제작할 수 있습니다.");
+        const queued = ids.filter(id => saved.queuedIds?.includes(id));
+        const remaining = ids.filter(id => !queued.includes(id));
+        setSelected(remaining);
+        setView(queued.length ? "all" : "ready");
+        setMessage([queued.length ? "미과금 만료 상품 " + queued.length + "건을 수집 대기열에 추가했습니다." : "",
+          remaining.length ? "재시도할 상품을 선택했습니다. 1688 정보 수집을 눌러 주세요." : ""].filter(Boolean).join(" "));
       } else if (action === "reject") {
         setSelected((current) => current.filter((id) => !ids.includes(id)));
         setView("rejected");

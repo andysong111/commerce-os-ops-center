@@ -329,7 +329,7 @@ export async function POST(request: NextRequest) {
         let next;
         try {
           if (input.action === "retry") requireSaurusSourcingItems(items, ids);
-          next = planSaurusReviewDecision(batch, ids, items, input.action, now, targets, verifiedExpirations);
+          next = planSaurusReviewDecision(batch, ids, items, input.action, now, targets, verifiedExpirations, input.enqueueExpired === true);
         } catch (error) { return result({ ok: false, message: (error as Error).message }, 409); }
         return result({ ok: true, batch: await saveSaurusReviewBatch(config.value, owner, next, ids) });
       }
