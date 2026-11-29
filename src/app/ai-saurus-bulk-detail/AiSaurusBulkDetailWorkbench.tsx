@@ -3,6 +3,8 @@
 import Link from "next/link";
 import AiSaurusResultReview from "./AiSaurusResultReview";
 import AiSaurusInlineReview from "./AiSaurusInlineReview";
+import BackgroundReviews from "./BackgroundReviews";
+import { backgroundRequest } from "@/lib/aiSaurusBulkDetailBackground";
 import AiSaurusReviewDecisions, { CompletedProductActions, type ReviewAction } from "./AiSaurusReviewDecisions";
 import AiSaurusManualImageForm, { type ManualImages } from "./AiSaurusManualImageForm";
 import { useEffect, useRef, useState } from "react";
@@ -65,6 +67,7 @@ export default function AiSaurusBulkDetailWorkbench({ batchId }: { batchId: stri
   const [error, setError] = useState("");
   const [connected, setConnected] = useState(false);
   const [inlineReview, setInlineReview] = useState(false);
+  const [background, setBackground] = useState(false);
   const [maxCredits, setMaxCredits] = useState<number | null>(null);
   const studio = useRef<Window | null>(null);
   const [reviewedId, setReviewedId] = useState("");
@@ -82,6 +85,7 @@ export default function AiSaurusBulkDetailWorkbench({ batchId }: { batchId: stri
         const current = body.batch as AiSaurusDetailBatch | null;
         setConnected(body.connection === "connected");
         setInlineReview(body.inlineReview === true);
+        setBackground(body.backgroundReview === true);
         setMaxCredits(typeof body.maxCredits === "number" ? body.maxCredits : null);
         setBatches(body.batches);
         setBatch(current);
@@ -135,7 +139,7 @@ export default function AiSaurusBulkDetailWorkbench({ batchId }: { batchId: stri
   }
 
   useEffect(() => {
-    if (!connected || !batch || !running || busy) return;
+    if (background || !connected || !batch || !running || busy) return;
     let cancelled = false;
     const check = async () => {
       try {
@@ -158,7 +162,7 @@ export default function AiSaurusBulkDetailWorkbench({ batchId }: { batchId: stri
     };
     let timer = window.setTimeout(() => void check(), 6000);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [batch, batchId, busy, connected, maxCredits, running]);
+  }, [batch, batchId, busy, connected, maxCredits, running, background]);
 
   async function saveOptions() {
     if (!batch || !chosen.length || busy) return;
@@ -243,7 +247,8 @@ export default function AiSaurusBulkDetailWorkbench({ batchId }: { batchId: stri
       if (action === "start") {
         const ids = chosen.map(({ id }) => id);
         if (!ids.length) return;
-        popup = openStudio();
+        if (background) await backgroundRequest(batchId, "ping");
+        else popup = openStudio();
         const prepared = await batchRequest({
           action: "prepare", batchId, revision: batch.revision,
           edits: ids.map((id) => ({ id, options: lines(options[id] ?? "") })),
@@ -253,7 +258,10 @@ export default function AiSaurusBulkDetailWorkbench({ batchId }: { batchId: stri
           action: "start", batchId, revision: prepared.batch.revision, itemIds: [ids[0]], maxCredits, queueIds: ids,
         });
         setBatch(saved);
-        navigateStudio(launchUrl);
+        if (background) {
+          const attempt = saved.products.find((item) => item.id === ids[0])?.dispatch?.attempt;
+          if (attempt && launchUrl) await backgroundRequest(batchId, "open", attempt, {launch: launchUrl});
+        } else navigateStudio(launchUrl);
       } else if (action === "continue" && nextQueued) {
         popup = openStudio();
         const { batch: saved, launchUrl } = await dispatch("start", batch, [nextQueued]);
@@ -290,10 +298,10 @@ export default function AiSaurusBulkDetailWorkbench({ batchId }: { batchId: stri
         <p className="mt-1">{inlineReview ? "상품을 순서대로 수집합니다. 이 화면에서 판매 옵션을 검토하고 제작을 시작할 때 상품별 크레딧을 사용합니다." : connected
           ? "같은 Chrome에서 1688 상품을 수집합니다. 이미지와 판매 옵션을 확인하고 제작을 시작할 때 크레딧을 사용합니다."
           : "AI 사우루스 운영 수집 기능을 확인하는 중입니다. 잠시 후 작업판을 새로고침해 주세요."}</p>
-        {running && !running.dispatch?.providerJobId && !reviewAttempt &&
+        {!background && running && !running.dispatch?.providerJobId && !reviewAttempt &&
           <button type="button" className={`mt-2 ${secondary}`} disabled={busy || !connected} onClick={() => void connectAction("resume")}>현재 상품 수집·검토 창 다시 열기</button>}
         {nextQueued && <p className="mt-2">제작 대기 {batch?.queuedIds?.length}개</p>}
-        {nextQueued && !running &&
+        {!background && nextQueued && !running &&
           <button type="button" className={`mt-2 ${secondary}`} disabled={busy || !connected} onClick={() => void connectAction("continue")}>
             대기 상품 제작 이어가기{maxCredits ? ` · 건당 ${maxCredits}크레딧` : ""}
           </button>}
@@ -302,7 +310,9 @@ export default function AiSaurusBulkDetailWorkbench({ batchId }: { batchId: stri
         {connected && error.includes("OPS에 로그인") &&
           <Link className="mt-2 inline-block underline" href={`/login?force=1&next=${encodeURIComponent(`${AI_SAURUS_BATCH_PAGE}?batch=${batchId}`)}`}>OPS 로그인</Link>}
       </section>
-      {running && reviewAttempt && <AiSaurusInlineReview key={reviewAttempt} attempt={reviewAttempt}
+      {background && batch && connected && <BackgroundReviews key={batch.id} batch={batch} busy={busy} request={batchRequest} maxCredits={maxCredits}
+        onSaved={(next) => setBatch((prev) => !prev || next.id === prev.id && next.revision >= prev.revision ? next : prev)} />}
+      {!background && running && reviewAttempt && <AiSaurusInlineReview key={reviewAttempt} attempt={reviewAttempt}
         product={[running.model, running.name, running.bCodes?.join(", ")].filter(Boolean).join(" · ")} studio={studio}
         openCollector={() => {
           if (studio.current && !studio.current.closed) studio.current.focus();
