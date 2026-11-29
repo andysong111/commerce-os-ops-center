@@ -321,7 +321,7 @@ function validateSaurusHostedReceipt(product: AiSaurusBatchProduct, receipt: AiS
       receipt.attemptKey !== run.attemptKey || receipt.inputHash !== productInputHash(product) ||
       receipt.itemId !== product.id || receipt.deploymentId !== run.release.deploymentId ||
       receipt.sessionEvidenceId !== run.sessionEvidenceId ||
-      receipt.qa !== "passed" || !HASH.test(receipt.sha256) ||
+      (receipt.qa !== "passed" && receipt.qa !== "operator_confirmed") || !HASH.test(receipt.sha256) ||
       !receipt.providerJobId || !receipt.transferReceiptId || !receipt.costReceiptId ||
       receipt.currency !== run.currency || !Number.isSafeInteger(receipt.costMinor) ||
       receipt.costMinor < 0 || receipt.costMinor > run.approvedBudgetMinor ||

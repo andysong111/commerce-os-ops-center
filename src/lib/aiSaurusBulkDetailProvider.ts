@@ -69,7 +69,7 @@ export async function readOpsSaurusStatus(product: AiSaurusBatchProduct, now = D
   });
 }
 
-export async function opsQualityAction(product: AiSaurusBatchProduct, action: "gallery" | "correct" | "resume_analysis", version = "", roles: string[] = []) {
+export async function opsQualityAction(product: AiSaurusBatchProduct, action: "gallery" | "correct" | "resume_analysis" | "use_images", version = "", roles: string[] = []) {
   const jobId = product.dispatch?.providerJobId;
   if (!jobId || product.stage !== "running") throw Error("검수 중인 제작 작업을 찾지 못했습니다.");
   const secret = opsDetailSecret();
@@ -157,7 +157,7 @@ export function reconcileOpsSaurusStatus(product: AiSaurusBatchProduct, state: R
     throw new Error("AI 사우루스 비용을 확인하지 못했습니다.");
   if (state.state === "failed") return { ...next, stage: "failed", error: String(state.message ?? "AI 사우루스 제작에 실패했습니다.") };
   const { hostedUrl, qa, assetId, sha256 } = state;
-  if (state.state !== "succeeded" || qa !== "passed" || typeof assetId !== "string" || !ID.test(assetId) ||
+  if (state.state !== "succeeded" || (qa !== "passed" && qa !== "operator_confirmed") || typeof assetId !== "string" || !ID.test(assetId) ||
       hostedUrl !== saurusResultImageUrl(assetId) ||
       typeof sha256 !== "string" || !SHA.test(sha256)) throw new Error("AI 사우루스 최종 호스팅 결과를 확인하지 못했습니다.");
   const credits = Number(state.creditCost);

@@ -6,7 +6,7 @@ export default function AiSaurusCardStatus({item, phase, sending, fallback}: {
 }) {
   const running = item.stage === "running";
   if (running && item.dispatch?.attention) {
-    const label = {quality:"이미지 보정 필요", analysis:"분석 복구 필요", provider:"제작 결과 확인 필요", input:"수집 자료 확인 필요"};
+    const label = {quality:"이미지 확인 필요", analysis:"분석 복구 필요", provider:"제작 결과 확인 필요", input:"수집 자료 확인 필요"};
     return <span role="status" className="rounded bg-amber-100 px-2 py-1 text-amber-900">{label[item.dispatch.attention]}</span>;
   }
   const producing = running && (Boolean(item.dispatch?.providerJobId) || phase === "started");
