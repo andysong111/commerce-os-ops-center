@@ -65,7 +65,21 @@
      shoplingCaptchaReminderMinutes: integer(
        value.shoplingCaptchaReminderMinutes,
        SHOPLING_CAPTCHA_REMINDER_INTERVAL_MS / 60_000,
-@@ -3026,8 +3028,8 @@
+@@ -2876,6 +2878,13 @@
+       shoplingSessionRefresh = Promise.resolve(check)
+         .catch(() => ({ ready: false, reason: "SHOPLING_SESSION_CHECK_FAILED" }))
+         .then(result => {
++          // An active challenge is closed by its owner before it is marked consumed.
++          if (result.ready && result.matchedAccount && state.settings.shoplingAutoLoginEnabled
++            && !["MANUAL_REQUIRED", "AUTHENTICATED"].includes(state.shoplingAutoLogin.status)) {
++            state.shoplingAutoLogin = { ...state.shoplingAutoLogin, status: "AUTHENTICATED",
++              failureCount: 0, lastSuccessAt: now().toISOString(), errorCode: null };
++            persistSoon();
++          }
+           shoplingSessionCache = result;
+           return result;
+         })
+@@ -3026,8 +3035,8 @@
        maxNotifications: state.settings.shoplingCaptchaMaxNotifications,
      });
      if (!notification.send) return challenge;
