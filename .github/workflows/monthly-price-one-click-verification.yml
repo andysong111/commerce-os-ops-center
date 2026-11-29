@@ -17,6 +17,7 @@ on:
       - 'src/lib/restockMarket*'
       - 'src/lib/shopling/shoplingOptionStatus.ts'
       - 'supabase/migrations/*_restock_market_quotes.sql'
+      - 'supabase/migrations/*_restock_form_preview.sql'
       - 'local-agent/mobile-work-center/restock-*.mjs'
       - 'local-agent/mobile-work-center/start.mjs'
       - 'scripts/restock-alerts-browser-check.mjs'
@@ -126,4 +127,4 @@ jobs:
         run: |
           sed '/create table if not exists public.commerce_processed_events/,$d' supabase/migrations/202608020001_receipt_automation_control.sql > /tmp/restock-ledger.sql
           echo 'commit;' >> /tmp/restock-ledger.sql
-          psql -X -v ON_ERROR_STOP=1 -f /tmp/restock-ledger.sql -f supabase/migrations/20261128010900_receipt_restock_alerts.sql -f supabase/migrations/*_operator_test_receipt_restock_alerts.sql -f supabase/migrations/*_schedule_restock_activation.sql -f supabase/migrations/*_restock_market_quotes.sql -f tests/restock-alerts-database.sql
+          psql -X -v ON_ERROR_STOP=1 -f /tmp/restock-ledger.sql -f supabase/migrations/20261128010900_receipt_restock_alerts.sql -f supabase/migrations/*_operator_test_receipt_restock_alerts.sql -f supabase/migrations/*_schedule_restock_activation.sql -f supabase/migrations/*_restock_market_quotes.sql -f supabase/migrations/20261104193000_shopling_bcode_option_index.sql -f supabase/migrations/*_restock_form_preview.sql -f tests/restock-alerts-database.sql

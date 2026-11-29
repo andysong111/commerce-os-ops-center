@@ -11,6 +11,7 @@ import { RestockInputError, storeProductNumber } from "@/lib/restockAlertCore";
 import { loadIndexedShoplingGoodsKeys } from "@/lib/shopling/shoplingBcodeIndex";
 import { restockCatalog } from "@/lib/restockAlertCatalog";
 import { restockMarketQuote } from "@/lib/restockMarketQuoteStore";
+import { restockModels } from "@/lib/restockAlertModels";
 export const dynamic = "force-dynamic";
 export const maxDuration = 45;
 const json = (body: unknown, status = 200) =>
@@ -61,6 +62,12 @@ async function handle(request: Request, write: boolean) {
       await manageRestock(cfg.ownerId, input);
       return json({ ok: true });
     }
+    if (url.searchParams.has("models"))
+      return json(
+        await restockModels(
+          (url.searchParams.get("models") || "").trim().toUpperCase(),
+        ),
+      );
     if (url.searchParams.has("offer")) {
       const barcode = url.searchParams.get("offer") || "";
       if (!/^B[A-Z]{1,2}\d+-\d+$/.test(barcode))
