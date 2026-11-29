@@ -12,11 +12,15 @@ import {
   parseRestock,
   RestockInputError,
   restockPhone,
+  restockTestBody,
   type RestockDetails,
 } from "./restockAlertCore";
 import { mobileWorkCenterConfig } from "./mobileWorkCenterAuth";
 import { restockMarketQuote } from "./restockMarketQuoteStore";
 import { restockCatalog, type RestockProduct } from "./restockAlertCatalog";
+
+import { selectedRestockModel } from "./restockAlertModels";
+import { loadIndexedShoplingGoodsKeys } from "./shopling/shoplingBcodeIndex";
 
 const table = "receipt_restock_alerts",
   settings = "receipt_restock_settings";
@@ -26,7 +30,11 @@ type Alert = {
   barcode: string | null;
   phone: string;
   last_four: string;
-  details: RestockDetails;
+  details: RestockDetails & {
+    previewTest?: true;
+    testBarcode?: string;
+    mode?: string;
+  };
   created_at: string;
   status: string;
   draft_id: string | null;
@@ -117,8 +125,13 @@ export async function restockList(
     : { items: rows<Alert>(result), total: result.count };
   const items = page.items.map((a) => ({
     id: a.id,
-    barcode: a.barcode ?? "운영자 시험 문자",
-    operatorTest: a.barcode === null,
+    barcode:
+      a.barcode ??
+      (a.details.previewTest
+        ? ["즉시 시험 문자", a.details.testBarcode].filter(Boolean).join(" · ")
+        : "운영자 시험 문자"),
+    operatorTest: a.barcode === null && !a.details.previewTest,
+    previewTest: a.details.previewTest === true,
     phone: "010-****-" + a.last_four,
     market: a.details.marketName,
     marketItem: a.details.marketItem,
@@ -206,6 +219,91 @@ export async function manageRestock(
       );
     return;
   }
+  if (input.action === "send-preview") {
+    const cfg = await getSettings(owner);
+    if (cfg.mode === "off")
+      throw new RestockInputError(
+        "샵플링 문자 설정에서 발송 모드를 먼저 켜 주세요.",
+      );
+    const phone = restockPhone(input.phone);
+    const secret = mobileWorkCenterConfig()?.agentToken;
+    if (!secret) throw new Error("CONFIG");
+    const expected = String(input.expectedBody || "");
+    const signature = seal(
+      secret,
+      JSON.stringify([
+        "form-preview",
+        owner,
+        input.id,
+        cfg.sender,
+        cfg.mode,
+        phone,
+        input.barcode || "",
+        expected,
+      ]),
+    );
+    const previous = rows<{ registration_hash: string }>(
+      await db
+        .from(table)
+        .select("registration_hash")
+        .eq("id", input.id)
+        .eq("owner_id", owner)
+        .limit(1),
+    )[0];
+    if (previous?.registration_hash === signature) return;
+    let body = operatorTestMessage;
+    let code: string | null = null;
+    if (String(input.barcode || "").trim()) {
+      const { barcode, details } = parseRestock(input);
+      code = barcode;
+      details.selectedModel = await selectedRestockModel(
+        barcode,
+        input.selectedModel,
+      );
+      const catalog = await loadIndexedShoplingGoodsKeys(barcode)
+        .then((keys) => restockCatalog(barcode, details.storeUrl, keys, false))
+        .catch(() => null);
+      const quote = details.includeLowestOffer
+        ? await restockMarketQuote(owner, barcode)
+        : null;
+      if (quote?.state === "pending")
+        throw new RestockInputError(
+          "판매가 조회가 끝난 뒤 시험 발송해 주세요.",
+        );
+      body = restockTestBody(
+        composeRestock(
+          details,
+          catalog?.name || barcode,
+          details.storeUrl || catalog?.url || "",
+          new Date(),
+          cfg.opt_out,
+          quote?.state === "ready" ? quote.result?.offer : null,
+        ),
+      );
+    }
+    if (expected !== body)
+      throw new RestockInputError(
+        "모델·가격 또는 링크가 변경됐습니다. 미리보기를 새로 확인해 주세요.",
+      );
+    if (estimatedSmsBytes(body) > 2000)
+      throw new RestockInputError("시험 문자가 2,000바이트를 넘습니다.");
+    const result = await db.rpc("request_restock_preview", {
+      p_owner: owner,
+      p_id: input.id,
+      p_sender: cfg.sender,
+      p_phone: phone,
+      p_mode: cfg.mode,
+      p_body: body,
+      p_barcode: code,
+      p_hash: signature,
+    });
+    if (result.error) throw new Error("DATABASE");
+    if (!result.data)
+      throw new RestockInputError(
+        "진행 중인 시험 문자 내역과 발송 설정을 확인해 주세요.",
+      );
+    return;
+  }
   if (input.action === "send-test") {
     const phone = restockPhone(input.phone);
     const cfg = await getSettings(owner);
@@ -235,6 +333,7 @@ export async function manageRestock(
       .from(table)
       .update({
         status: "CANCELED",
+        sent_body: null,
         phone: null,
         finished_at: new Date().toISOString(),
         note: null,
@@ -268,6 +367,10 @@ export async function manageRestock(
       barcode: existing.barcode,
       phone: existing.phone,
     });
+    details.selectedModel = await selectedRestockModel(
+      existing.barcode,
+      input.selectedModel,
+    );
     if (
       details.promotion &&
       existing.details.promotion &&
@@ -305,6 +408,10 @@ export async function manageRestock(
   if (input.action !== "register")
     throw new RestockInputError("지원하지 않는 요청입니다.");
   const { barcode, phone, details } = parseRestock(input);
+  details.selectedModel = await selectedRestockModel(
+    barcode,
+    input.selectedModel,
+  );
   if (
     estimatedSmsBytes(
       composeRestock(
@@ -428,6 +535,9 @@ export async function restockWorker(
     let product: RestockProduct | null = null;
     if (alert.barcode !== null) {
       try {
+        if (alert.details.selectedModel) {
+          await selectedRestockModel(alert.barcode, alert.details.selectedModel);
+        }
         const starts = rows<{
           input_snapshot: { evidence?: { expected?: string[] } };
         }>(
@@ -508,12 +618,18 @@ export async function restockWorker(
           cfg.opt_out,
           product.offer,
         )
-      : operatorTestMessage;
+      : alert.details.previewTest
+        ? alert.sent_body!
+        : operatorTestMessage;
     const expires = Date.now() + 110000;
     return {
       job: {
         ...key,
-        kind: product ? "prepare" : "operator_test",
+        kind: product
+          ? "prepare"
+          : alert.details.previewTest
+            ? "preview_test"
+            : "operator_test",
         sender: cfg.sender,
         body,
         product,
@@ -555,8 +671,20 @@ export async function restockWorker(
       body = String(raw.body),
       expires = Number(raw.expires),
       bytes = Number(raw.bytes);
-    const operatorTest = alert.barcode === null;
-    if (operatorTest) {
+    const previewTest =
+      alert.barcode === null && alert.details.previewTest === true;
+    const operatorTest = alert.barcode === null && !previewTest;
+    if (previewTest) {
+      if (
+        cfg.mode !== alert.details.mode ||
+        cfg.sender !== alert.sender ||
+        p !== null ||
+        raw.purchasable !== false ||
+        !alert.sent_body ||
+        body !== alert.sent_body
+      )
+        return { claimed: false };
+    } else if (operatorTest) {
       if (
         cfg.mode !== "pilot" ||
         alert.sender !== cfg.sender ||
@@ -610,8 +738,9 @@ export async function restockWorker(
       p_body: body,
       p_details: alert.details,
       p_evidence: {
-        pilot: cfg.mode === "pilot",
+        pilot: cfg.mode === "pilot" && !previewTest,
         operatorTest,
+        previewTest,
         product: p?.number ?? null,
         bodyHash: hash(body),
         bytes,

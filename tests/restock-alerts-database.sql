@@ -91,4 +91,41 @@ begin
   if not schedule_restock_activation(owner,req2) then raise exception 'completed receipt rejected';end if;
   if (select mode from receipt_restock_settings where owner_id=owner)<>'live' then raise exception 'lost race with a completed receipt';end if;
 end $$;
+do $$
+declare
+  own uuid:=gen_random_uuid(); req uuid:=gen_random_uuid(); attempt uuid:=gen_random_uuid();
+  sender text:='01000001111'; phone text:='01000002222'; sig text:=repeat('c',64);
+  body text:='model preview'; d jsonb; ev jsonb:='{"previewTest":true,"operatorTest":false,"pilot":false}';
+begin
+  insert into shopling_bcode_option_index(account_fingerprint,barcode,goods_key,source,refresh_id,last_seen_at)
+    values ('fixture-a','BCE6-1','1','test',req,now()),('fixture-a','BCE6-1','2','test',req,now()),
+           ('fixture-a','BCE6-2','3','test',req,now()),('fixture-b','BCE6-3','4','test',req,now()),
+           ('fixture-a','BCE60-1','5','test',req,now());
+  if (select array_agg(barcode order by barcode) from restock_option_barcodes('fixture-a','BCE6'))
+    is distinct from array['BCE6-1','BCE6-2'] or has_function_privilege('anon','public.restock_option_barcodes(text,text)','execute')
+    then raise exception 'option search account, prefix or duplicate'; end if;
+  if has_function_privilege('authenticated','public.request_restock_preview(uuid,uuid,text,text,text,text,text,text)','execute')
+     then raise exception 'public preview'; end if;
+  insert into receipt_restock_settings(owner_id,sender,mode) values(own,sender,'live');
+  if request_restock_preview(own,req,sender,phone,'pilot',body,'BCE6-1',sig)
+    or not request_restock_preview(own,req,sender,phone,'live',body,'BCE6-1',sig)
+    or not request_restock_preview(own,req,sender,phone,'live',body,'BCE6-1',sig)
+    or request_restock_preview(own,gen_random_uuid(),sender,phone,'live',body,'BCE6-1',sig)
+    then raise exception 'form preview mode / idempotency'; end if;
+  if schedule_restock_activation(own,req) or exists(select 1 from next_receipt_restock_alert(own,sender))
+    or (select id from next_receipt_restock_alert(own,null)) is distinct from req
+    then raise exception 'form preview routing'; end if;
+  select details into d from receipt_restock_alerts where id=req;
+  if claim_receipt_restock_alert(own,req,attempt,sender,'live','wrong',d,ev)
+    or claim_receipt_restock_alert(own,req,attempt,sender,'live',body,d,'{"operatorTest":true}')
+    or not claim_receipt_restock_alert(own,req,attempt,sender,'live',body,d,ev)
+    or claim_receipt_restock_alert(own,req,gen_random_uuid(),sender,'live',body,d,ev)
+    then raise exception 'form preview claim mismatch'; end if;
+  update receipt_restock_alerts set status='SENT',phone=null,sent_body=null where id=req;
+  req:=gen_random_uuid();
+  perform request_restock_preview(own,req,sender,phone,'live',body,null,sig);
+  update receipt_restock_settings set mode='off' where owner_id=own;
+  if (select status from receipt_restock_alerts where id=req) is distinct from 'CANCELED'
+    then raise exception 'form preview not canceled on off'; end if;
+end $$;
 rollback;

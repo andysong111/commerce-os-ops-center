@@ -12,7 +12,23 @@ export const statusLabels: Record<string, string> = {
   SENT: "발송 성공",
   CANCELED: "신청 취소",
 };
+export type RestockModel = {
+  barcode: string;
+  skuId: string;
+  modelNo: string;
+  productName: string;
+  optionName: string;
+};
+export function restockModelLabel(model: RestockModel) {
+  return [model.productName, model.optionName, "(" + model.modelNo + ")"]
+    .filter(Boolean)
+    .join(" · ");
+}
+export function restockTestBody(body: string) {
+  return body.replace(/^(.*?)(\n|$)/, "$1 [시험]$2");
+}
 export type RestockDetails = {
+  selectedModel?: RestockModel;
   includeLowestOffer?: true;
   body: string;
   storeUrl: string;
@@ -186,7 +202,10 @@ export function composeRestock(
   );
   const lines = [
     promo ? "(광고) 도소매사우루스" : "[도소매사우루스]",
-    d.body.replaceAll("{상품}", product || "상품"),
+    d.body.replaceAll(
+      "{상품}",
+      d.selectedModel ? restockModelLabel(d.selectedModel) : product || "상품",
+    ),
   ];
   if (d.marketUrl || d.marketItem) {
     lines.push(
@@ -221,7 +240,7 @@ export function composeRestock(
     if (purchase.url !== d.marketUrl && purchase.url !== url)
       lines.push(purchase.url);
   }
-  lines.push("자사몰 상품 " + url);
+  if (url) lines.push("자사몰 상품 " + url);
   if (promo) lines.push("무료수신거부 " + optOut);
   return lines.join("\n");
 }

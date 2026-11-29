@@ -12,6 +12,10 @@ import {
   composeRestock,
   estimatedSmsBytes,
   operatorTestMessage,
+  ownStoreLink,
+  restockTestBody,
+  storeProductNumber,
+  type RestockModel,
   statusLabels,
   type RestockDetails,
 } from "@/lib/restockAlertCore";
@@ -26,6 +30,7 @@ type Settings = {
 type Entry = {
   id: string;
   operatorTest: boolean;
+  previewTest?: boolean;
   barcode: string;
   phone: string;
   market: string;
@@ -85,6 +90,48 @@ export function RestockAlerts({ draft }: { draft: string }) {
   } | null>(null);
   const barcode = form.barcode.trim().toUpperCase(),
     lookupKey = barcode + "|" + form.storeUrl;
+  const [modelSearch, setModelSearch] = useState<{
+    query: string;
+    models: RestockModel[];
+    message: string;
+  } | null>(null);
+  const [modelVersion, retryModels] = useState(0);
+  const [submittedPreview, markPreview] = useState("");
+  const [receiptId, setReceiptId] = useState("");
+  const previewKey = useRef({ input: "", id: "", pending: false });
+  const validBarcode = /^B[A-Z]{1,2}\d+-\d+$/.test(barcode);
+  const searchable = /^B[A-Z]{1,2}\d+(?:-\d*)?$/.test(barcode);
+  useEffect(() => {
+    if (!searchable || form.selectedModel) return;
+    const ctrl = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const result = await request(
+          "/api/restock-alerts?models=" + encodeURIComponent(barcode),
+          { signal: ctrl.signal },
+        );
+        if (!ctrl.signal.aborted)
+          setModelSearch({
+            query: barcode,
+            models: result.models,
+            message: result.conflict
+              ? "상품 원장의 B코드 연결이 중복되어 확인이 필요합니다."
+              : "일치하는 모델이 없습니다. 옵션 번호까지 입력해 보세요.",
+          });
+      } catch {
+        if (!ctrl.signal.aborted)
+          setModelSearch({
+            query: barcode,
+            models: [],
+            message: "상품 원장을 조회하지 못했습니다.",
+          });
+      }
+    }, 300);
+    return () => {
+      clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [barcode, searchable, form.selectedModel, modelVersion]);
   const quoteKey = barcode + "|" + quoteVersion;
   useEffect(() => {
     if (!form.includeLowestOffer || !/^B[A-Z]{1,2}\d+-\d+$/.test(barcode))
@@ -203,12 +250,68 @@ export function RestockAlerts({ draft }: { draft: string }) {
       ...form,
       comparedAt: editing && !rechecked ? form.comparedAt : now.toISOString(),
     },
-    match?.name || "상품명·옵션",
-    form.storeUrl || match?.url || "[자사몰 상품 링크]",
+    match?.name || barcode || "상품명·옵션",
+    (storeProductNumber(form.storeUrl)
+      ? ownStoreLink(storeProductNumber(form.storeUrl))
+      : form.storeUrl) ||
+      match?.url ||
+      "",
     now,
     data?.settings.opt_out || "",
     winner,
   );
+  const testBody = barcode ? restockTestBody(preview) : operatorTestMessage;
+  const previewInput = JSON.stringify([
+    barcode,
+    form.phone.replace(/[-()\s]/g, ""),
+    testBody,
+  ]);
+  const previewRow = data?.items.find((r) => r.id === receiptId);
+  const previewStatus = previewRow?.status;
+  const awaitingPreview =
+    submittedPreview !== "" &&
+    !draft &&
+    (!previewStatus || ["READY", "SENDING"].includes(previewStatus));
+  useEffect(() => {
+    if (!awaitingPreview) return;
+    const timer = setInterval(() => reload((v) => v + 1), 5000);
+    const end = setTimeout(() => clearInterval(timer), 180000);
+    return () => {
+      clearInterval(timer);
+      clearTimeout(end);
+    };
+  }, [awaitingPreview, submittedPreview]);
+  async function sendPreview() {
+    if (previewKey.current.pending || submittedPreview === previewInput) return;
+    if (previewKey.current.input !== previewInput) {
+      previewKey.current = {
+        input: previewInput,
+        id: crypto.randomUUID(),
+        pending: false,
+      };
+    }
+    previewKey.current.pending = true;
+    try {
+      if (
+        await save(
+          {
+            ...form,
+            barcode,
+            expectedBody: testBody,
+            action: "send-preview",
+            id: previewKey.current.id,
+          },
+          "즉시 시험 발송을 접수했습니다. 샵플링 발송 결과는 아래 내역에 표시됩니다.",
+        )
+      ) {
+        setReceiptId(previewKey.current.id);
+        markPreview(previewInput);
+        page(0);
+      }
+    } finally {
+      previewKey.current.pending = false;
+    }
+  }
   function register(e: FormEvent) {
     e.preventDefault();
     if (!key.current) key.current = crypto.randomUUID();
@@ -255,7 +358,14 @@ export function RestockAlerts({ draft }: { draft: string }) {
                 className={inputClass}
                 placeholder="예: BBA7-3"
                 value={form.barcode}
-                onChange={(e) => set("barcode", e.target.value)}
+                onChange={(e) => {
+                  setForm({
+                    ...form,
+                    barcode: e.target.value,
+                    selectedModel: undefined,
+                  });
+                  setModelSearch(null);
+                }}
               />
             </Field>
             <Field title="고객 휴대폰 번호">
@@ -272,6 +382,74 @@ export function RestockAlerts({ draft }: { draft: string }) {
               />
             </Field>
           </div>
+          {searchable && (
+            <div className="space-y-2 text-sm" aria-live="polite">
+              <b>Commerce OS 상품 모델</b>
+              {form.selectedModel ? (
+                <div className="rounded-lg border border-blue-200 bg-blue-50 p-3">
+                  <p>
+                    {form.selectedModel.modelNo} ·{" "}
+                    {form.selectedModel.productName}
+                  </p>
+                  <p className="text-xs">
+                    {form.selectedModel.optionName} ·{" "}
+                    {form.selectedModel.barcode}
+                  </p>
+                  <button
+                    type="button"
+                    className="mt-1 text-blue-700"
+                    onClick={() => {
+                      setForm({ ...form, selectedModel: undefined });
+                      setModelSearch(null);
+                      retryModels((v) => v + 1);
+                    }}
+                  >
+                    다시 선택
+                  </button>
+                </div>
+              ) : modelSearch?.query !== barcode ? (
+                <p>모델 조회 중…</p>
+              ) : modelSearch.models.length ? (
+                <ul className="space-y-1">
+                  {modelSearch.models.map((model) => (
+                    <li key={model.skuId}>
+                      <button
+                        type="button"
+                        className="w-full rounded-lg border p-2 text-left hover:bg-blue-50"
+                        onClick={() =>
+                          setForm({
+                            ...form,
+                            barcode: model.barcode,
+                            selectedModel: model,
+                          })
+                        }
+                      >
+                        <b>{model.modelNo}</b> · {model.productName}
+                        <br />
+                        <span className="text-xs">
+                          {model.optionName} · {model.barcode} · 선택
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p>
+                  {modelSearch.message}{" "}
+                  <button
+                    type="button"
+                    className="text-blue-700"
+                    onClick={() => {
+                      setModelSearch(null);
+                      retryModels((v) => v + 1);
+                    }}
+                  >
+                    다시 조회
+                  </button>
+                </p>
+              )}
+            </div>
+          )}
           <Field title="도소매사우루스 상품 링크">
             <input
               type="url"
@@ -472,6 +650,69 @@ export function RestockAlerts({ draft }: { draft: string }) {
             {estimatedSmsBytes(preview)}바이트 예상 · 샵플링 기준 단문 1건,
             90바이트 초과 장문 3건 차감
           </p>
+          {!editing && (
+            <div className="mt-4 space-y-2 border-t pt-3 text-sm">
+              <button
+                type="button"
+                className={button}
+                onClick={() => void sendPreview()}
+                disabled={
+                  busy ||
+                  !data ||
+                  data.settings.mode === "off" ||
+                  !/^010\d{8}$/.test(form.phone.replace(/[-()\s]/g, "")) ||
+                  (!!barcode &&
+                    (!validBarcode ||
+                      !match ||
+                      (!!form.includeLowestOffer &&
+                        (!quoteView || quoteView.state === "pending")))) ||
+                  estimatedSmsBytes(testBody) > 2000 ||
+                  submittedPreview === previewInput
+                }
+              >
+                {submittedPreview === previewInput
+                  ? "시험 발송 접수됨"
+                  : "지금 시험 문자 발송"}
+              </button>
+              <p>
+                {barcode
+                  ? "입력한 휴대폰으로 미리보기에 [시험]을 붙여 한 번 보냅니다."
+                  : "B코드를 비우면 입력한 휴대폰으로 다음 수신 확인 문자를 보냅니다."}
+              </p>
+              <p className="text-xs text-slate-600">
+                시험 문자 약 {estimatedSmsBytes(testBody)}바이트 ·{" "}
+                {estimatedSmsBytes(testBody) > 90 ? "장문 3건" : "단문 1건"}{" "}
+                차감 예상
+              </p>
+              {!barcode && (
+                <p className="text-xs text-slate-600">{operatorTestMessage}</p>
+              )}
+              {data?.settings.mode === "off" && (
+                <p>아래 샵플링 문자 설정에서 발송 모드를 켜 주세요.</p>
+              )}
+              {submittedPreview === previewInput &&
+                previewStatus === "SENT" && (
+                  <p role="status">
+                    샵플링 발송 성공{" "}
+                    <button
+                      type="button"
+                      className="text-blue-700"
+                      onClick={() => {
+                        previewKey.current = {
+                          input: "",
+                          id: "",
+                          pending: false,
+                        };
+                        markPreview("");
+                        setReceiptId("");
+                      }}
+                    >
+                      같은 내용으로 다시 시험 준비
+                    </button>
+                  </p>
+                )}
+            </div>
+          )}
         </aside>
       </div>
       <div aria-live="polite">
@@ -520,7 +761,8 @@ export function RestockAlerts({ draft }: { draft: string }) {
                   </p>
                 </div>
                 <div>
-                  {row.operatorTest && row.status === "READY"
+                  {(row.operatorTest || row.previewTest) &&
+                  row.status === "READY"
                     ? "시험 발송 대기"
                     : statusLabels[row.status]}{" "}
                   {row.details && (

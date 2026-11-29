@@ -249,8 +249,13 @@ export async function dispatchRestockJob(
     job.kind === "operator_test" &&
     job.mode === "pilot" &&
     job.product === null;
+  const previewTest =
+    job.kind === "preview_test" &&
+    ["pilot", "live"].includes(job.mode) &&
+    job.product === null;
+  const manual = operatorTest || previewTest;
   const isHistory = job.kind === "history";
-  if (!isHistory && job.kind !== "prepare" && !operatorTest) return;
+  if (!isHistory && job.kind !== "prepare" && !manual) return;
   if (requestSession) {
     const ready = await requestSession(job.id, async () => {
       if (!isHistory)
@@ -267,14 +272,16 @@ export async function dispatchRestockJob(
   let reason = "STORE";
   let needsLogin = false;
   try {
-    if (operatorTest || (await storeReady(job.product))) {
+    if (manual || (await storeReady(job.product))) {
       reason = "SHOPLING";
       const handled = await openG6(
         job,
         async (bytes, submit, credits) => {
           if (
-            operatorTest &&
-            (!Number.isInteger(bytes) || bytes <= 0 || bytes > 90)
+            manual &&
+            (!Number.isInteger(bytes) ||
+              bytes <= 0 ||
+              bytes > (operatorTest ? 90 : 2000))
           ) {
             reason = "LENGTH";
             return false;
@@ -289,7 +296,7 @@ export async function dispatchRestockJob(
             ticket: job.ticket,
             bytes,
             credits,
-            purchasable: !operatorTest,
+            purchasable: !manual,
           });
           if (!r.claimed) return true;
           claimed = true;

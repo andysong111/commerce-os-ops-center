@@ -380,3 +380,23 @@ test("G6 history requires sender, phone, content, time and a single success", ()
     "FAILED",
   );
 });
+
+test("live preview can send a long model SMS once without creating a storefront purchase check", async () => {
+  const job = { kind: "preview_test", mode: "live", id: "form", product: null, body: "시험" };
+  let clicks = 0;
+  let claims = 0;
+  const call = async (r) => {
+    if (r.action !== "claim") return {};
+    assert.equal(r.purchasable, false);
+    return {claimed: ++claims === 1};
+  };
+  const dispatch = (mode, bytes) => dispatchRestockJob({...job, mode}, call,
+    () => assert.fail("manual preview should not verify storefront stock"),
+    async (_, handle) => handle(bytes, async () => { clicks++; }, 3));
+  await dispatch("off", 100);
+  await dispatch("live", 2001);
+  assert.equal(claims,0);
+  await dispatch("live", 110);
+  await dispatch("live", 110);
+  assert.equal(clicks,1);
+});

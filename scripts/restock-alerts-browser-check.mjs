@@ -69,6 +69,11 @@ try {
           body: bundle.outputFiles[0].text,
         });
       if (u.pathname === "/api/restock-alerts") {
+        if (u.searchParams.has("models")) return route.fulfill({json:{models:[{barcode:"BCE6-1",
+          skuId:"fixture-option", modelNo:"AAA415", productName:"붙이는줄자", optionName:"1미터 역방향"}]}});
+        if (u.searchParams.has("lookup")) return route.fulfill({json:{product:{
+          name:"기존 상품명",url:"https://dosomesaurus.com/product/detail.html?product_no=705"}}});
+
         if (route.request().method() === "POST") {
           posted = route.request().postDataJSON();
           if (posted.action === "quote") return route.fulfill({json:{state:"ready",result:{complete:true,marketCount:4,offer:{market:"스마트스토어",price:4100,url:"https://smartstore.naver.com/example/products/13"}}}});
@@ -130,7 +135,13 @@ try {
   page.setDefaultTimeout(8000);
   page.on("pageerror", (e) => console.error(e.message));
   await page.goto("http://127.0.0.1:4111/");
-  await page.getByLabel("상품 B코드").fill("BCE6-1");
+  await page.getByLabel("상품 B코드").fill("BCE6");
+  await page.getByRole("button",{name:/AAA415.*붙이는줄자/}).click();
+  assert.equal(await page.getByLabel("상품 B코드").inputValue(),"BCE6-1");
+  assert.match(await page.locator("aside").innerText(),/붙이는줄자 · 1미터 역방향 · \(AAA415\)/);
+  await page.getByLabel("상품 B코드").fill("BCE6");
+  assert.ok(!(await page.locator("aside").innerText()).includes("AAA415"));
+  await page.getByRole("button",{name:/AAA415.*붙이는줄자/}).click();
   await page.getByLabel("고객 휴대폰 번호").fill("01000001234");
   await page.getByText("원래 구매한 마켓 추가 · 선택").click();
   await page.getByLabel("마켓명").fill("도매꾹");
@@ -160,7 +171,8 @@ try {
   assert.equal(posted.marketItem, "M-01234");
   assert.equal(posted.marketName, "도매꾹");
   assert.ok(posted.id);
-  await page.getByText("샵플링 문자 설정", { exact: false }).click();
+  assert.equal(posted.selectedModel.modelNo, "AAA415");
+  await page.locator("summary").filter({hasText:"샵플링 문자 설정"}).click();
   assert.equal(await page.getByLabel("운영자 시험 수신번호").count(), 0);
   await page.getByLabel("발송 모드").selectOption("pilot");
   await page.getByRole("button", { name: "발송 설정 저장" }).click();
@@ -186,6 +198,24 @@ try {
     .getByText("이 시험의 발송 성공 후 고객 자동 발송을 켭니다.")
     .waitFor();
   assert.deepEqual(posted, { action: "activate-after-test", id: testId });
+  mode = "live";
+  await page.getByRole("button",{name:"새로고침"}).click();
+  await page.getByLabel("고객 휴대폰 번호").fill("01000001234");
+  await page.getByRole("button",{name:"지금 시험 문자 발송"}).click();
+  await page.getByRole("button",{name:"시험 발송 접수됨"}).waitFor();
+  assert.equal(posted.action,"send-preview");
+  assert.match(posted.expectedBody,/시험 문자/);
+  const firstPreview = posted.id;
+  await page.getByLabel("상품 B코드").fill("BCE6-1");
+  await page.getByRole("button",{name:/AAA415.*붙이는줄자/}).click();
+  await page.getByRole("button",{name:"지금 시험 문자 발송"}).dblclick();
+  await page.getByRole("button",{name:"시험 발송 접수됨"}).waitFor();
+  assert.equal(posted.action,"send-preview");
+  assert.notEqual(posted.id,firstPreview);
+  assert.equal(posted.selectedModel.barcode,"BCE6-1");
+  assert.match(posted.expectedBody,/\[시험\]/);
+  assert.match(posted.expectedBody,/붙이는줄자 · 1미터 역방향 · \(AAA415\)/);
+  assert.ok(await page.getByRole("button",{name:"시험 발송 접수됨"}).isDisabled());
   const product = { number: "705", options: ["ps5"] };
   await page.goto(
     "https://dosomesaurus.com/product/detail.html?product_no=705",
