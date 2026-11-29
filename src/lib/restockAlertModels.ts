@@ -1,28 +1,26 @@
-import { loadProductMasterInventoryIdentities } from "./productMasterInventoryIdentity";
+import { loadProductMasterInventoryIdentities, searchProductMasterInventoryIdentities } from "./productMasterInventoryIdentity";
 import { RestockInputError, type RestockModel } from "./restockAlertCore";
 import { createSupabaseAdminClient } from "./supabase/admin";
 import { shoplingAccountFingerprint } from "./shopling/shoplingBcodeIndex";
 import { shoplingReadConfigFromEnv } from "./shopling/shoplingReadClient";
 
+async function restockBarcodeIdentities(query: string) {
+  if (/^B[A-Z]{1,2}\d+-\d+$/.test(query))
+    return loadProductMasterInventoryIdentities([query]);
+  const db = await createSupabaseAdminClient();
+  if (!db) throw new Error("DATABASE");
+  const result = await db.rpc("restock_option_barcodes", {
+    p_account: shoplingAccountFingerprint(shoplingReadConfigFromEnv(process.env)),
+    p_base: query.replace(/-$/, ""),
+  });
+  if (result.error || !Array.isArray(result.data)) throw new Error("DATABASE");
+  return loadProductMasterInventoryIdentities(result.data.map((r: { barcode: string }) => r.barcode));
+}
+
 export async function restockModels(query: string) {
-  const exact = /^B[A-Z]{1,2}\d+-\d+$/.test(query);
-  if (query.length > 32 || (!exact && !/^B[A-Z]{1,2}\d+-?$/.test(query)))
-    return { models: [], conflict: false };
-  let codes = [query];
-  if (!exact) {
-    const db = await createSupabaseAdminClient();
-    if (!db) throw new Error("DATABASE");
-    const result = await db.rpc("restock_option_barcodes", {
-      p_account: shoplingAccountFingerprint(
-        shoplingReadConfigFromEnv(process.env),
-      ),
-      p_base: query.replace(/-$/, ""),
-    });
-    if (result.error || !Array.isArray(result.data))
-      throw new Error("DATABASE");
-    codes = result.data.map((r: { barcode: string }) => r.barcode);
-  }
-  const identities = await loadProductMasterInventoryIdentities(codes);
+  const { identities, truncated } = /^B[A-Z]{1,2}\d+(?:-\d*)?$/.test(query) && query.length <= 32
+    ? { identities: await restockBarcodeIdentities(query), truncated: false }
+    : await searchProductMasterInventoryIdentities(query);
   const models: RestockModel[] = [];
   for (const row of identities) {
     if (row.state === "READY" && row.skuId && row.modelNo && row.productName)
@@ -37,7 +35,7 @@ export async function restockModels(query: string) {
   models.sort((a, b) =>
     a.barcode.localeCompare(b.barcode, "en", { numeric: true }),
   );
-  return { models, conflict: identities.some((r) => r.state === "CONFLICT") };
+  return { models, truncated, conflict: identities.some((r) => r.state === "CONFLICT") };
 }
 
 export async function selectedRestockModel(

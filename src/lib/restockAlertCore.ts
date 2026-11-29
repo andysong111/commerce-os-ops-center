@@ -33,6 +33,7 @@ export type RestockDetails = {
   body: string;
   storeUrl: string;
   marketUrl: string;
+  marketName?: string;
 };
 export const blankRestock: RestockDetails = {
   body: restockTemplate,
@@ -102,6 +103,17 @@ export function storeProductNumber(value: string) {
 export function ownStoreLink(id: string) {
   return "https://dosomesaurus.com/product/detail.html?product_no=" + id;
 }
+export function originalMarketFromUrl(url: string) {
+  let host: string;
+  try {
+    host = new URL(url).hostname.toLowerCase();
+  } catch {
+    return "";
+  }
+  if (host === "domeggook.com" || host.endsWith(".domeggook.com")) return "도매꾹";
+  if (host === "ownerclan.com" || host.endsWith(".ownerclan.com")) return "오너클랜";
+  return "";
+}
 function marketLink(raw: string) {
   if (!raw) return "";
   let u: URL;
@@ -146,12 +158,16 @@ export function parseRestockDetails(input: Record<string, unknown>): RestockDeta
   if (url && !product)
     invalid("도소매사우루스의 상품 상세 링크를 확인해 주세요.");
   const marketUrl = marketLink(limited(input.marketUrl, 500));
+  const marketName = marketUrl ? limited(input.marketName, 32) : "";
+  if (/https?:|www\./i.test(marketName))
+    invalid("마켓명에는 쇼핑몰 이름만 입력해 주세요.");
   const body = restockDraftBody(input.body || restockTemplate);
   return {
     body,
     ...(input.includeAiSaurus === true ? { includeAiSaurus: true as const } : {}),
     storeUrl: product ? ownStoreLink(product) : "",
     marketUrl,
+    ...(marketName ? { marketName } : {}),
   };
 }
 export function composeRestock(
@@ -177,7 +193,10 @@ export function composeRestock(
       lines.push(line.replaceAll("{상품}", () => name));
     }
   }
-  if (d.marketUrl && d.marketUrl !== url) lines.push("원래 구매한 상품", d.marketUrl);
+  if (d.marketUrl && d.marketUrl !== url) {
+    const market = d.marketName?.trim() || originalMarketFromUrl(d.marketUrl) || "상품";
+    lines.push("기존 구매하셨던 " + market + " 링크", d.marketUrl);
+  }
   if (url && !storeLinked) lines.push(url);
   if (aiPromo) lines.push("1688 상품 링크로 상세페이지 만들기 · AI 사우루스", aiSaurusUrl);
   if (aiPromo) lines.push("무료수신거부 " + optOut);
