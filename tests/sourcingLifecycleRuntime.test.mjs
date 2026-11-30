@@ -42,6 +42,7 @@ async function launchBackend(options = {}) {
     temporaryOpsIdentity: () => ({userId:ownerId,email:'fixture@example.test'}),
     getProductLaunchAdminConfig: () => ({ok:true,value:{supabaseUrl:'https://fixture.test',secretKey:'synthetic-only'}}),
     readProductLaunchState: async () => options.missingState ? null : clone(stored),
+    readProductLaunchNormalizedItemsByModelNumbers:async (_c,_o,models)=>[...normalized.values()].filter(i=>models.includes(i.modelNumber)).map(clone),
     readProductLaunchNormalizedItem: async (_c,_o,id) => clone(normalized.get(id) || null),
     readProductLaunchNormalizedWorkspace: async () => options.missingWorkspace ? null : {normalized_read_enabled:true},
     normalizeNewProductLaunchState: value => clone(value),
@@ -98,6 +99,7 @@ test('reserved sourcing creates one inbound-pending launch item and receipt upgr
   assert.equal(before.workBatch,'신규소싱확정');
 
   await b.run({...input(),outboxId,receivedAt:'2026-10-06T02:00:00.000Z'});
+  assert.equal(b.calls.filter(call => call === 'number').length, 1);
   const after=b.normalized.get(intakeId);
   assert.equal(b.stored.state_payload.items.length,1);
   assert.equal(after.id,before.id);
@@ -133,8 +135,10 @@ test('same model adds distinct sourcing options to one launch item and replays w
   assert.equal(grouped.itemId,intakeId);
   assert.equal(grouped.intakeId,secondIntake);
   assert.equal(grouped.receiptId,secondReceipt);
+  const proofCalls=b.calls.length;
   const compareSwaps=b.calls.filter(call=>call==='compare-swap').length;
   await b.run(secondReceiptInput);
+  assert.equal(b.calls.length,proofCalls);
   assert.equal(b.calls.filter(call=>call==='compare-swap').length,compareSwaps);
   assert.equal(b.normalized.get(intakeId).orderOptions[1].lifecycleStatus,'RECEIVED');
 });
