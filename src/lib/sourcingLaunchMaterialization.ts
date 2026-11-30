@@ -41,6 +41,15 @@ function ownsSourcingIntake(item: R, intakeId: string) {
     intakeIds.includes(intakeId) || options.some((option) => text(option.sourcingIntakeId) === intakeId);
 }
 
+function hasNumberedReceipt(item: R, intakeId: string, barcode: string, receiptId: string) {
+  if (!Array.isArray(item.orderOptions)) return false;
+  const matches = item.orderOptions.map(record).filter(option => text(option.sourcingIntakeId) === intakeId);
+  if (matches.length !== 1) return false;
+  const [option] = matches;
+  return text(option.barcode) === barcode && text(option.receiptId) === receiptId &&
+    option.lifecycleStatus === "RECEIVED" && /^\d{12}$/.test(text(option.optionBarcodeNo));
+}
+
 function assertSameIdentity(item: R, intakeId: string, modelNumber: string) {
   if (text(item.modelNumber).toUpperCase() !== modelNumber || !ownsSourcingIntake(item, intakeId)) {
     throw new Error("SOURCING_LAUNCH_IDEMPOTENCY_CONFLICT");
@@ -96,10 +105,7 @@ export async function materializeSourcingLaunchItem(input: SourcingLaunchMateria
   if (lifecycleStatus==="RECEIVED") {
     const completed=(await readProductLaunchNormalizedItemsByModelNumbers(config.value,identity.userId,[modelNumber])).filter((value)=>{
       const row=record(value);
-      if (!ownsSourcingIntake(row,intakeId) || text(row.modelNumber)!==modelNumber || !Array.isArray(row.orderOptions)) return false;
-      const matches=row.orderOptions.map(record).filter(option=>text(option.sourcingIntakeId)===intakeId && text(option.barcode)===barcode &&
-        text(option.receiptId)===receiptId && option.lifecycleStatus==="RECEIVED" && /^\d{8,16}$/.test(text(option.optionBarcodeNo)));
-      return matches.length===1;
+      return text(row.modelNumber) === modelNumber && hasNumberedReceipt(row, intakeId, barcode, receiptId);
     });
     if (completed.length>1) throw new Error("SOURCING_LAUNCH_IDEMPOTENCY_CONFLICT");
     if (completed.length===1) return {ok:true as const,itemId:text(record(completed[0]).id),intakeId,receiptId,modelNumber,barcode,lifecycleStatus,replayed:true};
@@ -273,19 +279,19 @@ export async function materializeSourcingLaunchItem(input: SourcingLaunchMateria
       const result = await syncProductLaunchNormalizedChangedItems(config.value, identity, state, sourceUpdatedAt, [itemId]);
       if (result.synced === false) throw new Error("SOURCING_LAUNCH_NORMALIZED_PENDING");
     }
-    const numbering = await fetch(`${config.value.supabaseUrl}/rest/v1/rpc/ensure_product_launch_item_option_barcode_nos`,{
-      method:"POST",headers:createSupabaseAdminHeaders(config.value.secretKey),
-      body:JSON.stringify({p_owner_id:identity.userId,p_item_id:itemId}),cache:"no-store",signal:AbortSignal.timeout(15000),
-    });
-    if (!numbering.ok) throw new Error("SOURCING_LAUNCH_OPTION_BARCODE_PENDING");
-    const readback = await readProductLaunchNormalizedItem(config.value,identity.userId,itemId);
+    let readback = lifecycleStatus === "RECEIVED" ? await readProductLaunchNormalizedItem(config.value, identity.userId, itemId) : null;
+    if (!readback || !hasNumberedReceipt(readback, intakeId, barcode, receiptId)) {
+      const numbering = await fetch(`${config.value.supabaseUrl}/rest/v1/rpc/ensure_product_launch_item_option_barcode_nos`,{
+        method:"POST",headers:createSupabaseAdminHeaders(config.value.secretKey),
+        body:JSON.stringify({p_owner_id:identity.userId,p_item_id:itemId}),cache:"no-store",signal:AbortSignal.timeout(15000),
+      });
+      if (!numbering.ok) throw new Error("SOURCING_LAUNCH_OPTION_BARCODE_PENDING");
+      readback = await readProductLaunchNormalizedItem(config.value, identity.userId, itemId);
+    }
     if (!readback) throw new Error("SOURCING_LAUNCH_NORMALIZED_PENDING");
     assertSameIdentity(readback,intakeId,modelNumber);
-    if (lifecycleStatus === "RECEIVED") {
-      const options=Array.isArray(readback.orderOptions) ? readback.orderOptions.map(record) : [];
-      const matches=options.filter(option=>text(option.sourcingIntakeId)===intakeId && text(option.barcode)===barcode &&
-        text(option.receiptId)===receiptId && option.lifecycleStatus==="RECEIVED");
-      if(matches.length!==1) throw new Error("SOURCING_RECEIPT_LAUNCH_ACK_MISMATCH");
+    if (lifecycleStatus === "RECEIVED" && !hasNumberedReceipt(readback, intakeId, barcode, receiptId)) {
+      throw new Error("SOURCING_RECEIPT_LAUNCH_ACK_MISMATCH");
     }
     return {
       ok:true as const,itemId,intakeId,receiptId,modelNumber,barcode,

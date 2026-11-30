@@ -99,6 +99,7 @@ test('reserved sourcing creates one inbound-pending launch item and receipt upgr
   assert.equal(before.workBatch,'신규소싱확정');
 
   await b.run({...input(),outboxId,receivedAt:'2026-10-06T02:00:00.000Z'});
+  assert.equal(b.calls.filter(call => call === 'number').length, 1);
   const after=b.normalized.get(intakeId);
   assert.equal(b.stored.state_payload.items.length,1);
   assert.equal(after.id,before.id);
