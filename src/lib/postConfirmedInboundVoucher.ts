@@ -16,10 +16,13 @@ import { retryInternalChinaReceiptFollowup } from "@/lib/internalChinaReceiptFol
 import { sourcingMetadataFromCommitmentPayload } from "@/lib/sourcingReceiptBridge";
 import { claimInboundReceiptMode } from "@/lib/inboundReceiptMode";
 
+import { readInboundLocations } from "@/lib/inboundLocations";
+
 const receiptSource = "ops-center-internal-china-receipt";
 export async function postConfirmedInboundVoucher(
   draftId: string,
   hash: string,
+  previewOnly = false,
 ) {
   const plan = await loadInboundProposal(draftId);
   if (!plan || plan.voucher.hash !== hash)
@@ -71,6 +74,13 @@ export async function postConfirmedInboundVoucher(
         line.barcode,
         (ordered.get(line.barcode) ?? 0) + line.quantity,
       );
+    const identities = new Map(evidence.lines.map(line=>[line.barcode,line]));
+    const locationKeys=[...identities.values()].map(line=>{
+      const sourcing=sourcingMetadataFromCommitmentPayload(commitments.get(line.barcode)?.latestPayload);
+      if (sourcing?.modelNumber && sourcing.modelNumber!==line.modelNo) throw new Error("INBOUND_VOUCHER_IDENTITY");
+      return {barcode:line.barcode,modelNo:line.modelNo,intakeId:sourcing?.intakeId,outboxId:sourcing?.outboxId};
+    });
+    const locations=await readInboundLocations(locationKeys);
     const now = new Date().toISOString();
     const common = {
       status: "SUCCEEDED",
@@ -79,7 +89,10 @@ export async function postConfirmedInboundVoucher(
       finished_at: now,
       updated_at: now,
     };
-    const operations = [...ordered].map(([barcode, orderedQuantity]) => {
+    const operations = [...ordered].map(([sourceBarcode, orderedQuantity]) => {
+      const location=locations.get(sourceBarcode);
+      if (!location || !ordered.has(location.barcode)) throw new Error("INBOUND_LOCATION_SCOPE");
+      const barcode=location.barcode;
       const commitment = commitments.get(barcode);
       if (
         !commitment ||
@@ -87,9 +100,9 @@ export async function postConfirmedInboundVoucher(
         ["FAILED", "CANCELLED", "RECEIVED"].includes(commitment.status)
       )
         throw new Error("INBOUND_VOUCHER_COMMITMENT:" + barcode);
-      const item = items.get(barcode);
+      const item = items.get(sourceBarcode);
       const identities = evidence.lines.filter(
-        (line) => line.barcode === barcode,
+        (line) => line.barcode === sourceBarcode,
       );
       const identity = identities[0];
       if (
@@ -101,11 +114,8 @@ export async function postConfirmedInboundVoucher(
         )
       )
         throw new Error("INBOUND_VOUCHER_IDENTITY:" + barcode);
-      const sourcing = sourcingMetadataFromCommitmentPayload(
-        commitment.latestPayload,
-      );
-      if (sourcing && sourcing.modelNumber !== identity.modelNo)
-        throw new Error("INBOUND_VOUCHER_IDENTITY:" + barcode);
+      const metadata=sourcingMetadataFromCommitmentPayload(commitments.get(sourceBarcode)?.latestPayload);
+      const sourcing=metadata ? {...metadata,modelNumber:location.modelNo} : null;
       const receivedNow = item?.received ?? 0;
       const event = normalizeChinaOrderCommitmentEvent({
         sourceSystem: commitment.sourceSystem,
@@ -125,6 +135,7 @@ export async function postConfirmedInboundVoucher(
           cycleMonth: voucher.cycleMonth,
           receivedNow,
           cumulativeReceived: receivedNow,
+          pricingSourceBarcode: sourceBarcode,
           confirmedPhysicalHash: voucher.physicalHash,
           pricingVoucherHash: hash,
           ...(sourcing
@@ -152,6 +163,9 @@ export async function postConfirmedInboundVoucher(
             followupVersion: 1,
             seoRotationIntakeVersion: 1,
             receiptLineCount: items.size,
+            pricingSourceBarcode: sourceBarcode,
+            receiptLocation: location,
+            locationModelNo: identity.modelNo,
             sourcing,
             receiptCost: {
               id: "china-receipt:" + receiptId + ":" + barcode,
@@ -159,7 +173,7 @@ export async function postConfirmedInboundVoucher(
               batchId: Number(voucher.cycleMonth.replace("-", "")),
               orderItemId: internalChinaReceiptOrderItemId(draftId, barcode),
               barcode,
-              modelNumber: identity.modelNo,
+              modelNumber: location.modelNo,
               optionName: identity.saleOption,
               quantity: receivedNow,
               unitCostKrw: item.unitCostKrw,
@@ -194,6 +208,8 @@ export async function postConfirmedInboundVoucher(
     });
     if (voucher.items.some((item) => !ordered.has(item.barcode)))
       throw new Error("INBOUND_VOUCHER_SCOPE");
+    if (previewOnly) return {quantity:voucher.quantity,items:items.size,receiptId,verified:false,prepared:true,
+      relocated:[...locations.values()].filter(row=>row.sourceBarcode!==row.barcode).map(({sourceBarcode,barcode})=>({sourceBarcode,barcode}))};
     await lockInboundProposal(draftId, hash);
     await claimInboundReceiptMode(draftId, "CONFIRMED_PHYSICAL");
     // One INSERT: a uniqueness conflict rolls back the complete batch. A retry reads the same parent.
@@ -225,6 +241,7 @@ export async function postConfirmedInboundVoucher(
   const posted = await readInboundRecord(parentId);
   if (posted?.hash !== hash || posted.receiptId !== receiptId)
     throw new Error("INBOUND_VOUCHER_CHANGED");
+  if (previewOnly) return {quantity:voucher.quantity,items:voucher.items.length,receiptId,verified:Boolean(posted.fingerprint),prepared:true};
   const followup = await retryInternalChinaReceiptFollowup(receiptId);
   if (followup.state === "VERIFIED" && followup.fingerprint) await verifyPostedInbound(draftId, hash, followup.fingerprint);
   else throw new Error("INBOUND_VOUCHER_READBACK");

@@ -80,11 +80,11 @@ export async function POST(request: Request) {
       );
       return Response.json({ ok: true, ...summary });
     }
-    if (body.action !== "post" || !/^[a-f0-9]{64}$/.test(body.hash))
+    if (!["post","locations"].includes(body.action) || !/^[a-f0-9]{64}$/.test(body.hash))
       throw new Error("INBOUND_VOUCHER_SCOPE");
     return Response.json({
       ok: true,
-      ...(await postConfirmedInboundVoucher(body.draftId, body.hash)),
+      ...(await postConfirmedInboundVoucher(body.draftId, body.hash, body.action === "locations")),
     });
   } catch (error) {
     const code = error instanceof Error ? error.message.split(":")[0] : "";

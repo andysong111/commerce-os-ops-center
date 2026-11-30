@@ -143,11 +143,15 @@ test("posting persists every stock event and its price proof atomically and a re
     "@/lib/chinaOrderLedger":{CHINA_ORDER_EVENT_OPERATION_TYPE:"CHINA_ORDER_COMMITMENT_EVENT",buildChinaOrderLedgerSummary:()=>({commitments,invalidEventCount:0}),normalizeChinaOrderCommitmentEvent:v=>v},
     "@/lib/confirmedInboundVoucherStore":{loadInboundProposal:async()=>({voucher,evidence,receiptId}),inboundStore:async()=>({from:()=>table}),
       readInboundRecord:async id=>dbRows.find(r=>r.source_event_id===id)?.result_snapshot,postedId:id=>"posted:"+id,verifyPostedInbound:async(_id,_hash,fingerprint)=>assert.equal(fingerprint,physicalHash),lockInboundProposal:async()=>{}},
+    "@/lib/inboundLocations":{readInboundLocations:async keys=>new Map(keys.map(k=>[k.barcode,{sourceBarcode:k.barcode,barcode:({"BAA1-1":"BAA1-2","BAA1-2":"BAA1-1"})[k.barcode]||k.barcode,modelNo:k.modelNo,skuId:"sku-"+k.barcode,catalogBarcode:k.barcode}]))},
     "@/lib/inboundReceiptMode":{claimInboundReceiptMode:async(id,mode)=>{assert.equal(id,draftId);assert.equal(mode,"CONFIRMED_PHYSICAL");}},
     "@/lib/internalChinaReceiptFollowupCore":{internalChinaReceiptOrderItemId:()=>1},
     "@/lib/internalChinaReceiptFollowup":{retryInternalChinaReceiptFollowup:async()=>{assert.ok(dbRows.length);calls.push("verify");return {state:"VERIFIED",fingerprint:physicalHash};}},
     "@/lib/sourcingReceiptBridge":{sourcingMetadataFromCommitmentPayload:()=>null}
   });
+  const preview=await service.postConfirmedInboundVoucher(draftId,voucher.hash,true);
+  assert.equal(preview.relocated.length,2);
+  assert.equal(dbRows.length,0);
   await assert.rejects(service.postConfirmedInboundVoucher(draftId,voucher.hash),/WRITE/);
   assert.deepEqual(calls,[]);
   rejectWrite=false;
@@ -156,6 +160,13 @@ test("posting persists every stock event and its price proof atomically and a re
   assert.deepEqual(a,b);assert.deepEqual(calls,["insert","verify","verify"]);
   assert.equal(dbRows.filter(r=>r.result_snapshot.receivedNow>0).length,2);
   assert.equal(dbRows.find(r=>r.input_snapshot.barcode==="BAA1-3").result_snapshot.disposed,true);
+  for(const [source,target] of [["BAA1-1","BAA1-2"],["BAA1-2","BAA1-1"]]){
+    const saved=dbRows.find(r=>r.result_snapshot.pricingSourceBarcode===source).result_snapshot;
+    const original=voucher.items.find(i=>i.barcode===source);
+    assert.equal(saved.barcode,target);
+    assert.equal(saved.receivedNow,original.received);
+    assert.equal(saved.receiptCost.unitCostKrw,original.unitCostKrw);
+  }
   assert.equal(dbRows.at(-1).result_snapshot.quantity,23);
   assert.equal(dbRows.at(-1).result_snapshot.ordered,32);
   await assert.rejects(service.postConfirmedInboundVoucher(draftId,"stale"),/CHANGED/);
