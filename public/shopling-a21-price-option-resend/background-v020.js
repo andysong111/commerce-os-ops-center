@@ -13,13 +13,13 @@ const MODES = ["PRICE", "OPTION"];
 const now = () => Date.now();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const uid = (prefix = "id") => `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-const isShopling = (url) => String(url || "").startsWith(SHOPLING_ORIGIN);
+const isShopling = isShoplingNavigationUrl;
 const isTargetPopup = (url) => {
   try {
     const parsed = new URL(String(url || ""));
-    return parsed.origin === "https://a.shopling.co.kr" && parsed.pathname.toLowerCase() === TARGET_POPUP_PATH.toLowerCase();
+    return isShopling(parsed.href) && parsed.pathname.toLowerCase() === TARGET_POPUP_PATH.toLowerCase();
   } catch {
-    return String(url || "").toLowerCase().includes("goods_mallmdfy_trsmt.phtml");
+    return false;
   }
 };
 
@@ -524,7 +524,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
 function isShoplingNavigationUrl(value) {
   try {
     const url = new URL(String(value || ""));
-    return url.protocol === "https:" && url.hostname === "a.shopling.co.kr";
+    return ["https://a.shopling.co.kr", "https://kt.shopling.co.kr"].includes(url.origin);
   } catch {
     return false;
   }
@@ -533,8 +533,7 @@ function isShoplingNavigationUrl(value) {
 function isA21ListNavigationUrl(value) {
   try {
     const url = new URL(String(value || ""));
-    return url.protocol === "https:"
-      && url.hostname === "a.shopling.co.kr"
+    return isShopling(url.href)
       && url.pathname.toLowerCase() === "/prodlinkage/goods_prod_join_list.phtml";
   } catch {
     return false;

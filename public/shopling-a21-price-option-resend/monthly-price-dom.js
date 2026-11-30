@@ -10,7 +10,7 @@
 function collectMonthlyPricePage(goodsKey) {
   const url = new URL(location.href);
   if (
-    url.origin !== "https://a.shopling.co.kr" ||
+    !(["https://kt.shopling.co.kr", "https://a.shopling.co.kr"].includes(url.origin)) ||
     url.pathname !== "/prod/prodShopInfo.phtml" ||
     url.searchParams.get("mode") !== "price_chg" ||
     url.searchParams.get("prod_id") !== goodsKey
@@ -102,7 +102,7 @@ function collectMonthlyPricePage(goodsKey) {
  */
 function collectMonthlyRegisteredMarketPage(goodsKey) {
   const url = new URL(location.href);
-  if (url.origin !== "https://a.shopling.co.kr" || !/^\d{5,9}$/.test(String(goodsKey || ""))) return null;
+  if (!(["https://kt.shopling.co.kr", "https://a.shopling.co.kr"].includes(url.origin)) || !/^\d{5,9}$/.test(String(goodsKey || ""))) return null;
 
   const markerKey = "commerceOsMonthlyRegisteredMallGoodsKey";
   let marker = "";
@@ -223,7 +223,7 @@ function collectMonthlyRegisteredMarketPage(goodsKey) {
  * background worker must not assume the top document is the actionable page.
  */
 function inspectMonthlyRegisteredMarketFrame(goodsKey) {
-  if (location.origin !== "https://a.shopling.co.kr" || !/^\d{5,9}$/.test(String(goodsKey || ""))) {
+  if (!(["https://kt.shopling.co.kr", "https://a.shopling.co.kr"].includes(location.origin)) || !/^\d{5,9}$/.test(String(goodsKey || ""))) {
     return { state: "INVALID_FRAME", score: -1, pageUrl: String(location.href || "") };
   }
 
@@ -318,7 +318,7 @@ function inspectMonthlyRegisteredMarketFrame(goodsKey) {
  * clicks save, price-change, transmission, deletion or status-mutation controls.
  */
 function advanceMonthlyRegisteredMarketPage(goodsKey) {
-  if (location.origin !== "https://a.shopling.co.kr" || !/^\d{5,9}$/.test(String(goodsKey || ""))) {
+  if (!(["https://kt.shopling.co.kr", "https://a.shopling.co.kr"].includes(location.origin)) || !/^\d{5,9}$/.test(String(goodsKey || ""))) {
     return { state: "INVALID_PAGE", pageUrl: String(location.href || "") };
   }
 

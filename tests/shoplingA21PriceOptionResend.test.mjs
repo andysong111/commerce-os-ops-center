@@ -22,7 +22,7 @@ const [manifestText, popupRun, popupRunHtml, exactPopup, mainSubmitBridge, statu
 test("A21 v0.4.4 keeps CDP and scans all runtime frames plus accessibility tree", () => {
   const manifest = JSON.parse(manifestText);
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, "0.5.20");
+  assert.equal(manifest.version, "0.5.21");
   assert.equal(manifest.background.service_worker, "background-monthly-price.js");
   assert.ok(manifest.permissions.includes("debugger"));
   assert.ok(!manifest.content_scripts.some((row) => row.js?.some((name) => name.includes("result-watch"))));
@@ -151,7 +151,7 @@ test("A21 resend plan still requires verified Shopling stored prices before tran
     "readback.mallMissingCount === 0",
     "readback.mallMatchCount === readback.mallCheckCount",
   ]) assert.ok(planRoute.includes(needle), `missing ${needle}`);
-  assert.match(downloadRoute, /const VERSION = "0\.5\.20"/);
+  assert.match(downloadRoute, /const VERSION = "0\.5\.21"/);
   assert.match(downloadRoute, /background-v044\.js/);
   assert.match(downloadRoute, /debugger/);
   assert.match(downloadRoute, /shopling_a21_resend_manifest_version_mismatch/);
@@ -167,7 +167,7 @@ test("v0.5.19 self-heals invalidated Commerce OS page bridge contexts", async ()
   assert.match(monthlyBackground, /china-order-manager\*/);
   assert.match(bridge, /__commerceOsMonthlyPriceBridge/);
   assert.match(bridge, /removeEventListener\("message", previous\.listener\)/);
-  assert.match(bridge, /globalThis\[slot\] = \{ version: "0\.5\.20", listener \}/);
+  assert.match(bridge, /globalThis\[slot\] = \{ version: "0\.5\.21", listener \}/);
   assert.match(bridge, /typeof runtime\.sendMessage !== "function"/);
   assert.match(monthlyBackground, /probe\[0\]\?\.result === true/);
   assert.match(bridge, /MONTHLY_PRICE_EXTENSION_RELOAD_REQUIRED/);
@@ -203,7 +203,10 @@ test("v0.5.19 waits for authoritative A21 result evidence before deciding empty"
 test("v0.5.19 resumes A21 only after Shopling child-frame navigation completes", () => {
   assert.match(backgroundBase, /chrome\.webNavigation\?\.onCompleted\.addListener/);
   assert.match(backgroundBase, /resumeWorkerAfterShoplingNavigation/);
-  assert.match(backgroundBase, /url\.hostname === "a\.shopling\.co\.kr"/);
+  const guard = backgroundBase.slice(backgroundBase.indexOf("function isShoplingNavigationUrl"), backgroundBase.indexOf("function isA21ListNavigationUrl"));
+  const valid = new Function("url", guard + "; return isShoplingNavigationUrl(url)");
+  for (const host of ["a", "kt"]) assert.equal(valid(`https://${host}.shopling.co.kr/main.phtml`),true);
+  for (const url of ["http://kt.shopling.co.kr/", "https://kt.shopling.co.kr.fake.invalid/", "https://kt.shopling.co.kr:8080/"]) assert.equal(valid(url),false);
   assert.match(backgroundBase, /job\.workerTabId === details\.tabId && job\.status === "RUNNING"/);
   assert.match(backgroundBase, /worker\.stage === "SEARCH_SUBMITTED" && !isA21ListNavigationUrl\(details\.url\)/);
   assert.match(backgroundBase, /\/prodlinkage\/goods_prod_join_list\.phtml/);
@@ -257,7 +260,7 @@ test("v0.5.16 keeps a stable empty A4 registered-mall result uncertain without b
 
 test("v0.5.16 reads the slower registered-mall evidence before the short-lived price evidence", () => {
   const readPrices = monthlyBackground.match(/async function readPrices[\s\S]*?\n  }/)?.[0] ?? "";
-  assert.match(readPrices, /const market = await readRegisteredMarketPrices\(goodsKey\);\s+const price = await readPriceSettings\(goodsKey\);/);
+  assert.match(readPrices, /const market = await readRegisteredMarketPrices\(goodsKey\);\s+const price = await readPriceSettings\(goodsKey, windowId\);/);
 });
 
 test("v0.5.15 follows the live Shopling registered-mall checkbox flow", async () => {

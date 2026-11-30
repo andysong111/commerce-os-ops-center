@@ -45,6 +45,7 @@ const browser=await chromium.launch({headless:true,...(process.env.MONTHLY_PRICE
 const errors=[];page.on('pageerror',e=>errors.push(e.message));
 await page.addInitScript((extensionVersion)=>{
   window.bridgeEvents=[];
+  window.loginState='READY';
   window.bridgeHistoryMissingItemId=null;
   window.bridgeMarketReadFailures={};
   window.bridgeTerminalRowState=null;
@@ -53,6 +54,10 @@ await page.addInitScript((extensionVersion)=>{
   window.addEventListener('message',e=>{
     const m=e.data;if(m?.channel!=='commerce-os-monthly-price-v1'||m.direction!=='request')return;
     window.bridgeEvents.push({command:m.command,payload:m.payload});
+    if (m.command === 'LOGIN_OPEN' || m.command === 'LOGIN_STATUS') {
+      window.postMessage({channel:m.channel,direction:'response',requestId:m.requestId,response:{ok:true,loginState:window.loginState}},location.origin);
+      return;
+    }
     if(m.command==='START'&&window.bridgeHistoryMissingItemId&&m.payload?.itemId===window.bridgeHistoryMissingItemId){
       window.postMessage({channel:m.channel,direction:'response',requestId:m.requestId,response:{ok:false,version:extensionVersion,error:'MONTHLY_PRICE_TRANSMISSION_HISTORY_MISSING'}},location.origin);
       return;
@@ -76,6 +81,23 @@ await page.addInitScript((extensionVersion)=>{
   });
 },fixtureExtensionVersion);
 try{
+  await page.goto(url);
+  await page.evaluate(()=>{window.loginState='WAITING';});
+  await page.getByRole('button',{name:/샵플링 전용 창 열고 예상 가격 확인/}).click();
+  await page.getByRole('status').getByText(/전용 창에서 로그인/).waitFor();
+  await page.waitForFunction(()=>window.bridgeEvents.some(e=>e.command==='LOGIN_STATUS'));
+  assert.deepEqual(events,[]);
+  await page.evaluate(()=>{window.loginState='CLOSED';});
+  await page.getByRole('alert').getByText(/전용 창이 닫혔습니다/).waitFor();
+  assert.deepEqual(events,[]);
+  await page.evaluate(()=>{window.loginState='WAITING';});
+  await page.getByRole('button',{name:/샵플링 전용 창 열고 예상 가격 확인/}).click();
+  await page.waitForFunction(()=>window.bridgeEvents.filter(e=>e.command==='LOGIN_OPEN').length===2);
+  await page.evaluate(()=>{window.loginState='READY';});
+  await page.getByRole('button',{name:/이대로 가격조정 실행/}).waitFor();
+  assert.deepEqual(events,['start','prepare']);
+  assert.equal(await page.evaluate(()=>window.bridgeEvents.filter(e=>e.command==='READ').length),1);
+  started=false; item=makeItem(); events=[];
   await page.goto(url);await page.getByRole('button',{name:/예상 가격 확인/}).click();
   await page.getByTestId('monthly-price-preview').waitFor({state:'attached'});
   await page.getByText('ABC1-1',{exact:true}).waitFor({state:'attached'});
@@ -214,7 +236,7 @@ try{
   // Real DOM parsers in Chromium. The source price-setting page and the
   // registered-shop page are separate evidence surfaces.
   const shop=await browser.newPage();
-  await shop.route('https://a.shopling.co.kr/**',route=>{
+  await shop.route(/^https:\/\/(?:a|kt)\.shopling\.co\.kr\//,route=>{
     const requestUrl=new URL(route.request().url());
     let body='';
     if(requestUrl.pathname==='/prod/prodShopInfo.phtml'&&requestUrl.searchParams.get('mode')==='price_chg'){
@@ -257,6 +279,11 @@ try{
   assert.ok(observed,JSON.stringify(await shop.evaluate(()=>({charset:document.characterSet,text:document.body.innerText}))));
   assert.equal(observed.rows[0].sellPrice,1234);assert.equal(observed.rows[0].consumerPrice,7777);assert.equal(observed.rows[0].purchasePrice,222);
   assert.equal('marketRows' in observed,false);
+  await shop.goto('https://kt.shopling.co.kr/prod/prodShopInfo.phtml?mode=price_chg&prod_id=1234567');
+  await shop.addScriptTag({content:readFileSync('public/shopling-a21-price-option-resend/monthly-price-dom.js','utf8')});
+  assert.equal((await shop.evaluate(()=>collectMonthlyPricePage('1234567'))).rows[0].sellPrice,1234);
+  assert.equal(await shop.evaluate(()=>collectMonthlyPricePage('1234568')),null);
+  await shop.goto('https://a.shopling.co.kr/prod/prodShopInfo.phtml?mode=price_chg&prod_id=1234567');
 
   await shop.evaluate(()=>sessionStorage.setItem('commerceOsMonthlyRegisteredMallGoodsKey','1234567'));
   await shop.goto('https://a.shopling.co.kr/prod/prodShopInfo.phtml?mode=modify&prod_id=1234567');

@@ -31,6 +31,24 @@ test('extension rejects other-origin and subframe commands',async()=>{
     assert.equal((await w.send('MONTHLY_PRICE_START',w.payload,sender)).error,'MONTHLY_PRICE_SENDER_REJECTED');
   }assert.equal(w.log.length,0);
 });
+test('dedicated login belongs to its Ops tab, reuses its window, and waits for dashboard evidence', async () => {
+  const w=worker(), chrome=w.context.chrome;
+  const sender={...w.sender,tab:{id:1}}, other={...w.sender,tab:{id:2}};
+  let visible=false, closed=false, creates=0;
+  w.context.isShoplingNavigationUrl=url=>new URL(url).origin==='https://kt.shopling.co.kr';
+  chrome.storage.session=chrome.storage.local;
+  chrome.tabs.query=async()=>[];
+  chrome.tabs.get=async()=>{if(closed) throw Error('closed');return {id:22,windowId:7,status:'complete',url:'https://kt.shopling.co.kr/'};};
+  chrome.scripting.executeScript=async({target})=>{assert.equal(target.tabId,22);assert.equal(target.allFrames,true);return [{result:visible}];};
+  chrome.windows={create:async args=>{assert.equal(args.url,'https://kt.shopling.co.kr/login.phtml');creates++;return {id:7,tabs:[{id:22}]};},update:async()=>{}};
+  const open=()=>w.send('MONTHLY_PRICE_LOGIN_OPEN',{},sender);
+  const state=async(owner=sender)=>(await w.send('MONTHLY_PRICE_LOGIN_STATUS',{},owner)).loginState;
+  await Promise.all([open(),open()]);
+  await open();
+  assert.equal(creates,1);assert.equal(await state(),'WAITING');
+  visible=true;assert.equal(await state(),'READY');assert.equal(await state(other),'CLOSED');
+  closed=true;assert.equal(await state(),'CLOSED');assert.equal(w.log.length,0);
+});
 test('extension one product scope uses server-verified immutable run, persists token before pump, and schedules PRICE then OPTION',async()=>{
   const w=worker(),r=await w.send('MONTHLY_PRICE_START');assert.equal(r.ok,true);assert.equal(w.current.jobs.length,2);
   assert.deepEqual(Array.from(w.current.jobs,x=>x.mode),['PRICE','OPTION']);assert.ok(w.current.jobs.every(x=>x.monthlyScope));
@@ -39,7 +57,7 @@ test('extension one product scope uses server-verified immutable run, persists t
 });
 test('monthly start falls back to Shopling main when no source tab is open',async()=>{
   const w=worker();w.shoplingTabs=[];const r=await w.send('MONTHLY_PRICE_START');
-  assert.equal(r.ok,true);assert.equal(w.current.sourceUrl,'https://a.shopling.co.kr/main.phtml');assert.equal(w.log.some(x=>x.startsWith('launch:')),true);
+  assert.equal(r.ok,true);assert.equal(w.current.sourceUrl,'https://kt.shopling.co.kr/main.phtml');assert.equal(w.log.some(x=>x.startsWith('launch:')),true);
 });
 test('status reports success capability only when both PRICE and OPTION jobs succeeded',async()=>{
   const w=worker();await w.send('MONTHLY_PRICE_START');

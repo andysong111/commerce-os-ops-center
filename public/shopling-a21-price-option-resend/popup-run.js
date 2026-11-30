@@ -15,7 +15,7 @@ function escapeHtml(value) {
 async function activeShoplingTab() {
   const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
   const tab = tabs[0];
-  if (!tab?.id || !tab.url?.startsWith("https://a.shopling.co.kr/")) {
+  if (!tab?.id || !/^https:\/\/(?:a|kt)\.shopling\.co\.kr\//.test(tab.url || "")) {
     throw new Error("Shopling 로그인 탭에서 확장프로그램을 열어주세요. A18 빈 화면에서도 실행할 수 있습니다.");
   }
   return tab;
