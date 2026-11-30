@@ -10,6 +10,7 @@ function harness() {
   const log=[], state={raw:live(), observed:observation(),writeError:false,sourceError:false,failAudit:null,locked:false,group:'도매4'};
   const api=loadModule('../src/lib/monthlyPriceActions.ts',{
     '@/lib/monthlyPriceCore':core,
+    '@/lib/receiptOnSaleStore':{assertReceivedOptionsTransmitted:async()=>{if(!state.accepted) throw new Error('MONTHLY_PRICE_ONSALE_REQUIRED');}},
     '@/lib/monthlyPriceSource':{assertMonthlyEvidenceUnchanged:async()=>{log.push('source');if(state.sourceError) throw new Error('MONTHLY_PRICE_SOURCE_CHANGED');}},
     '@/lib/shopling/shoplingProductGroupRegistry':{loadShoplingProductGroupsByGoodsKey:async()=>new Map([[goodsKey,state.group]])},
     '@/lib/monthlyPriceShopling':{
@@ -52,6 +53,21 @@ test('resend claim persists a validated batch id for refresh-safe grouped transm
   const duplicate=await h.call('resendClaim',{batchId:'66666666-6666-4666-8666-666666666666'});
   assert.equal(duplicate.duplicate,true);
   assert.equal(h.item.transmission.batchId,batchId);
+});
+
+test('a draft price write waits for original on-sale submission and a selling Shopling readback',async()=>{
+  const h=harness();
+  h.run.source_snapshot.draftId='fast-purchase-draft:'+'a'.repeat(20);
+  await h.call('prepare');
+  await assert.rejects(h.call('write'),/ONSALE_REQUIRED/);
+  h.state.accepted=true;
+  h.state.raw=h.state.raw.map(row=>({...row,sale_status:'C'}));
+  await assert.rejects(h.call('write'),/ONSALE_REQUIRED/);
+  assert.equal(h.item.state,'PREPARED');
+  assert.equal(h.log.includes('write'),false);
+  h.state.raw=h.state.raw.map(row=>({...row,sale_status:'B'}));
+  await h.call('write');
+  assert.equal(h.item.write_index,1);
 });
 
 test('sold-out item switches Shopling master to selling before any price write',async()=>{

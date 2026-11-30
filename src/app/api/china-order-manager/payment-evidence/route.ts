@@ -35,9 +35,12 @@ export async function GET(request: Request) {
     }
     const evidence = await loadInternalChinaFreightBarcodeReceiptEvidence(completion);
     const expectedRows = evidence.lines.map(({ orderNo, barcode, quantity }) => ({ orderNo, barcode, quantity }));
-    const previous = await readOrderReview(evidence);
-    const context = { draftId, evidenceHash: evidence.evidenceHash, expectedRows,
-      supportsOrderReview: true, previousReviewHash: previous?.sourceHash ?? null };
+    const context = { draftId, evidenceHash: evidence.evidenceHash, expectedRows };
+    if (new URL(request.url).searchParams.get("include") === "order-review") {
+      const previous = await readOrderReview(evidence);
+      return Response.json({ ok: true, context: { ...context, supportsOrderReview: true,
+        previousReviewHash: previous?.sourceHash ?? null } }, { headers });
+    }
     if (new URL(request.url).searchParams.get("include") === "settlement") {
       const admin = await createSupabaseAdminClient();
       if (!admin) throw new Error("PAYMENT_STORE_UNAVAILABLE");

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { buildMonthlyPricePlan, monthlyValidateObservation, monthlyLiveProduct, monthlyMallPrices, assertMonthlyWritePreimage, assertMonthlyPendingOptionPreimage, verifyMonthlyPricePlan, resolveMonthlyPriceGroup, monthlyRecord, MONTHLY_PRICE_POLICY } from "@/lib/monthlyPriceCore";
 import { assertMonthlyEvidenceUnchanged } from "@/lib/monthlyPriceSource";
+import { assertReceivedOptionsTransmitted } from "@/lib/receiptOnSaleStore";
 import { loadShoplingProductGroupsByGoodsKey } from "@/lib/shopling/shoplingProductGroupRegistry";
 import { ensureMonthlyShoplingSaleStatus, readMonthlyLiveProduct, writeMonthlyShoplingPrice } from "@/lib/monthlyPriceShopling";
 import { withMonthlyPriceItem, saveMonthlyPriceItem, auditMonthlyPrice, type MonthlyPriceItem } from "@/lib/monthlyPriceStore";
@@ -97,11 +98,17 @@ export async function monthlyPriceItemAction(payload: Record<string, unknown>) {
       if (item.state !== "PREPARED" || !item.plan || item.plan.policy !== MONTHLY_PRICE_POLICY) return response(item);
       const write = item.plan.writes[item.write_index];
       if (!write) { item.state = "VERIFY_PENDING"; return response(item); }
+      if (run.source_snapshot.draftId) {
+        await assertReceivedOptionsTransmitted(run.source_snapshot.draftId, item.candidate.options.map(o => o.barcode));
+      }
       let dispatched = false;
       try {
         await assertMonthlyEvidenceUnchanged(run.source_snapshot.evidenceVersion, run.source_snapshot);
         const { observed, live: resolvedLive, resolution } = await resolveCurrentGroup(item, payload.observation);
         let live = resolvedLive;
+        if (run.source_snapshot.draftId && monthlyLiveProduct(item.candidate, live).saleStatus !== "B") {
+          throw new Error("MONTHLY_PRICE_ONSALE_REQUIRED");
+        }
         if (!resolution.group || resolution.group !== item.plan.productGroup) throw new Error("MONTHLY_PRICE_GROUP_CHANGED");
         if (item.plan.groupResolution === "EXACT" && resolution.source !== "EXACT") {
           throw new Error("MONTHLY_PRICE_GROUP_CHANGED");
@@ -134,6 +141,7 @@ export async function monthlyPriceItemAction(payload: Record<string, unknown>) {
         item.state = item.write_index >= item.plan.writes.length ? "VERIFY_PENDING" : "PREPARED";
         item.error_code = null;
       } catch (error) {
+        if (!dispatched && code(error) === "MONTHLY_PRICE_ONSALE_REQUIRED") throw error;
         // A positive API acknowledgement isn't readback; any ambiguous write is
         // frozen. A later click verifies first and never reapplies a percentage.
         item.state = dispatched || item.write_index > 0 || item.state === "WRITING" ? "UNCERTAIN" : "BLOCKED";

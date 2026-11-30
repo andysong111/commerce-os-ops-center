@@ -11,6 +11,7 @@ type BridgeReply = { ok: boolean; error?: string; version?: string; observation?
 const endpoint = "/api/china-order-manager/monthly-price";
 const STATE: Record<string, string> = { QUEUED: "대기", PREPARED: "예상 변경안 준비됨", WRITING: "반영 결과 확인 필요", VERIFY_PENDING: "가격 재조회 중", VERIFIED: "샵플링 반영 확인", RESENDING: "쇼핑몰 수정전송 중", TRANSMITTED: "전송 종료 · 마켓 확인 대기", HELD: "현재가 유지 · 인하 보호", BLOCKED: "변경 제외 · 확인 필요", UNCERTAIN: "불확실 · 재전송 차단" };
 function describe(code: string) {
+  if (code === "MONTHLY_PRICE_ONSALE_REQUIRED") return "이번 차시 B코드의 판매중 전송과 샵플링 판매중 상태를 확인한 후 가격을 반영하세요.";
   if (/EXTENSION|HISTORY_MISSING/.test(code)) return `A21 확장프로그램 ${MONTHLY_PRICE_EXTENSION_VERSION} 설치·새로고침이 필요하거나 이전 전송기록을 확인해야 합니다.`;
   if (/SOURCE_CHANGED|CLOSED_DRAFT_CHANGED/.test(code)) return "입고·원가 근거가 실행 시작 후 변경되었습니다. 이전 변경 결과를 확인한 뒤 새 기준으로 진행해야 합니다.";
   if (/RECEIPT|FINAL_COST|CONFIRMED_COST|CAPTURED_COST/.test(code)) return "입고확정 수량과 최종 원가 근거를 대조하지 못했습니다. 가격을 임의로 계산하지 않았습니다.";

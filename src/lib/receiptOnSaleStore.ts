@@ -39,6 +39,14 @@ export async function readReceiptOnSaleStatus(draftId: unknown, refreshTail = fa
   const { rows } = await loadState(draftId, refreshTail);
   return rows;
 }
+export async function assertReceivedOptionsTransmitted(draftId: string, barcodes: string[]) {
+  const [receipts, logs] = await Promise.all([readReceiptJournal(draftId, true), readReceiptJournal(draftId, false)]);
+  const events = logs.map(row => receiptRecord(row.input_snapshot));
+  const accepted = new Set(receiptOnSaleTargets(draftId, receipts)
+    .filter(target => receiptOnSaleState(target, undefined, events).state === "ACCEPTED")
+    .map(target => target.barcode));
+  if (!barcodes.length || barcodes.some(code => !accepted.has(code))) throw new Error("MONTHLY_PRICE_ONSALE_REQUIRED");
+}
 export async function claimReceiptOnSale(input: unknown, jobId: unknown) {
   const { draftId, rows, events, report } = await loadState(input, true);
   const target = rows.find(r => r.jobId === jobId);

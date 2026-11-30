@@ -17,6 +17,9 @@ on:
       - "src/lib/ondolpassPhysicalReceipt*.ts"
       - "local-agent/src/payment-order-totals.mjs"
       - "tests/orderTotalReceipt.test.mjs"
+      - "src/lib/monthlyPriceActions.ts"
+      - "src/lib/receiptOnSaleStore.ts"
+      - "tests/monthly-price-actions.test.mjs"
       - "src/lib/internalChinaForwarderInvoice.ts"
       - "src/lib/internalChinaForwarderCost.ts"
       - "src/lib/internalChinaForwarderStoredClose.ts"
@@ -166,6 +169,7 @@ jobs:
         run: >-
           node --experimental-strip-types --test
           tests/orderTotalReceipt.test.mjs
+          tests/monthly-price-actions.test.mjs
           tests/chinaOrderLedger.test.mjs
           tests/purchasePlanningFx.test.mjs
           tests/internalChinaPurchaseDraftMvp.test.mjs

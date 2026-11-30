@@ -116,6 +116,7 @@ test("the payment endpoint validates before writing, independently reads persist
   let authenticated = false;
   let barcodeRows = expected;
   const api = loadPurchaseCycleModule("src/app/api/china-order-manager/payment-evidence/route.ts", {
+    "@/lib/purchaseOrderReviewStore": { readOrderReview: async () => null, recordOrderReview: async () => { throw new Error("unexpected progress write"); } },
     "@/lib/internalChinaPaymentEvidence": { create1688ImportedPaymentEvidence, create1688PaymentEvidence, create1688SettledPaymentEvidence, read1688PaymentEvidence, INTERNAL_CHINA_PAYMENT_SOURCE_PREFIX },
     "@/lib/internalChinaFreightBarcodeCompletion": {
       loadInternalChinaFreightBarcodeCompletion: async () => ({ cycleMonth, evidenceHash: barcodeEvidenceHash }),
