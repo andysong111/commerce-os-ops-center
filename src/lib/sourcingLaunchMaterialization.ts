@@ -1,6 +1,6 @@
 import { temporaryOpsIdentity } from "@/lib/opsLoginBypass";
 import { getProductLaunchAdminConfig, readProductLaunchState } from "@/lib/productLaunchTrackerServer";
-import { readProductLaunchNormalizedItem, readProductLaunchNormalizedWorkspace, syncProductLaunchNormalizedChangedItems } from "@/lib/productLaunchTrackerNormalizedStore";
+import { readProductLaunchNormalizedItemsByModelNumbers, readProductLaunchNormalizedItem, readProductLaunchNormalizedWorkspace, syncProductLaunchNormalizedChangedItems } from "@/lib/productLaunchTrackerNormalizedStore";
 import { normalizeNewProductLaunchState } from "@/lib/productLaunchOptionNames";
 import { withProductLaunchListSnapshot } from "@/lib/productLaunchTrackerListSnapshot";
 import { createSupabaseAdminHeaders } from "@/lib/supabase/admin";
@@ -93,6 +93,17 @@ export async function materializeSourcingLaunchItem(input: SourcingLaunchMateria
   const workspace = await readProductLaunchNormalizedWorkspace(config.value, identity.userId);
   if (!workspace) throw new Error("SOURCING_LAUNCH_WORKSPACE_REQUIRED");
 
+  if (lifecycleStatus==="RECEIVED") {
+    const completed=(await readProductLaunchNormalizedItemsByModelNumbers(config.value,identity.userId,[modelNumber])).filter((value)=>{
+      const row=record(value);
+      if (!ownsSourcingIntake(row,intakeId) || text(row.modelNumber)!==modelNumber || !Array.isArray(row.orderOptions)) return false;
+      const matches=row.orderOptions.map(record).filter(option=>text(option.sourcingIntakeId)===intakeId && text(option.barcode)===barcode &&
+        text(option.receiptId)===receiptId && option.lifecycleStatus==="RECEIVED" && /^\d{8,16}$/.test(text(option.optionBarcodeNo)));
+      return matches.length===1;
+    });
+    if (completed.length>1) throw new Error("SOURCING_LAUNCH_IDEMPOTENCY_CONFLICT");
+    if (completed.length===1) return {ok:true as const,itemId:text(record(completed[0]).id),intakeId,receiptId,modelNumber,barcode,lifecycleStatus,replayed:true};
+  }
   for (let attempt = 0; attempt < 4; attempt += 1) {
     const stored = await readProductLaunchState(config.value, identity.userId);
     if (!stored || !Array.isArray(record(stored.state_payload).items) || !text(stored.updated_at)) {
@@ -241,18 +252,22 @@ export async function materializeSourcingLaunchItem(input: SourcingLaunchMateria
     }
     if (stateChanged) {
       const now = new Date(Math.max(Date.now(), Date.parse(sourceUpdatedAt) + 1)).toISOString();
-      const params = new URLSearchParams({owner_id:`eq.${identity.userId}`,updated_at:`eq.${sourceUpdatedAt}`});
+      const params = new URLSearchParams({select:"updated_at",owner_id:`eq.${identity.userId}`,updated_at:`eq.${sourceUpdatedAt}`});
       const response = await fetch(`${config.value.supabaseUrl}/rest/v1/product_launch_tracker_states?${params}`,{
         method:"PATCH",headers:{...createSupabaseAdminHeaders(config.value.secretKey),Prefer:"return=representation"},
         body:JSON.stringify({state_payload:state,schema_version:3,updated_at:now}),cache:"no-store",signal:AbortSignal.timeout(15000),
       });
-      if (!response.ok) throw new Error("SOURCING_LAUNCH_COMPARE_SWAP_FAILED");
+      if (!response.ok) {
+        const detail=record(await response.json().catch(()=>null));
+        if (detail.code==="57014" && attempt<3) continue;
+        throw new Error("SOURCING_LAUNCH_COMPARE_SWAP_FAILED");
+      }
       const rows: unknown = await response.json();
       if (!Array.isArray(rows)) throw new Error("SOURCING_LAUNCH_WRITE_ACK_INVALID");
       if (!rows.length) continue; // A concurrent save won; re-read, merge and retry.
       if (rows.length !== 1) throw new Error("SOURCING_LAUNCH_WRITE_ACK_INVALID");
-      state = record(record(rows[0]).state_payload) as ProductLaunchTrackerState;
       sourceUpdatedAt = text(record(rows[0]).updated_at);
+      if (!sourceUpdatedAt) throw new Error("SOURCING_LAUNCH_WRITE_ACK_INVALID");
     }
     if (!normalized || stateChanged) {
       const result = await syncProductLaunchNormalizedChangedItems(config.value, identity, state, sourceUpdatedAt, [itemId]);
