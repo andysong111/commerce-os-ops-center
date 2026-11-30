@@ -193,6 +193,16 @@ try{
   bridge=await page.evaluate(()=>window.bridgeEvents);
   assert.equal(bridge.filter(x=>x.command==='MARKET_READ').length,2);
   assert.equal(bridge.filter(x=>x.command==='BATCH_START').length,1);
+  // A normal price run may handle a new item while a legacy failure stays parked.
+  const newItem = {...makeItem(),id:secondItemId,goodsKey:'1234568',state:'PREPARED',transmission:null,errorCode:null};
+  extraItems=[newItem];events=[];
+  await page.goto(url);
+  await page.getByRole('button',{name:/이대로 가격조정 실행/}).click();
+  await page.waitForFunction(()=>window.bridgeEvents.some(e=>e.command==='BATCH_START'));
+  bridge=await page.evaluate(()=>window.bridgeEvents);
+  assert.equal(bridge.some(e=>['START','MARKET_READ'].includes(e.command)),false);
+  assert.deepEqual(bridge.find(e=>e.command==='BATCH_START').payload.items.map(entry=>entry.itemId),[newItem.id]);
+  assert.equal(item.state,'RESENDING');
   extraItems=[];
   scenario='happy';item=makeItem();started=true;events=[];
   item.state='RESENDING';item.errorCode='MONTHLY_PRICE_RELIST_REQUIRED';item.transmission={token,fingerprint};

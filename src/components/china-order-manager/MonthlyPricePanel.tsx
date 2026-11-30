@@ -11,6 +11,11 @@ type Snapshot = { run: { id: string; month: string; policy: string; warnings: st
 type BridgeReply = { ok: boolean; error?: string; version?: string; observation?: unknown; report?: Record<string, unknown> };
 const endpoint = "/api/china-order-manager/monthly-price";
 const mallNames = new Map(Object.values(INTERNAL_PRICE_GROUP_MALLS).flat().map(mall => [mall.mallKey, mall.mallName]));
+function deferredMarketResult(item: Item) {
+  return item.state === "RESENDING" && (item.errorCode === "MONTHLY_PRICE_RELIST_REQUIRED" ||
+    (item.errorCode === "MONTHLY_PRICE_MARKET_RESULT_REVIEW_REQUIRED" && (!item.transmission?.batchId ||
+      ["BATCH_HISTORY_MISSING", "BATCH_TERMINAL_REVIEW_REQUIRED"].includes(item.transmission.result ?? ""))));
+}
 const STATE: Record<string, string> = { QUEUED: "대기", PREPARED: "예상 변경안 준비됨", WRITING: "반영 결과 확인 필요", VERIFY_PENDING: "가격 재조회 중", VERIFIED: "샵플링 반영 확인", RESENDING: "쇼핑몰 수정전송 중", TRANSMITTED: "전송 종료 · 마켓 확인 대기", HELD: "현재가 유지", BLOCKED: "변경 제외 · 확인 필요", UNCERTAIN: "불확실 · 재전송 차단" };
 function describe(code: string) {
   if (code === "MONTHLY_PRICE_GROUP_REQUIRED_FOR_DECREASE") return "판매가를 낮추려면 이 상품의 도매·소매 가격그룹을 확인하세요.";
@@ -202,7 +207,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
           return { ...item, duplicate: result.item?.duplicate as boolean | undefined };
         };
 
-        if (item.state === "BLOCKED" || item.state === "HELD" || item.state === "TRANSMITTED") continue;
+        if (item.state === "BLOCKED" || item.state === "HELD" || item.state === "TRANSMITTED" || deferredMarketResult(item)) continue;
         setProgress(`${item.candidate.productName} · ${item.goodsKey} · 샵플링 원장 가격 반영`);
         try {
           if (item.state === "QUEUED") {
@@ -320,7 +325,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
         const refreshed = await refreshRun(runId);
         for (const batchId of existingBatchIds) {
           if (!active()) break;
-          const batchItems = refreshed.items.filter((item) => item.state === "RESENDING" && item.transmission?.batchId === batchId);
+          const batchItems = refreshed.items.filter((item) => item.state === "RESENDING" && item.transmission?.batchId === batchId && !deferredMarketResult(item));
           if (batchItems.length) await runBatch(batchId, batchItems, false);
         }
       }
