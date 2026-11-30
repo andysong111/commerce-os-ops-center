@@ -4,6 +4,15 @@ import { fixture, candidate, live, observation } from './monthly-price-fixtures.
 import { monthlyCostsFromEvidence, monthlyProtectedCosts, monthlyValidateObservation, monthlyMoney, monthlyMonth, buildMonthlyPricePlan, assertMonthlyWritePreimage, verifyMonthlyPricePlan, monthlyLiveProduct, resolveMonthlyPriceGroup, reviewMonthlyLinkedMarketPrices } from '../src/lib/monthlyPriceCore.ts';
 import { fixture as settlementFixture } from "./monthly-price-fixtures.mjs";
 
+test("accept the official KT price host redirect only for the exact requested product", () => {
+  const observed = observation();
+  const pageUrl = observed.pageUrl.replace("https://a.", "https://kt.");
+  assert.equal(monthlyValidateObservation({...observed,pageUrl}, "1234567").pageUrl, pageUrl);
+  for (const invalid of [pageUrl.replace("1234567","1234568"),pageUrl.replace("kt.shopling.co.kr","kt.shopling.co.kr.example.org"),pageUrl.replace("https:","http:")]) {
+    assert.throws(()=>monthlyValidateObservation({...observed,pageUrl:invalid}, "1234567"));
+  }
+});
+
 test("received cost sets both lower and higher option prices and preserves the wholesale rate", () => {
   const c = { ...candidate(1500), pricingBasis: "RECEIVED_COST" };
   c.options[0].protectedCostKrw = 8500;

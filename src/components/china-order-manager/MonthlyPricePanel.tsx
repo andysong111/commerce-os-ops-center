@@ -8,7 +8,7 @@ import { INTERNAL_PRICE_GROUP_MALLS } from "@/lib/internalChinaPriceGroupPolicy"
 type Transmission = { token: string; fingerprint: string; claimedAt: string; batchId?: string; result?: string };
 type Item = { id: string; goodsKey: string; state: string; candidate: MonthlyPriceCandidate; plan: MonthlyPricePlan | null; writeIndex: number; errorCode: string | null; transmission: Transmission | null };
 type Snapshot = { run: { id: string; month: string; policy: string; warnings: string[] } | null; items: Item[] };
-type BridgeReply = { ok: boolean; error?: string; version?: string; observation?: unknown; report?: Record<string, unknown> };
+type BridgeReply = { ok: boolean; error?: string; version?: string; observation?: unknown; report?: Record<string, unknown>; loginState?: "READY" | "WAITING" | "CLOSED" };
 const endpoint = "/api/china-order-manager/monthly-price";
 const mallNames = new Map(Object.values(INTERNAL_PRICE_GROUP_MALLS).flat().map(mall => [mall.mallKey, mall.mallName]));
 function deferredMarketResult(item: Item) {
@@ -18,6 +18,10 @@ function deferredMarketResult(item: Item) {
 }
 const STATE: Record<string, string> = { QUEUED: "대기", PREPARED: "예상 변경안 준비됨", WRITING: "반영 결과 확인 필요", VERIFY_PENDING: "가격 재조회 중", VERIFIED: "샵플링 반영 확인", RESENDING: "쇼핑몰 수정전송 중", TRANSMITTED: "전송 종료 · 마켓 확인 대기", HELD: "현재가 유지", BLOCKED: "변경 제외 · 확인 필요", UNCERTAIN: "불확실 · 재전송 차단" };
 function describe(code: string) {
+  if (code === "MONTHLY_PRICE_LOGIN_WINDOW_CLOSED") return "샵플링 전용 창이 닫혔습니다. 예상 가격 계산 버튼으로 다시 열 수 있습니다.";
+  if (code === "MONTHLY_PRICE_LOGIN_WAIT_TIMEOUT") return "전용 창에서 로그인 완료를 확인하지 못했습니다. 로그인 후 예상 가격 계산을 이어가세요.";
+  if (code === "MONTHLY_PRICE_PRICE_TABLE_MISSING") return "해당 샵플링 상품의 쇼핑몰별 가격표를 읽지 못했습니다. 상품번호와 가격 설정 화면을 확인해 주세요.";
+  if (code === "MONTHLY_PRICE_EXTENSION_UPDATE_REQUIRED") return `아래 A21 확장프로그램 ${MONTHLY_PRICE_EXTENSION_VERSION}으로 업데이트한 뒤 이 화면을 새로고침해 주세요.`;
   if (code === "MONTHLY_PRICE_GROUP_REQUIRED_FOR_DECREASE") return "판매가를 낮추려면 이 상품의 도매·소매 가격그룹을 확인하세요.";
   if (code === "MONTHLY_PRICE_ONSALE_REQUIRED") return "이번 차시 B코드의 판매중 전송과 샵플링 판매중 상태를 확인한 후 가격을 반영하세요.";
   if (/EXTENSION|HISTORY_MISSING/.test(code)) return `A21 확장프로그램 ${MONTHLY_PRICE_EXTENSION_VERSION} 설치·새로고침이 필요하거나 이전 전송기록을 확인해야 합니다.`;
@@ -122,9 +126,24 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
     running.current = true; setBusy(true); setError(""); setProgress("");
     const current = generation.current;
     const active = () => running.current && generation.current === current;
+    async function waitForLogin(expired = false) {
+      setProgress("샵플링 전용 창에서 로그인해 주세요. 로그인이 확인되면 남은 상품의 예상가를 자동으로 계산합니다.");
+      await monthlyPriceBridge("LOGIN_OPEN", { expired }, 15000);
+      const deadline = Date.now() + 5 * 60_000;
+      while (active() && Date.now() < deadline) {
+        const { loginState } = await monthlyPriceBridge("LOGIN_STATUS", {}, 10000);
+        if (!active()) return false;
+        if (loginState === "READY") return true;
+        if (loginState === "CLOSED") throw new Error("MONTHLY_PRICE_LOGIN_WINDOW_CLOSED");
+        if (loginState !== "WAITING") throw new Error("MONTHLY_PRICE_LOGIN_WINDOW_REQUIRED");
+        await new Promise(resolve => window.setTimeout(resolve, 1500));
+      }
+      if (active()) throw new Error("MONTHLY_PRICE_LOGIN_WAIT_TIMEOUT");
+      return false;
+    }
     try {
       await bridgeReady();
-      if (!active()) return;
+      if (!active() || !await waitForLogin() || !active()) return;
       setProgress("입고 원장·실제 원가·현재 판매가를 읽어 예상 변경안을 계산합니다. 아직 가격은 변경하지 않습니다.");
       const data = await api({ action: "start", month }) as Snapshot;
       if (!active()) return;
@@ -137,7 +156,15 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
         let item = initial;
         setProgress(`예상가 계산 · ${item.candidate.productName} · ${item.goodsKey}`);
         try {
-          const observation = (await monthlyPriceBridge("READ", { goodsKey: item.goodsKey })).observation;
+          const read = () => monthlyPriceBridge("READ", { goodsKey: item.goodsKey });
+          let reply: BridgeReply;
+          try { reply = await read(); } catch (cause) {
+            if (!(cause instanceof Error) || cause.message !== "MONTHLY_PRICE_SHOPLING_LOGIN_REQUIRED") throw cause;
+            if (!active() || !await waitForLogin(true) || !active()) return;
+            reply = await read();
+          }
+          if (!active()) return;
+          const observation = reply.observation;
           if (!active()) break;
           const result = await api({ action: "prepare", itemId: item.id, runId, observation });
           item = { ...item, ...result.item };
@@ -147,8 +174,9 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
           if (generation.current === current) {
             setError(code);
             setProgress(`${item.goodsKey} · ${describe(code)}`);
+            await refreshRun(runId).catch(() => {});
           }
-          break;
+          return;
         }
       }
       if (active()) {
@@ -621,7 +649,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
     ) : (
       <>
         <button type="button" onClick={() => void preparePreview()} disabled={!ready || busy || (snapshot.run !== null && queuedCount === 0)} className="mt-3 w-full rounded-lg bg-cyan-300 px-3 py-3 text-sm font-black text-slate-950 disabled:cursor-not-allowed disabled:opacity-40">
-          {busy ? "예상 가격 계산 중…" : snapshot.run && queuedCount > 0 ? `예상 가격 계산 계속 (${queuedCount}상품)` : snapshot.run ? "예상 변경안 계산 완료" : "예상 가격 확인"}
+          {busy ? "예상 가격 계산 중…" : snapshot.run && queuedCount === 0 ? "예상 변경안 계산 완료" : snapshot.run ? `샵플링 전용 창 열고 예상 가격 계산 계속 (${queuedCount}상품)` : "샵플링 전용 창 열고 예상 가격 확인"}
         </button>
         {preparedCount > 0 && (
           <button type="button" onClick={() => void applyChanges(false)} disabled={!ready || busy || queuedCount > 0} className="mt-2 w-full rounded-lg bg-emerald-400 px-3 py-3 text-sm font-black text-slate-950 disabled:cursor-not-allowed disabled:opacity-40">

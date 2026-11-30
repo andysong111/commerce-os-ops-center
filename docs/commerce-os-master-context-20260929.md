@@ -299,6 +299,10 @@ If a transmission response is lost, a popup disappears, or the write acknowledgm
 
 This protects against double writes.
 
+### Step 6 price preview login (2026-12-01)
+
+The Shopling price URL on a.shopling.co.kr redirects to kt.shopling.co.kr. A21 v0.5.21 recognizes both exact HTTPS origins and still binds price evidence to the requested GOODSKEY. Preview opens a dedicated Shopling window in the same Chrome profile, waits for its authenticated dashboard, then continues queued goods. Closing the window during login leaves the queue pending. Actual price changes require the separate apply action.
+
 ### 6.6 A21 search-result timing incident (2026-09-30)
 
 - Production recovery for the 2026-09 monthly cycle read 12 review-held GOODSKEY and identified 7 proven price mismatches for a scoped resend.

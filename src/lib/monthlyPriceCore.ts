@@ -200,12 +200,14 @@ export function monthlyCostsFromEvidence(input: {
 export function monthlyProtectedCosts(current: MonthlyCost[], history: MonthlyCost[]) {
   return new Map(current.map((cost) => [cost.barcode, Math.max(cost.unitCostKrw, ...history.filter((row) => row.barcode === cost.barcode && ["CONFIRMED_RECEIPT_AND_CLOSED_COST", "CONFIRMED_PHYSICAL_AND_ORDER_COST"].includes(row.provenance)).map((row) => row.unitCostKrw))]));
 }
+const pricePageOrigins = new Set(["https://kt.shopling.co.kr", "https://a.shopling.co.kr"]);
+
 export function monthlyValidateObservation(value: unknown, goodsKey: string, now = Date.now()): MonthlyObservation {
   const input = monthlyRecord(value);
   const time = Number(input.observedAt);
   let url: URL;
   try { url = new URL(String(input.pageUrl)); } catch { throw new Error("MONTHLY_PRICE_BROWSER_IDENTITY_INVALID"); }
-  if (input.goodsKey !== goodsKey || url.origin !== "https://a.shopling.co.kr" || url.pathname !== "/prod/prodShopInfo.phtml" || url.searchParams.get("mode") !== "price_chg" || url.searchParams.get("prod_id") !== goodsKey || !Number.isFinite(time) || time > now + 5000 || now - time > 30_000) throw new Error("MONTHLY_PRICE_BROWSER_EVIDENCE_STALE");
+  if (input.goodsKey !== goodsKey || !pricePageOrigins.has(url.origin) || url.pathname !== "/prod/prodShopInfo.phtml" || url.searchParams.get("mode") !== "price_chg" || url.searchParams.get("prod_id") !== goodsKey || !Number.isFinite(time) || time > now + 5000 || now - time > 30_000) throw new Error("MONTHLY_PRICE_BROWSER_EVIDENCE_STALE");
   if (!Array.isArray(input.rows) || !input.rows.length || input.rows.length > 100) throw new Error("MONTHLY_PRICE_BROWSER_ROWS_REQUIRED");
   const rows = input.rows.map((raw) => {
     const row = monthlyRecord(raw), mallKey = String(row.mallKey ?? ""), source = String(row.source ?? "");
@@ -223,7 +225,7 @@ export function monthlyValidateObservation(value: unknown, goodsKey: string, now
     try { marketUrl = new URL(String(input.marketPageUrl)); } catch { throw new Error("MONTHLY_PRICE_MARKET_BROWSER_IDENTITY_INVALID"); }
     if (
       input.marketEvidence !== "REGISTERED_SHOP_TABLE" ||
-      marketUrl.origin !== "https://a.shopling.co.kr" ||
+      !pricePageOrigins.has(marketUrl.origin) ||
       marketUrl.href === url.href ||
       (
         marketUrl.pathname === "/prod/prodShopInfo.phtml" &&

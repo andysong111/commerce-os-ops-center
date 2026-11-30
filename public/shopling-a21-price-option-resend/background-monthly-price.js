@@ -4,7 +4,9 @@ importScripts("background-v044.js", "monthly-price-dom.js");
 
 (() => {
   const ORIGIN = "https://commerce-os-ops-center.vercel.app";
-  const SHOPLING_SOURCE_URL = "https://a.shopling.co.kr/main.phtml";
+  const SHOPLING_HOME = "https://kt.shopling.co.kr";
+  const SHOPLING_SOURCE_URL = SHOPLING_HOME + "/main.phtml";
+  const shoplingTabFilter = { url: ["https://kt.shopling.co.kr/*", "https://a.shopling.co.kr/*"] };
   const HISTORY = "commerceOsMonthlyPriceTransmissionHistoryV1";
   const BATCH_HISTORY = "commerceOsMonthlyPriceBatchHistoryV054";
   const MAX_MONTHLY_PARALLEL = 4;
@@ -517,14 +519,66 @@ importScripts("background-v044.js", "monthly-price-dom.js");
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "local" && (changes.commerceOsShoplingA21PriceOptionResendV020?.newValue?.monthlyToken || changes.commerceOsShoplingA21PriceOptionResendV020?.newValue?.monthlyBatchId)) void remember(changes.commerceOsShoplingA21PriceOptionResendV020.newValue);
   });
-  async function readPriceSettings(goodsKey) {
+  async function hasShoplingDashboard(tabId) {
+    const frames = await chrome.scripting.executeScript({
+      target: { tabId, allFrames: true },
+      func: () => ["https://kt.shopling.co.kr", "https://a.shopling.co.kr"].includes(location.origin)
+        && !document.querySelector('input[type="password"]')
+        && [...document.querySelectorAll("a,button")].some(el => el.getClientRects().length > 0
+          && (el.textContent.trim() === "로그아웃" || /logout/i.test(el.getAttribute("href") || ""))),
+    }).catch(() => []);
+    return frames.some(frame => frame.result === true);
+  }
+
+  const openingLogin = new Map();
+  async function loginWindow(sender, open, expired = false) {
+    if (!Number.isInteger(sender.tab?.id)) throw new Error("MONTHLY_PRICE_LOGIN_WINDOW_REQUIRED");
+    const key = "monthlyPriceLogin:" + sender.tab.id;
+    if (openingLogin.has(key)) return openingLogin.get(key);
+    async function resolveWindow() {
+      const saved = (await chrome.storage.session.get(key))[key];
+      const tab = saved && await chrome.tabs.get(saved.tabId).catch(() => null);
+      const owned = tab && tab.windowId === saved.windowId && isShoplingNavigationUrl(tab.pendingUrl || tab.url);
+      if (!open) {
+        if (!owned) return "CLOSED";
+        if (tab.status !== "complete") return "WAITING";
+        return await hasShoplingDashboard(tab.id) ? "READY" : "WAITING";
+      }
+      if (owned) {
+        if (expired) await chrome.tabs.update(tab.id, { url: SHOPLING_HOME + "/login.phtml" });
+        await chrome.windows.update(tab.windowId, { focused: true });
+      } else {
+        const tabs = await chrome.tabs.query(shoplingTabFilter);
+        let authenticated = false;
+        for (const candidate of tabs) {
+          if (!expired && /^https:\/\/(?:a|kt)\.shopling\.co\.kr\/(?:main\.phtml)?(?:[?#].*)?$/.test(candidate.url || "")
+            && await hasShoplingDashboard(candidate.id)) { authenticated = true; break; }
+        }
+        const win = await chrome.windows.create({ url: SHOPLING_HOME + (authenticated ? "/" : "/login.phtml"), type: "popup", focused: true, width: 1050, height: 780 });
+        const tabId = win?.tabs?.[0]?.id;
+        if (!Number.isInteger(tabId)) throw new Error("MONTHLY_PRICE_LOGIN_WINDOW_REQUIRED");
+        await chrome.storage.session.set({ [key]: { windowId: win.id, tabId } });
+      }
+      return "WAITING";
+    }
+    if (!open) return resolveWindow();
+    const pending = resolveWindow();
+    openingLogin.set(key, pending);
+    try { return await pending; } finally { openingLogin.delete(key); }
+  }
+
+  async function readPriceSettings(goodsKey, windowId) {
     if (!/^\d{5,9}$/.test(goodsKey)) throw new Error("MONTHLY_PRICE_GOODSKEY_INVALID");
-    const url = `https://a.shopling.co.kr/prod/prodShopInfo.phtml?mode=price_chg&prod_id=${goodsKey}`;
-    const tab = await chrome.tabs.create({ url, active: false });
+    const url = `${SHOPLING_HOME}/prod/prodShopInfo.phtml?mode=price_chg&prod_id=${goodsKey}`;
+    const tab = await chrome.tabs.create({ url, active: false, ...(Number.isInteger(windowId) && { windowId }) });
     let signature = "", previous = null;
     try {
       for (let attempt = 0; attempt < 35; attempt += 1) {
         await sleep(650);
+        const current = await chrome.tabs.get(tab.id);
+        if (/^https:\/\/(?:a|kt)\.shopling\.co\.kr\/login\.phtml(?:[?#]|$)/.test(current.url || "")) {
+          throw new Error("MONTHLY_PRICE_SHOPLING_LOGIN_REQUIRED");
+        }
         const results = await chrome.scripting.executeScript({
           target: { tabId: tab.id },
           func: collectMonthlyPricePage,
@@ -537,7 +591,7 @@ importScripts("background-v044.js", "monthly-price-dom.js");
         signature = next;
         previous = value;
       }
-      throw new Error("MONTHLY_PRICE_SHOPLING_LOGIN_OR_DOM_REQUIRED");
+      throw new Error("MONTHLY_PRICE_PRICE_TABLE_MISSING");
     } finally {
       if (Number.isInteger(tab?.id)) await chrome.tabs.remove(tab.id).catch(() => null);
     }
@@ -548,7 +602,7 @@ importScripts("background-v044.js", "monthly-price-dom.js");
     const beforeTabs = await chrome.tabs.query({}).catch(() => []);
     const preexisting = new Set(beforeTabs.map((tab) => tab.id).filter(Number.isInteger));
     const root = await chrome.tabs.create({
-      url: `https://a.shopling.co.kr/main.phtml?commerce_os_monthly_market_read=1&commerce_os_monthly_market_goods=${goodsKey}`,
+      url: `${SHOPLING_HOME}/main.phtml?commerce_os_monthly_market_read=1&commerce_os_monthly_market_goods=${goodsKey}`,
       active: false,
     });
     if (!Number.isInteger(root?.id)) throw new Error("MONTHLY_PRICE_REGISTERED_MALL_TAB_REQUIRED");
@@ -568,7 +622,7 @@ importScripts("background-v044.js", "monthly-price-dom.js");
         if (Number.isInteger(tab.openerTabId) && owned.has(tab.openerTabId)) owned.add(tab.id);
       }
       const candidates = tabs
-        .filter((tab) => Number.isInteger(tab.id) && owned.has(tab.id) && String(tab.url || "").startsWith("https://a.shopling.co.kr/"))
+        .filter((tab) => Number.isInteger(tab.id) && owned.has(tab.id) && isShoplingNavigationUrl(tab.url))
         .sort((a, b) => Number(b.id) - Number(a.id));
       const child = candidates.find((tab) => tab.id !== root.id);
       if (Number.isInteger(child?.id)) activeTabId = child.id;
@@ -696,10 +750,10 @@ importScripts("background-v044.js", "monthly-price-dom.js");
       }
     }
   }
-  async function readPrices(goodsKey, includeRegisteredMarket = false) {
-    if (!includeRegisteredMarket) return readPriceSettings(goodsKey);
+  async function readPrices(goodsKey, includeRegisteredMarket = false, windowId) {
+    if (!includeRegisteredMarket) return readPriceSettings(goodsKey, windowId);
     const market = await readRegisteredMarketPrices(goodsKey);
-    const price = await readPriceSettings(goodsKey);
+    const price = await readPriceSettings(goodsKey, windowId);
     return { ...price, ...market, goodsKey };
   }
 
@@ -747,12 +801,12 @@ importScripts("background-v044.js", "monthly-price-dom.js");
       if (current?.state === "RUNNING") throw new Error("MONTHLY_PRICE_EXTENSION_BUSY");
       const items = await canonicalBatch(payload);
       if (payload.newClaim !== true) throw new Error("MONTHLY_PRICE_BATCH_HISTORY_MISSING");
-      const tabs = await chrome.tabs.query({ url: "https://a.shopling.co.kr/*" });
-      const source = tabs.find((tab) => /shopling\.co\.kr\//.test(tab.url || "") && !/goods_mallMdfy_trsmt|prodShopInfo/.test(tab.url || ""));
+      const tabs = await chrome.tabs.query(shoplingTabFilter);
+      const source = tabs.find((tab) => /shopling\.co\.kr\//.test(tab.url || "") && !/(?:goods_mallMdfy_trsmt|prodShopInfo|\/login\.phtml)/i.test(tab.url || ""));
       const sourceUrl = source?.url || SHOPLING_SOURCE_URL;
       if (current?.monthlyToken || current?.monthlyBatchId) await remember(current);
       const state = {
-        version: "0.5.20",
+        version: "0.5.21",
         runId: `monthly-batch-${payload.batchId}`,
         monthlyBatchId: payload.batchId,
         monthlyItems: items,
@@ -808,12 +862,12 @@ importScripts("background-v044.js", "monthly-price-dom.js");
       if (history[payload.token]) return history[payload.token];
       if (payload.newClaim !== true) throw new Error("MONTHLY_PRICE_TRANSMISSION_HISTORY_MISSING");
       if (current?.state === "RUNNING") throw new Error("MONTHLY_PRICE_EXTENSION_BUSY");
-      const tabs = await chrome.tabs.query({ url: "https://a.shopling.co.kr/*" });
-      const source = tabs.find((tab) => /shopling\.co\.kr\//.test(tab.url || "") && !/goods_mallMdfy_trsmt|prodShopInfo/.test(tab.url || ""));
+      const tabs = await chrome.tabs.query(shoplingTabFilter);
+      const source = tabs.find((tab) => /shopling\.co\.kr\//.test(tab.url || "") && !/(?:goods_mallMdfy_trsmt|prodShopInfo|\/login\.phtml)/i.test(tab.url || ""));
       const sourceUrl = source?.url || SHOPLING_SOURCE_URL;
       if (current?.monthlyToken) await remember(current);
       const batches = buildBatches([{ goodsKey: item.goodsKey }]);
-      const state = { version: "0.5.20", runId: `monthly-${payload.token}`, monthlyToken: payload.token, monthlyGoodsKey: item.goodsKey,
+      const state = { version: "0.5.21", runId: `monthly-${payload.token}`, monthlyToken: payload.token, monthlyGoodsKey: item.goodsKey,
         monthlyNeedsSellingStatus: item.plan.saleStatusTransition?.target === "B",
         monthlyRestoreSoldOut: item.plan.saleStatusTransition?.restoreAfterTransmission === true,
         state: "RUNNING", testMode: false, fingerprint: payload.fingerprint, goodsKeyCount: 1, fullGoodsKeyCount: 1,
@@ -838,9 +892,12 @@ importScripts("background-v044.js", "monthly-price-dom.js");
     void (async () => {
       try {
         const payload = message.payload || {};
-        if (message.type === "MONTHLY_PRICE_PING") return sendResponse({ ok: true, version: "0.5.20" });
-        if (message.type === "MONTHLY_PRICE_READ") return sendResponse({ ok: true, observation: await readPrices(String(payload.goodsKey || ""), false) });
-        if (message.type === "MONTHLY_PRICE_MARKET_READ") return sendResponse({ ok: true, observation: await readPrices(String(payload.goodsKey || ""), true) });
+        if (message.type === "MONTHLY_PRICE_PING") return sendResponse({ ok: true, version: "0.5.21" });
+        if (message.type === "MONTHLY_PRICE_LOGIN_OPEN" || message.type === "MONTHLY_PRICE_LOGIN_STATUS") {
+          return sendResponse({ ok: true, loginState: await loginWindow(sender, message.type === "MONTHLY_PRICE_LOGIN_OPEN", payload.expired === true) });
+        }
+        if (message.type === "MONTHLY_PRICE_READ") return sendResponse({ ok: true, observation: await readPrices(String(payload.goodsKey || ""), false, sender.tab?.windowId) });
+        if (message.type === "MONTHLY_PRICE_MARKET_READ") return sendResponse({ ok: true, observation: await readPrices(String(payload.goodsKey || ""), true, sender.tab?.windowId) });
         if (message.type === "MONTHLY_PRICE_START") return sendResponse({ ok: true, report: await startMonthly(payload) });
         if (message.type === "MONTHLY_PRICE_STATUS") return sendResponse({ ok: true, report: await status(payload) });
         if (message.type === "MONTHLY_PRICE_BATCH_START") return sendResponse({ ok: true, report: await startMonthlyBatch(payload) });
