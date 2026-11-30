@@ -127,7 +127,7 @@ export async function loadMonthlyPriceSources(monthInput: unknown, selectedDraft
     if (owners.some(({ product }) => !scopeSet.has(product.barcode))) reason = "MONTHLY_PRICE_SHARED_GOODSKEY_OUTSIDE_MONTH";
     else if (owners.some(({ product }) => !costsByCode.has(product.barcode))) reason = "MONTHLY_PRICE_CONFIRMED_COST_REQUIRED";
     else if (owners.some(({ listing }) => !Number.isSafeInteger(Number(listing.unitsPerOrder)) || Number(listing.unitsPerOrder) < 1)) reason = "MONTHLY_PRICE_UNITS_PER_ORDER_REQUIRED";
-    return { goodsKey, productName: owners[0]?.product.productName || goodsKey, productGroup: groups.get(goodsKey) ?? "",
+    return { ...(selectedDraft && { pricingBasis: "RECEIVED_COST" as const }), goodsKey, productName: owners[0]?.product.productName || goodsKey, productGroup: groups.get(goodsKey) ?? "",
       inventoryCostBasis: reason === "MONTHLY_PRICE_CONFIRMED_COST_REQUIRED" ? "UNKNOWN_COST" : "LEGACY_MIXED_UNRESOLVED",
       options: owners.map(({ product, listing }) => ({ barcode: product.barcode, optionId: String(listing.optionId ?? ""), productName: product.productName || product.barcode, unitsPerOrder: Number(listing.unitsPerOrder), currentCostKrw: costsByCode.get(product.barcode)?.unitCostKrw ?? 0, protectedCostKrw: protectedCosts.get(product.barcode) ?? 0 })), reason };
   });

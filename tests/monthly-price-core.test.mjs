@@ -4,6 +4,28 @@ import { fixture, candidate, live, observation } from './monthly-price-fixtures.
 import { monthlyCostsFromEvidence, monthlyProtectedCosts, monthlyValidateObservation, monthlyMoney, monthlyMonth, buildMonthlyPricePlan, assertMonthlyWritePreimage, verifyMonthlyPricePlan, monthlyLiveProduct, resolveMonthlyPriceGroup, reviewMonthlyLinkedMarketPrices } from '../src/lib/monthlyPriceCore.ts';
 import { fixture as settlementFixture } from "./monthly-price-fixtures.mjs";
 
+test("received cost sets both lower and higher option prices and preserves the wholesale rate", () => {
+  const c = { ...candidate(1500), pricingBasis: "RECEIVED_COST" };
+  c.options[0].protectedCostKrw = 8500;
+  c.options.push({barcode:"ABC1-2",optionId:"12",unitsPerOrder:2,currentCostKrw:2000,protectedCostKrw:9000});
+  const rows = [
+    {...live(8000)[0],optionName:"색상:화이트"},
+    {...live(8000,1000)[0],optId:"12",optPtnOptCd:"ABC1-2",optBarcode:"123456789013",optionName:"색상:블랙"},
+  ];
+  const plan = buildMonthlyPricePlan(c,rows,observation(8250));
+  const [base,mall] = plan.targets;
+  assert.deepEqual(base.options.map(o => o.targetFinalSellPrice),[3900,10400]);
+  assert.equal(mall.target.sellPrice,3900);
+  assert.equal(plan.pricingBasis,"RECEIVED_COST");
+  assert.equal(plan.writes.length,3);
+  assert.throws(() => buildMonthlyPricePlan(c,rows,observation(8250),{groupResolution:"PRICE_RATIO"}),/GROUP_REQUIRED_FOR_DECREASE/);
+  assert.equal(assertMonthlyWritePreimage(plan.writes[0],base.before,[],true),"WRITE");
+  assert.throws(() => assertMonthlyWritePreimage(plan.writes[0],{...base.before,sellPrice:8100},[],true),/CURRENT_PRICE_CHANGED/);
+  assert.equal(assertMonthlyWritePreimage(plan.writes[1],mall.target,[],true),"ALREADY_APPLIED");
+  const afterRows = rows.map((r,i) => ({...r,sale_price:"3900",optAmt:String(i ? 6500 : 0)}));
+  assert.equal(verifyMonthlyPricePlan(plan,c,afterRows,observation(3900)),true);
+});
+
 test("verified 1688 settlement sends the same fee-inclusive landed cost to price review", () => {
   const { draft, close, receiptRows } = settlementFixture();
   draft.lines[0].domesticChinaFreightCny = -2;

@@ -97,6 +97,7 @@ export async function monthlyPriceItemAction(payload: Record<string, unknown>) {
       if (item.state === "WRITING" || item.state === "UNCERTAIN") return response(item);
       if (item.state !== "PREPARED" || !item.plan || item.plan.policy !== MONTHLY_PRICE_POLICY) return response(item);
       const write = item.plan.writes[item.write_index];
+      const allowDecrease = Boolean(run.source_snapshot.draftId) && item.candidate.pricingBasis === "RECEIVED_COST" && item.plan.pricingBasis === "RECEIVED_COST";
       if (!write) { item.state = "VERIFY_PENDING"; return response(item); }
       if (run.source_snapshot.draftId) {
         await assertReceivedOptionsTransmitted(run.source_snapshot.draftId, item.candidate.options.map(o => o.barcode));
@@ -126,7 +127,7 @@ export async function monthlyPriceItemAction(payload: Record<string, unknown>) {
         const liveProduct = monthlyLiveProduct(item.candidate, live);
         if (write.kind !== "OPTION_PRICE") assertMonthlyPendingOptionPreimage(item.plan, liveProduct.options);
         const current = write.mallKey ? monthlyMallPrices(observed, write.mallKey) : liveProduct.prices;
-        if (assertMonthlyWritePreimage(write, current, write.mallKey ? [] : liveProduct.options) === "ALREADY_APPLIED") {
+        if (assertMonthlyWritePreimage(write, current, write.mallKey ? [] : liveProduct.options, allowDecrease) === "ALREADY_APPLIED") {
           await auditMonthlyPrice(item, "WRITE_ALREADY_MATCHES", { writeIndex: item.write_index, current });
         } else {
           item.state = "WRITING";
@@ -134,7 +135,7 @@ export async function monthlyPriceItemAction(payload: Record<string, unknown>) {
           await saveMonthlyPriceItem(item);
           await auditMonthlyPrice(item, "WRITE_INTENT", { writeIndex: item.write_index, fingerprint: item.plan.fingerprint, write });
           dispatched = true;
-          await writeMonthlyShoplingPrice(item.goods_key, write);
+          await writeMonthlyShoplingPrice(item.goods_key, write, allowDecrease);
           await auditMonthlyPrice(item, "WRITE_ACK", { writeIndex: item.write_index });
         }
         item.write_index += 1;

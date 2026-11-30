@@ -237,6 +237,12 @@ test('base-only write preserves option structure entirely, and option writes nev
   const simple=loadModule('../src/lib/shopling/simpleXml.ts',{});
   const shop=loadModule('../src/lib/monthlyPriceShopling.ts',{'@/lib/shopling/shoplingReadClient':{},'@/lib/shopling/shoplingCurrentPriceResolver':{},'@/lib/shopling/shoplingTlsTransport':{},'@/lib/shopling/simpleXml':simple,'@/lib/monthlyPriceCore':core});
   const p=core.buildMonthlyPricePlan(candidate(),live(),observation()), w=p.writes[0];
+  const lower=core.buildMonthlyPricePlan({...candidate(),pricingBasis:"RECEIVED_COST"},live(8000),observation(8250));
+  for(const write of lower.writes){
+    assert.throws(()=>shop.buildMonthlyPriceWriteXml(goodsKey,write,{loginId:"test",companyId:"test",authKey:"test"}),/POLICY_VIOLATION/);
+    const xml=shop.buildMonthlyPriceWriteXml(goodsKey,write,{loginId:"test",companyId:"test",authKey:"test"},true);
+    assert.match(xml,/<sale_price>3900<\/sale_price>/);
+  }
   const xml=shop.buildMonthlyPriceWriteXml(goodsKey,w,{loginId:'TEST',companyId:'TEST',authKey:'TEST'});
   assert.match(xml,/<org_price>321<\/org_price>/);assert.match(xml,/<list_price>6543<\/list_price>/);
   assert.doesNotMatch(xml,/<options>/);assert.doesNotMatch(xml,/optQty|optVrtlQty|stock|quantity|margin_rate/);

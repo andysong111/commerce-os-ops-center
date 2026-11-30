@@ -9,8 +9,9 @@ type Item = { id: string; goodsKey: string; state: string; candidate: MonthlyPri
 type Snapshot = { run: { id: string; month: string; policy: string; warnings: string[] } | null; items: Item[] };
 type BridgeReply = { ok: boolean; error?: string; version?: string; observation?: unknown; report?: Record<string, unknown> };
 const endpoint = "/api/china-order-manager/monthly-price";
-const STATE: Record<string, string> = { QUEUED: "대기", PREPARED: "예상 변경안 준비됨", WRITING: "반영 결과 확인 필요", VERIFY_PENDING: "가격 재조회 중", VERIFIED: "샵플링 반영 확인", RESENDING: "쇼핑몰 수정전송 중", TRANSMITTED: "전송 종료 · 마켓 확인 대기", HELD: "현재가 유지 · 인하 보호", BLOCKED: "변경 제외 · 확인 필요", UNCERTAIN: "불확실 · 재전송 차단" };
+const STATE: Record<string, string> = { QUEUED: "대기", PREPARED: "예상 변경안 준비됨", WRITING: "반영 결과 확인 필요", VERIFY_PENDING: "가격 재조회 중", VERIFIED: "샵플링 반영 확인", RESENDING: "쇼핑몰 수정전송 중", TRANSMITTED: "전송 종료 · 마켓 확인 대기", HELD: "현재가 유지", BLOCKED: "변경 제외 · 확인 필요", UNCERTAIN: "불확실 · 재전송 차단" };
 function describe(code: string) {
+  if (code === "MONTHLY_PRICE_GROUP_REQUIRED_FOR_DECREASE") return "판매가를 낮추려면 이 상품의 도매·소매 가격그룹을 확인하세요.";
   if (code === "MONTHLY_PRICE_ONSALE_REQUIRED") return "이번 차시 B코드의 판매중 전송과 샵플링 판매중 상태를 확인한 후 가격을 반영하세요.";
   if (/EXTENSION|HISTORY_MISSING/.test(code)) return `A21 확장프로그램 ${MONTHLY_PRICE_EXTENSION_VERSION} 설치·새로고침이 필요하거나 이전 전송기록을 확인해야 합니다.`;
   if (/SOURCE_CHANGED|CLOSED_DRAFT_CHANGED/.test(code)) return "입고·원가 근거가 실행 시작 후 변경되었습니다. 이전 변경 결과를 확인한 뒤 새 기준으로 진행해야 합니다.";
@@ -561,10 +562,12 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
       const candidateByCode = new Map(item.candidate.options.map((option) => [option.barcode, option]));
       return base.options.map((option) => {
         const candidate = candidateByCode.get(option.barcode);
-        const changed = option.targetFinalSellPrice > option.beforeFinalSellPrice;
+        const changed = option.targetFinalSellPrice !== option.beforeFinalSellPrice;
         const protectedCost = candidate?.protectedCostKrw ?? 0;
         const basis = changed
-          ? `보호원가 ${money(protectedCost)} · ${item.plan?.productGroup ?? item.candidate.productGroup} 기준`
+          ? item.plan?.pricingBasis === "RECEIVED_COST"
+            ? `입고원가 ${money(candidate?.currentCostKrw ?? 0)} · ${item.plan.productGroup} · ${option.targetFinalSellPrice < option.beforeFinalSellPrice ? "인하" : "인상"}`
+            : `보호원가 ${money(protectedCost)} · ${item.plan?.productGroup ?? item.candidate.productGroup} 기준`
           : option.policyTargetSellPrice < option.beforeFinalSellPrice
             ? `현재가 보호 · 기준가 ${money(option.policyTargetSellPrice)}`
             : "변경 필요 없음";
@@ -597,7 +600,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
   const blockedBCodeCount = bCodeRows.filter((row) => row.tone === "blocked").length;
   return <section id="monthly-price" className="rounded-xl border border-cyan-700 bg-slate-900 p-3" data-testid="monthly-price-panel">
     <div className="flex items-center gap-2"><span className="flex h-6 w-6 items-center justify-center rounded-full bg-cyan-400 text-xs font-black text-slate-950">6</span><h3 className="font-black text-white">입고 후 가격조정{children && " · 판매중 전송 · SEO 대량등록"}</h3></div>
-    <p className="mt-2 text-xs leading-5 text-slate-300">{month} {draftId ? "선택 차시의 입고상품" : "입고상품"}만 처리합니다. 구재고·혼재 원가는 현재가를 보호하고, 검증된 원가 기준 인상만 실행합니다. 재고수량·과거 원가는 변경하지 않습니다. 옵션별 최종 판매가는 각 B코드의 보호원가로 재계산하며 현재 최종가격보다 낮추지 않습니다.</p>
+    <p className="mt-2 text-xs leading-5 text-slate-300">{month} {draftId ? "선택 차시의 입고상품" : "입고상품"}만 처리합니다. {draftId && (!snapshot.run || snapshot.items.some(i => i.candidate.pricingBasis === "RECEIVED_COST")) ? "판매중 전송 후 확정 입고원가의 2배에 판매 단위와 마켓별 가격 정책을 적용합니다. 기존가보다 높으면 인상하고 낮으면 인하합니다." : "기존 차시의 저장된 가격 정책으로 계산합니다."}</p>
     {existingRunResume ? (
       <button type="button" onClick={() => void applyChanges(true)} disabled={!ready || busy} className="mt-3 w-full rounded-lg bg-amber-300 px-3 py-3 text-sm font-black text-slate-950 disabled:cursor-not-allowed disabled:opacity-40">
         {busy
@@ -633,7 +636,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
     {!ready && <p className="mt-2 text-xs text-amber-200">입고확정과 배송대행 실제비용 저장 후 실행할 수 있습니다. 실제 원가 근거는 실행 시 다시 검증합니다.</p>}
     {busy && <button type="button" onClick={() => { running.current = false; setProgress("다음 작업 중지 요청 · 이미 전송한 작업은 결과 확인이 필요합니다."); }} className="mt-2 text-xs underline text-slate-300">이후 작업 중지</button>}
     <div role="status" aria-live="polite" className="mt-3 text-xs leading-5 text-cyan-100">{progress}</div>
-    {snapshot.run && <p className="mt-2 text-xs leading-5 text-slate-300">대상 {snapshot.items.length} · 예상변경 준비 {preparedCount} · 대기 {queuedCount} · 샵플링 반영 확인 {count(["VERIFIED", "RESENDING", "TRANSMITTED"])} · 현재가 보호 {count(["HELD"])} · 확인 필요 {count(["BLOCKED", "UNCERTAIN", "WRITING"])} · 전송결과 확인 {transmissionReviewCount} · 재등록 필요 {relistRequiredCount} · 구형 중복 종료 {retiredLegacyCount} · 전송 종료 {count(["TRANSMITTED"])}</p>}
+    {snapshot.run && <p className="mt-2 text-xs leading-5 text-slate-300">대상 {snapshot.items.length} · 예상변경 준비 {preparedCount} · 대기 {queuedCount} · 샵플링 반영 확인 {count(["VERIFIED", "RESENDING", "TRANSMITTED"])} · 현재가 유지 {count(["HELD"])} · 확인 필요 {count(["BLOCKED", "UNCERTAIN", "WRITING"])} · 전송결과 확인 {transmissionReviewCount} · 재등록 필요 {relistRequiredCount} · 구형 중복 종료 {retiredLegacyCount} · 전송 종료 {count(["TRANSMITTED"])}</p>}
     {bCodeRows.length > 0 && (
       <div className="mt-3 rounded-lg border border-cyan-800 bg-slate-950/70 p-2 text-xs text-slate-200" data-testid="monthly-price-preview">
         <div className="flex flex-wrap items-center gap-2 font-bold">
@@ -671,7 +674,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
     {error && <div role="alert" className="mt-3 rounded-lg border border-amber-700 bg-amber-950 p-2 text-xs text-amber-100">{describe(error)}<code className="mt-1 block break-all text-[10px]">{error}</code></div>}
     <a href="/api/shopling-a21-price-option-resend/download" className="mt-3 inline-block text-xs text-cyan-200 underline">A21 확장프로그램 {MONTHLY_PRICE_EXTENSION_VERSION} 받기</a>
     {snapshot.run?.warnings?.length ? <details className="mt-2 text-xs text-amber-200"><summary>원가 근거 확인 필요 ({snapshot.run.warnings.length})</summary>{snapshot.run.warnings.map((warning) => <p className="mt-1 break-all" key={warning}>{warning}</p>)}</details> : null}
-    {snapshot.items.length > 0 && <details className="mt-3 text-xs"><summary className="cursor-pointer font-bold text-slate-200">상품별 결과·제외 사유</summary><div className="mt-2 max-h-80 space-y-2 overflow-auto">{snapshot.items.map((item) => <div key={item.id} className="rounded border border-slate-700 p-2"><b>{item.goodsKey} · {item.candidate.productName}</b><p>{item.transmission?.result === "LEGACY_RELIST_RETIRED_AFTER_DELETION" ? "구형 중복 종료 · Shopling 삭제 확인" : STATE[item.state] || item.state}</p>{item.errorCode && <><p className="text-amber-200">{describe(item.errorCode)}</p><code className="break-all text-[10px] text-slate-400">{item.errorCode}</code></>}{item.errorCode === "MONTHLY_PRICE_RELIST_REQUIRED" && (retireConfirmId === item.id ? <div className="mt-2 rounded border border-amber-600 bg-amber-950/70 p-2 text-amber-100"><p>이 상품은 다시 등록하지 않습니다. Shopling API 조회 0건 또는 삭제상태 Z가 확인될 때만 구형 중복상품으로 종료됩니다.</p><div className="mt-2 flex gap-2"><button type="button" onClick={() => void retireDeletedRelist(item)} disabled={busy} className="rounded bg-amber-300 px-2 py-1 font-black text-slate-950 disabled:opacity-40">삭제 확인 · 재등록 안 함</button><button type="button" onClick={() => setRetireConfirmId("")} disabled={busy} className="rounded border border-slate-500 px-2 py-1 text-slate-200 disabled:opacity-40">취소</button></div></div> : <button type="button" onClick={() => setRetireConfirmId(item.id)} disabled={busy} className="mt-2 rounded border border-amber-500 px-2 py-1 font-bold text-amber-200 disabled:opacity-40">구형 중복 종료 검토</button>)}{item.plan && <p className="text-slate-400">가격 변경 {item.plan.writes.length}행 · 옵션 변경 {item.plan.optionChangeCount}개 · 인하 보호 {item.plan.protectedDecreaseCount}행</p>}</div>)}</div></details>}
+    {snapshot.items.length > 0 && <details className="mt-3 text-xs"><summary className="cursor-pointer font-bold text-slate-200">상품별 결과·제외 사유</summary><div className="mt-2 max-h-80 space-y-2 overflow-auto">{snapshot.items.map((item) => <div key={item.id} className="rounded border border-slate-700 p-2"><b>{item.goodsKey} · {item.candidate.productName}</b><p>{item.transmission?.result === "LEGACY_RELIST_RETIRED_AFTER_DELETION" ? "구형 중복 종료 · Shopling 삭제 확인" : STATE[item.state] || item.state}</p>{item.errorCode && <><p className="text-amber-200">{describe(item.errorCode)}</p><code className="break-all text-[10px] text-slate-400">{item.errorCode}</code></>}{item.errorCode === "MONTHLY_PRICE_RELIST_REQUIRED" && (retireConfirmId === item.id ? <div className="mt-2 rounded border border-amber-600 bg-amber-950/70 p-2 text-amber-100"><p>이 상품은 다시 등록하지 않습니다. Shopling API 조회 0건 또는 삭제상태 Z가 확인될 때만 구형 중복상품으로 종료됩니다.</p><div className="mt-2 flex gap-2"><button type="button" onClick={() => void retireDeletedRelist(item)} disabled={busy} className="rounded bg-amber-300 px-2 py-1 font-black text-slate-950 disabled:opacity-40">삭제 확인 · 재등록 안 함</button><button type="button" onClick={() => setRetireConfirmId("")} disabled={busy} className="rounded border border-slate-500 px-2 py-1 text-slate-200 disabled:opacity-40">취소</button></div></div> : <button type="button" onClick={() => setRetireConfirmId(item.id)} disabled={busy} className="mt-2 rounded border border-amber-500 px-2 py-1 font-bold text-amber-200 disabled:opacity-40">구형 중복 종료 검토</button>)}{item.plan && <p className="text-slate-400">가격 변경 {item.plan.writes.length}행 · 옵션 변경 {item.plan.optionChangeCount}개{item.plan.protectedDecreaseCount > 0 && " · 인하 보호 " + item.plan.protectedDecreaseCount + "행"}</p>}</div>)}</div></details>}
     {children}
   </section>;
 }

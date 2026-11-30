@@ -39,6 +39,7 @@ export type MonthlyCost = {
 };
 export type MonthlyPriceOption = { barcode: string; optionId: string; productName?: string; unitsPerOrder: number; currentCostKrw: number; protectedCostKrw: number };
 export type MonthlyPriceCandidate = {
+  pricingBasis?: "RECEIVED_COST";
   goodsKey: string; productName: string; productGroup: string;
   inventoryCostBasis: "LEGACY_MIXED_UNRESOLVED" | "UNKNOWN_COST";
   options: MonthlyPriceOption[]; reason: string | null;
@@ -69,6 +70,7 @@ export type MonthlyPriceWrite = {
   options?: MonthlyOptionPriceTarget[];
 };
 export type MonthlyPricePlan = {
+  pricingBasis?: "RECEIVED_COST";
   policy: typeof MONTHLY_PRICE_POLICY; goodsKey: string; productGroup: string;
   groupResolution: "EXACT" | "MALL_FAMILY" | "PRICE_RATIO";
   saleStatusTransition: { before: "C"; target: "B"; restoreAfterTransmission: boolean } | null;
@@ -451,20 +453,23 @@ export function buildMonthlyPricePlan(
   if (!group) throw new Error("MONTHLY_PRICE_GROUP_REQUIRED");
   const live = monthlyLiveProduct(candidate, liveRows);
   const liveById = new Map(live.options.map((row) => [row.optionId, row]));
+  const useReceiptCost = candidate.pricingBasis === "RECEIVED_COST";
   const optionPolicy = candidate.options.map((row) => {
     monthlyMoney(row.currentCostKrw); monthlyMoney(row.protectedCostKrw); monthlyMoney(row.unitsPerOrder);
     if (row.protectedCostKrw < row.currentCostKrw) throw new Error("MONTHLY_PRICE_COST_PROTECTION_INVALID");
     const current = liveById.get(row.optionId);
     if (!current || current.barcode !== row.barcode) throw new Error("MONTHLY_PRICE_OPTION_SCOPE_CONFLICT");
-    const policyTargetSellPrice = monthlyMoney(internalPriceGroupTarget({ latestCostKrw: row.protectedCostKrw, unitsPerOrder: row.unitsPerOrder, productGroup: group }));
-    return { row, current, policyTargetSellPrice, protectedFinal: Math.max(current.finalSellPrice, policyTargetSellPrice) };
+    const cost = useReceiptCost ? row.currentCostKrw : row.protectedCostKrw;
+    const policyTargetSellPrice = monthlyMoney(internalPriceGroupTarget({ latestCostKrw: cost, unitsPerOrder: row.unitsPerOrder, productGroup: group }));
+    return { row, current, policyTargetSellPrice, protectedFinal: useReceiptCost ? policyTargetSellPrice : Math.max(current.finalSellPrice, policyTargetSellPrice) };
   });
-  const targetBaseSellPrice = Math.max(live.prices.sellPrice, Math.min(...optionPolicy.map((row) => row.protectedFinal)));
+  const minOptionPrice = Math.min(...optionPolicy.map((row) => row.protectedFinal));
+  const targetBaseSellPrice = useReceiptCost ? minOptionPrice : Math.max(live.prices.sellPrice, minOptionPrice);
   monthlyMoney(targetBaseSellPrice);
   const options: MonthlyOptionPriceTarget[] = optionPolicy.map(({ row, current, policyTargetSellPrice, protectedFinal }) => {
     const targetAmount = Math.max(0, protectedFinal - targetBaseSellPrice);
     const targetFinalSellPrice = targetBaseSellPrice + targetAmount;
-    if (targetFinalSellPrice < current.finalSellPrice) throw new Error("MONTHLY_PRICE_OPTION_DECREASE_FORBIDDEN");
+    if (!useReceiptCost && targetFinalSellPrice < current.finalSellPrice) throw new Error("MONTHLY_PRICE_OPTION_DECREASE_FORBIDDEN");
     return {
       ...current,
       beforeAmount: current.amount,
@@ -493,11 +498,14 @@ export function buildMonthlyPricePlan(
     const before = monthlyMallPrices(observed, mall.mallKey);
     monthlyMoney(mall.targetPrice);
     protectedDecreaseCount += Number(mall.targetPrice < before.sellPrice);
-    all.push({ kind: "MALL_PRICE", mallKey: mall.mallKey, before, target: { ...before, sellPrice: Math.max(before.sellPrice, mall.targetPrice) } });
+    all.push({ kind: "MALL_PRICE", mallKey: mall.mallKey, before, target: { ...before, sellPrice: useReceiptCost ? mall.targetPrice : Math.max(before.sellPrice, mall.targetPrice) } });
   }
   const optionChangeCount = options.filter((row) => row.targetAmount !== row.beforeAmount).length;
+  if (useReceiptCost && protectedDecreaseCount && planOptions.groupResolution && planOptions.groupResolution !== "EXACT") {
+    throw new Error("MONTHLY_PRICE_GROUP_REQUIRED_FOR_DECREASE");
+  }
   const writes: MonthlyPriceWrite[] = [];
-  if (targetBaseSellPrice > live.prices.sellPrice) {
+  if (targetBaseSellPrice !== live.prices.sellPrice) {
     writes.push({
       kind: "BASE_PRICE",
       mallKey: null,
@@ -506,7 +514,7 @@ export function buildMonthlyPricePlan(
     });
   }
   for (const row of all.filter((target) => target.mallKey)) {
-    if (row.target.sellPrice > row.before.sellPrice) writes.push(row);
+    if (row.target.sellPrice !== row.before.sellPrice) writes.push(row);
   }
   if (optionChangeCount > 0) {
     writes.push({
@@ -528,7 +536,8 @@ export function buildMonthlyPricePlan(
     optionIds: candidate.options.map((row) => row.optionId).sort(),
     targets: all,
     writes,
-    protectedDecreaseCount,
+    ...(useReceiptCost && { pricingBasis: candidate.pricingBasis }),
+    protectedDecreaseCount: useReceiptCost ? 0 : protectedDecreaseCount,
     optionChangeCount,
   };
   return { ...stable, fingerprint: monthlyHash(stable) };
@@ -542,7 +551,7 @@ export function assertMonthlyPendingOptionPreimage(plan: MonthlyPricePlan, curre
   return true;
 }
 
-export function assertMonthlyWritePreimage(write: MonthlyPriceWrite, current: PriceValues, currentOptions: MonthlyLiveOption[] = []) {
+export function assertMonthlyWritePreimage(write: MonthlyPriceWrite, current: PriceValues, currentOptions: MonthlyLiveOption[] = [], allowDecrease = false) {
   const optionTarget = write.options ?? [];
   const targetOptionsMatch = !optionTarget.length || sameOptionIdentityAndAmounts(currentOptions, optionTarget, "target");
   if (samePrices(current, write.target) && targetOptionsMatch) return "ALREADY_APPLIED" as const;
@@ -551,16 +560,16 @@ export function assertMonthlyWritePreimage(write: MonthlyPriceWrite, current: Pr
       ? sameOptionIdentityAndAmounts(currentOptions, optionTarget, "before")
       : sameOptionAmounts(currentOptions, optionTarget, "before")
   );
-  const baseIncrease = write.target.sellPrice > write.before.sellPrice;
+  const baseChange = write.target.sellPrice !== write.before.sellPrice;
   const optionChange = optionTarget.some((row) => row.targetAmount !== row.beforeAmount);
   if (
     !samePrices(current, write.before) ||
     !beforeOptionsMatch ||
-    (!baseIncrease && !optionChange) ||
-    write.target.sellPrice < current.sellPrice ||
+    (!baseChange && !optionChange) ||
+    (!allowDecrease && write.target.sellPrice < current.sellPrice) ||
     write.target.purchasePrice !== current.purchasePrice ||
     write.target.consumerPrice !== current.consumerPrice ||
-    optionTarget.some((row) => row.targetFinalSellPrice < row.beforeFinalSellPrice || row.targetAmount < 0)
+    optionTarget.some((row) => (!allowDecrease && row.targetFinalSellPrice < row.beforeFinalSellPrice) || row.targetAmount < 0)
   ) throw new Error("MONTHLY_PRICE_CURRENT_PRICE_CHANGED");
   return "WRITE" as const;
 }
