@@ -54,7 +54,7 @@ export async function reconcileSourcingReceiptArtifacts(
   rows: unknown[],
   dependencies: {
     ensureWarehouse: (proof: SourcingReceiptProof) => Promise<{ intakeId: string; modelNumber: string; skuId: string }>;
-    ensureLaunch: (proof: SourcingReceiptProof) => Promise<{ itemId: string; modelNumber: string }>;
+    ensureLaunch: (proof: SourcingReceiptProof) => Promise<{ itemId: string; modelNumber: string; intakeId?:string; receiptId?:string; barcode?:string }>;
   },
 ) {
   const proofs = sourcingReceiptProofs(receiptId, rows);
@@ -65,7 +65,8 @@ export async function reconcileSourcingReceiptArtifacts(
       throw new Error("SOURCING_RECEIPT_WAREHOUSE_ACK_MISMATCH");
     }
     const launch = await dependencies.ensureLaunch(proof);
-    if (launch.itemId !== proof.intakeId || launch.modelNumber !== proof.modelNumber) {
+    const exactOption=launch.intakeId===proof.intakeId && launch.receiptId===receiptId && launch.barcode===proof.barcode;
+    if ((!exactOption && (launch.intakeId!==undefined || launch.itemId!==proof.intakeId)) || launch.modelNumber!==proof.modelNumber) {
       throw new Error("SOURCING_RECEIPT_LAUNCH_ACK_MISMATCH");
     }
     completed += 1;

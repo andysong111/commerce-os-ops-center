@@ -129,7 +129,10 @@ test('same model adds distinct sourcing options to one launch item and replays w
   assert.deepEqual(item.options,['운영자 별칭','대형 블랙']);
 
   const secondReceiptInput={...input(),intakeId:secondIntake,receiptId:secondReceipt,outboxId:secondOutbox,barcode:'BBA1-1',saleOption:'대형 블랙',chinaOption:'加大黑色'};
-  await b.run(secondReceiptInput);
+  const grouped=await b.run(secondReceiptInput);
+  assert.equal(grouped.itemId,intakeId);
+  assert.equal(grouped.intakeId,secondIntake);
+  assert.equal(grouped.receiptId,secondReceipt);
   const compareSwaps=b.calls.filter(call=>call==='compare-swap').length;
   await b.run(secondReceiptInput);
   assert.equal(b.calls.filter(call=>call==='compare-swap').length,compareSwaps);
