@@ -125,7 +125,25 @@ export async function loadInternalChinaReceiptFollowups(cycleMonth: string) {
   }
   return result;
 }
-async function pushOnlyReceiptCosts(costs: PriceAdjustmentReceipt[]) {
+async function voucherReceiptCatalog(rows: ReceiptStoredRow[]) {
+  const snapshots=rows.map(row=>receiptRecord(row.result_snapshot));
+  if (!snapshots.some(r=>r.receiptLocation)) return null;
+  const {readInboundLocations}=await import("./inboundLocations");
+  const keys=snapshots.map(r=>{
+    const saved=receiptRecord(r.receiptLocation), sourcing=receiptRecord(r.sourcing);
+    if (!saved.sourceBarcode || !r.locationModelNo) throw new Error("INBOUND_LOCATION_UNVERIFIED");
+    return {barcode:String(saved.sourceBarcode),modelNo:String(r.locationModelNo),
+      intakeId:sourcing.intakeId?String(sourcing.intakeId):undefined,outboxId:sourcing.outboxId?String(sourcing.outboxId):undefined};
+  });
+  const fresh=await readInboundLocations(keys);
+  return {ok:true,products:snapshots.map(r=>{
+    const saved=receiptRecord(r.receiptLocation);
+    const current=fresh.get(String(saved.sourceBarcode));
+    if (!current?.skuId || current.barcode!==r.barcode || current.modelNo!==saved.modelNo || (saved.skuId && current.skuId!==saved.skuId)) throw new Error("INBOUND_LOCATION_CHANGED");
+    return {modelNo:current.modelNo,skus:[{active:true,skuId:current.skuId,barcode:current.barcode}]};
+  })};
+}
+async function pushOnlyReceiptCosts(costs: PriceAdjustmentReceipt[], receiptRows: ReceiptStoredRow[]) {
   if (!costs.length) return;
   const byBarcode: Record<string, PriceAdjustmentReceipt[]> = {};
   for (const cost of costs) (byBarcode[cost.barcode] ??= []).push(cost);
@@ -143,7 +161,8 @@ async function pushOnlyReceiptCosts(costs: PriceAdjustmentReceipt[]) {
     priceAdjustmentReceiptCache: { receiptsByBarcode: byBarcode },
   });
   if (built.skipped.receiptWithoutSku || built.payload.receiptCosts.length !== costs.length) throw new Error("RECEIPT_FOLLOWUP_SKU_IDENTITY_REQUIRED");
-  const body = receiptCostOnlyPayload(costs, built.payload.receiptCosts, await pmRead("/api/integrations/inventory-catalog"));
+  const catalog=await voucherReceiptCatalog(receiptRows) ?? await pmRead("/api/integrations/inventory-catalog");
+  const body = receiptCostOnlyPayload(costs, built.payload.receiptCosts, catalog);
   const { base, secret } = connection();
   const response = await fetch(`${base}/api/integrations/internal-receipt-repair`, {
     method: "POST", headers: { "content-type": "application/json", "x-commerce-os-integration-secret": secret },
@@ -177,7 +196,8 @@ export async function retryInternalChinaReceiptFollowup(receiptId: string) {
   }
   const latest = selectReceiptFollowupCosts(bundle, cachedCosts(await readPriceAdjustmentReceiptCache()));
   const absentIds = new Set(absent.map((row) => row.id));
-  await pushOnlyReceiptCosts(latest.costs.filter((row) => absentIds.has(row.id)));
+  const unposted=latest.costs.filter(row=>absentIds.has(row.id));
+  for (let i=0;i<unposted.length;i+=100) await pushOnlyReceiptCosts(unposted.slice(i,i+100),rows);
   const status = await verifyRows(receiptId, rows, await readPriceAdjustmentReceiptCache());
   if (status.state !== "VERIFIED") throw new Error(status.errorCode || "RECEIPT_FOLLOWUP_NOT_VERIFIED");
   return status;

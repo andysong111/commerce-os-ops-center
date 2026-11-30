@@ -4,9 +4,9 @@ import { officeInboundSchedule } from "./inbound-schedule.mjs";
 
 const [action, draftId, root, expectedHash] = process.argv.slice(2);
 if (
-  !["preview", "stage", "post"].includes(action) ||
+  !["preview", "stage", "locations", "post"].includes(action) ||
   !/^fast-purchase-draft:[a-f0-9]{20}$/.test(draftId) ||
-  (action === "post" && !/^[a-f0-9]{64}$/.test(expectedHash))
+  (["post","locations"].includes(action) && !/^[a-f0-9]{64}$/.test(expectedHash))
 )
   throw new Error("INBOUND_COMMAND_INVALID");
 const agentRoot = resolve(root);
@@ -42,8 +42,8 @@ async function api(action, data = {}) {
   return body;
 }
 try {
-  if (action === "post")
-    console.log(JSON.stringify(await api("post", { hash: expectedHash })));
+  if (["post","locations"].includes(action))
+    console.log(JSON.stringify(await api(action, { hash: expectedHash })));
   else {
     const context = await api("context");
     const reviewDir =

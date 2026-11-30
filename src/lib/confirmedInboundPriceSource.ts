@@ -32,8 +32,14 @@ export async function pricingVoucherCosts(
     )
   )
     throw new Error("INBOUND_VOUCHER_INCOMPLETE");
+  const targets=new Map(rows.map(row=>{
+    const result=receiptRecord(row.result_snapshot);
+    return [String(result.pricingSourceBarcode||result.barcode),String(result.barcode)];
+  }));
   return voucher.items.map((item) => {
-    const line = captured.get(item.barcode);
+    const barcode=targets.get(item.barcode);
+    if (!barcode) throw new Error("INBOUND_VOUCHER_CHANGED");
+    const line = captured.get(barcode);
     if (
       !line?.captured ||
       line.quantity !== item.received ||
@@ -41,7 +47,7 @@ export async function pricingVoucherCosts(
     )
       throw new Error("INBOUND_VOUCHER_CHANGED");
     return {
-      barcode: item.barcode,
+      barcode,
       unitCostKrw: item.unitCostKrw,
       quantity: item.received,
       draftId,

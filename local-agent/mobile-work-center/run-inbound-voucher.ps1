@@ -1,5 +1,5 @@
 param(
-  [Parameter(Mandatory)][ValidateSet('preview','stage','post')][string]$Action,
+  [Parameter(Mandatory)][ValidateSet('preview','stage','locations','post')][string]$Action,
   [Parameter(Mandatory)][ValidatePattern('^fast-purchase-draft:[a-f0-9]{20}$')][string]$DraftId,
   [Parameter(Mandatory)][string]$AgentRoot,
   [string]$ExpectedHash = ''
