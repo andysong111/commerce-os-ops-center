@@ -266,8 +266,14 @@ export async function materializeSourcingLaunchItem(input: SourcingLaunchMateria
     const readback = await readProductLaunchNormalizedItem(config.value,identity.userId,itemId);
     if (!readback) throw new Error("SOURCING_LAUNCH_NORMALIZED_PENDING");
     assertSameIdentity(readback,intakeId,modelNumber);
+    if (lifecycleStatus === "RECEIVED") {
+      const options=Array.isArray(readback.orderOptions) ? readback.orderOptions.map(record) : [];
+      const matches=options.filter(option=>text(option.sourcingIntakeId)===intakeId && text(option.barcode)===barcode &&
+        text(option.receiptId)===receiptId && option.lifecycleStatus==="RECEIVED");
+      if(matches.length!==1) throw new Error("SOURCING_RECEIPT_LAUNCH_ACK_MISMATCH");
+    }
     return {
-      ok:true as const,itemId,modelNumber,barcode,
+      ok:true as const,itemId,intakeId,receiptId,modelNumber,barcode,
       lifecycleStatus,replayed:Boolean(existingForIntake||ownsSourcingIntake(normalized||{},intakeId)),
     };
   }
