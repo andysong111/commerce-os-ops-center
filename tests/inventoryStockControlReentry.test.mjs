@@ -92,6 +92,14 @@ test("cumulative China receipt events produce only incremental stock deltas", ()
   assert.equal(points.reduce((sum, row) => sum + row.delta, 0), 10);
 });
 
+test("a confirmed physical receipt preserves overdelivery in stock and a replay adds no units", () => {
+  const input_snapshot = { sourceSystem: "purchase", sourceLineId: "cycle:option", barcode: "BCE6-3",
+    status:"RECEIVED",orderedQuantity:10,receivedQuantity:15, occurredAt:"2026-11-30T04:00:00Z" };
+  const row = { input_snapshot, result_snapshot:{pricingVoucherHash:"a".repeat(64),receivedNow:15} };
+  assert.deepEqual(receiptPointsFromRows([row,row]).map(p=>p.delta),[15]);
+  assert.deepEqual(receiptPointsFromRows([{input_snapshot}]).map(p=>p.delta),[10]);
+});
+
 test("Shopling ON_SALE API maps to status B and preserves the existing option quantity", async () => {
   const source = await readFile("src/lib/shopling/shoplingOptionStatus.ts", "utf8");
   assert.match(source, /return desired === "SOLD_OUT" \? "C" : "B"/);

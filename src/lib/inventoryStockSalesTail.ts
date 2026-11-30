@@ -5,6 +5,8 @@ import {
   type InventoryStockControlReport,
   SHOPLING_STOCK_STATUS_SYNC_OPERATION_TYPE,
   loadInventoryStockControlReport,
+  readInventoryOperationRows as readOperationRows,
+  inventoryReceiptPoints as receiptPointsFromRows,
   storeInventoryOperation,
 } from "@/lib/inventoryStockControl";
 import { loadProductPlanningSnapshot } from "@/lib/productDecisionLiveRefresh";
@@ -58,13 +60,6 @@ type StoredOperationRow = {
   result_snapshot?: unknown;
   started_at?: unknown;
   status?: unknown;
-};
-
-type ReceiptPoint = {
-  barcode: string;
-  occurredAt: string;
-  delta: number;
-  sourceLineId: string;
 };
 
 type SyncPoint = {
@@ -240,20 +235,6 @@ function shoplingEnvironment() {
     SHOPLING_ORDERS_API_URL: process.env.SHOPLING_ORDERS_API_URL,
     SHOPLING_CLAIMS_API_URL: process.env.SHOPLING_CLAIMS_API_URL,
   };
-}
-
-async function readOperationRows(operationType: string) {
-  const admin = await createSupabaseAdminClient();
-  if (!admin) throw new Error("SUPABASE_ADMIN_NOT_CONFIGURED");
-  const result = await admin
-    .from("commerce_operation_runs")
-    .select("source_event_id,input_snapshot,result_snapshot,started_at,status")
-    .eq("operation_type", operationType)
-    .eq("status", "SUCCEEDED")
-    .order("started_at", { ascending: true })
-    .limit(READ_LIMIT);
-  if (result.error) throw new Error(result.error.message);
-  return (result.data ?? []) as StoredOperationRow[];
 }
 
 async function readLatestTailOperationRows() {
@@ -470,75 +451,6 @@ export async function ensureInventoryStockSalesTailCoverage(
           : "재고 기준점 이후 Tail 판매범위를 확인하지 못했습니다.",
     };
   }
-}
-
-function receiptPointsFromRows(rows: StoredOperationRow[]) {
-  const byLine = new Map<
-    string,
-    Array<{
-      barcode: string;
-      occurredAt: string;
-      status: string;
-      requested: number;
-      ordered: number;
-      received: number | null;
-    }>
-  >();
-  for (const row of rows) {
-    const source = object(row.input_snapshot);
-    const code = barcode(source.barcode);
-    const sourceSystem = text(source.sourceSystem);
-    const sourceLineId = text(source.sourceLineId);
-    const occurredAt = iso(source.occurredAt) || iso(row.started_at);
-    if (!code || !sourceSystem || !sourceLineId || !occurredAt) continue;
-    const receivedRaw = source.receivedQuantity;
-    const received =
-      receivedRaw === null || receivedRaw === undefined || receivedRaw === ""
-        ? null
-        : quantity(receivedRaw);
-    const key = `${sourceSystem}\u0000${sourceLineId}`;
-    const values = byLine.get(key) ?? [];
-    values.push({
-      barcode: code,
-      occurredAt,
-      status: text(source.status).toUpperCase(),
-      requested: quantity(source.requestedQuantity),
-      ordered: quantity(source.orderedQuantity),
-      received,
-    });
-    byLine.set(key, values);
-  }
-
-  const points: ReceiptPoint[] = [];
-  for (const [sourceLineId, values] of byLine) {
-    values.sort((left, right) => left.occurredAt.localeCompare(right.occurredAt));
-    let previousReceived = 0;
-    let committed = 0;
-    for (const value of values) {
-      committed = Math.max(committed, value.requested, value.ordered);
-      const cumulativeReceived =
-        value.received !== null
-          ? value.received
-          : value.status === "RECEIVED"
-            ? committed
-            : previousReceived;
-      const boundedReceived = Math.min(
-        committed || cumulativeReceived,
-        cumulativeReceived,
-      );
-      const delta = Math.max(0, boundedReceived - previousReceived);
-      if (delta > 0) {
-        points.push({
-          barcode: value.barcode,
-          occurredAt: value.occurredAt,
-          delta,
-          sourceLineId,
-        });
-      }
-      previousReceived = Math.max(previousReceived, boundedReceived);
-    }
-  }
-  return points;
 }
 
 function syncPointFrom(row: StoredOperationRow): SyncPoint | null {

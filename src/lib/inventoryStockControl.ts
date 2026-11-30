@@ -228,6 +228,7 @@ function receiptPointsFromRows(rows: StoredOperationRow[]) {
       requested: number;
       ordered: number;
       received: number | null;
+      physicalReceipt: boolean;
     }>
   >();
   for (const row of rows) {
@@ -253,6 +254,8 @@ function receiptPointsFromRows(rows: StoredOperationRow[]) {
       requested: quantity(source.requestedQuantity),
       ordered: quantity(source.orderedQuantity),
       received,
+      physicalReceipt: /^[a-f0-9]{64}$/.test(text(object(row.result_snapshot).pricingVoucherHash)) &&
+        received !== null && received > 0 && Number(object(row.result_snapshot).receivedNow) === received,
     });
     byLine.set(key, values);
   }
@@ -270,7 +273,7 @@ function receiptPointsFromRows(rows: StoredOperationRow[]) {
           : value.status === "RECEIVED"
             ? committed
             : previousReceived;
-      const boundedReceived = Math.min(committed || cumulativeReceived, cumulativeReceived);
+      const boundedReceived = value.physicalReceipt ? cumulativeReceived : Math.min(committed || cumulativeReceived, cumulativeReceived);
       const delta = Math.max(0, boundedReceived - previousReceived);
       if (delta > 0) {
         points.push({
@@ -336,25 +339,34 @@ function stateTransition(
 async function readRows(operationType: string) {
   const admin = await createSupabaseAdminClient();
   if (!admin) throw new Error("SUPABASE_ADMIN_NOT_CONFIGURED");
-  const result = await admin
-    .from("commerce_operation_runs")
-    .select(
-      "source_event_id,input_snapshot,result_snapshot,started_at,status",
-    )
-    .eq("operation_type", operationType)
-    .eq("status", "SUCCEEDED")
-    .order("started_at", { ascending: true })
-    .limit(READ_LIMIT);
-  if (result.error || !Array.isArray(result.data)) {
-    throw new Error(
-      `INVENTORY_STOCK_CONTROL_READ_FAILED:${operationType}:${result.error?.message ?? "NON_ARRAY_DATA"}`,
-    );
+  const receiptLedger = operationType === CHINA_ORDER_EVENT_OPERATION_TYPE;
+  // Only the small stock fields are needed from the much larger purchasing ledger.
+  const select = receiptLedger
+    ? "started_at,barcode:input_snapshot->>barcode,sourceSystem:input_snapshot->>sourceSystem,sourceLineId:input_snapshot->>sourceLineId,occurredAt:input_snapshot->>occurredAt,status:input_snapshot->>status,requestedQuantity:input_snapshot->>requestedQuantity,orderedQuantity:input_snapshot->>orderedQuantity,receivedQuantity:input_snapshot->>receivedQuantity,voucherHash:result_snapshot->>pricingVoucherHash,receivedNow:result_snapshot->>receivedNow"
+    : "source_event_id,input_snapshot,result_snapshot,started_at,status";
+  const rows: StoredOperationRow[] = [];
+  const pageSize = 500;
+  for (let offset = 0; offset < READ_LIMIT; offset += pageSize) {
+    const query = admin.from("commerce_operation_runs").select(select)
+      .eq("operation_type", operationType).eq("status", "SUCCEEDED")
+      .order("started_at", { ascending: true }).order("source_event_id", { ascending: true });
+    const result = offset === 0 ? await query.limit(pageSize) : await query.range(offset, offset + pageSize - 1);
+    if (result.error || !Array.isArray(result.data)) {
+      throw new Error(`INVENTORY_STOCK_CONTROL_READ_FAILED:${operationType}:${result.error?.message ?? "NON_ARRAY_DATA"}`);
+    }
+    for (const value of result.data) {
+      const row = object(value);
+      rows.push(receiptLedger && !row.input_snapshot ? {
+        started_at: row.started_at, input_snapshot: row,
+        result_snapshot: { pricingVoucherHash: row.voucherHash, receivedNow: row.receivedNow },
+      } : row);
+    }
+    if (result.data.length < pageSize) return rows;
   }
-  if (result.data.length >= READ_LIMIT) {
-    throw new Error(`INVENTORY_STOCK_CONTROL_TRUNCATED:${operationType}`);
-  }
-  return result.data as StoredOperationRow[];
+  throw new Error(`INVENTORY_STOCK_CONTROL_TRUNCATED:${operationType}`);
 }
+
+export { readRows as readInventoryOperationRows, receiptPointsFromRows as inventoryReceiptPoints };
 
 export async function loadInventoryStockControlReport(
   options: {
