@@ -340,27 +340,18 @@ async function readRows(operationType: string) {
   const admin = await createSupabaseAdminClient();
   if (!admin) throw new Error("SUPABASE_ADMIN_NOT_CONFIGURED");
   const receiptLedger = operationType === CHINA_ORDER_EVENT_OPERATION_TYPE;
-  // Only the small stock fields are needed from the much larger purchasing ledger.
-  const select = receiptLedger
-    ? "started_at,barcode:input_snapshot->>barcode,sourceSystem:input_snapshot->>sourceSystem,sourceLineId:input_snapshot->>sourceLineId,occurredAt:input_snapshot->>occurredAt,status:input_snapshot->>status,requestedQuantity:input_snapshot->>requestedQuantity,orderedQuantity:input_snapshot->>orderedQuantity,receivedQuantity:input_snapshot->>receivedQuantity,voucherHash:result_snapshot->>pricingVoucherHash,receivedNow:result_snapshot->>receivedNow"
-    : "source_event_id,input_snapshot,result_snapshot,started_at,status";
+  const table = receiptLedger ? "inventory_received_order_history" : "commerce_operation_runs";
   const rows: StoredOperationRow[] = [];
   const pageSize = 500;
-  for (let offset = 0; offset < READ_LIMIT; offset += pageSize) {
-    const query = admin.from("commerce_operation_runs").select(select)
+  for (let offset = 0; receiptLedger || offset < READ_LIMIT; offset += pageSize) {
+    const query = admin.from(table).select("source_event_id,input_snapshot,result_snapshot,started_at,status")
       .eq("operation_type", operationType).eq("status", "SUCCEEDED")
       .order("started_at", { ascending: true }).order("source_event_id", { ascending: true });
     const result = offset === 0 ? await query.limit(pageSize) : await query.range(offset, offset + pageSize - 1);
     if (result.error || !Array.isArray(result.data)) {
       throw new Error(`INVENTORY_STOCK_CONTROL_READ_FAILED:${operationType}:${result.error?.message ?? "NON_ARRAY_DATA"}`);
     }
-    for (const value of result.data) {
-      const row = object(value);
-      rows.push(receiptLedger && !row.input_snapshot ? {
-        started_at: row.started_at, input_snapshot: row,
-        result_snapshot: { pricingVoucherHash: row.voucherHash, receivedNow: row.receivedNow },
-      } : row);
-    }
+    rows.push(...result.data as StoredOperationRow[]);
     if (result.data.length < pageSize) return rows;
   }
   throw new Error(`INVENTORY_STOCK_CONTROL_TRUNCATED:${operationType}`);

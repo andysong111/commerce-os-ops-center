@@ -92,7 +92,7 @@ function moduleWith(fetcher, planningLoader = async () => planning) {
 function operationAdmin(rowsForType) {
   return {
     from(table) {
-      assert.equal(table, "commerce_operation_runs");
+      assert.ok(["commerce_operation_runs","inventory_received_order_history"].includes(table));
       const filters = {};
       const chain = {
         select() {

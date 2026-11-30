@@ -34,7 +34,7 @@ const validStocktake = {
 function adminWith(responses) {
   return {
     from(table) {
-      assert.equal(table, "commerce_operation_runs");
+      assert.ok(["commerce_operation_runs","inventory_received_order_history"].includes(table));
       let operationType = "";
       const chain = {
         select() { return chain; },
@@ -73,7 +73,7 @@ function inventoryService(admin) {
 
 test("the stock reader includes confirmed receipts beyond a capped first API page", async () => {
   const offsets = [];
-  const values = Array.from({length:1004}, (_, i) => ({sourceLineId:String(i),receivedQuantity:i===1003 ? "15" : null, started_at:at}));
+  const values = Array.from({length:1004}, (_, i) => ({input_snapshot:{sourceLineId:String(i),receivedQuantity:i===1003 ? "15" : null}, started_at:at}));
   const admin = {from() {
     const query = {select(){return query;},eq(){return query;},order(){return query;},
       limit(n){offsets.push(0);return {data:values.slice(0,n)};},
