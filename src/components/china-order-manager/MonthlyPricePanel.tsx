@@ -3,12 +3,14 @@
 import { useEffect, useRef, useState } from "react";
 import { MONTHLY_PRICE_BRIDGE, MONTHLY_PRICE_POLICY, MONTHLY_PRICE_EXTENSION_VERSION } from "@/lib/monthlyPriceContract";
 import type { MonthlyPriceCandidate, MonthlyPricePlan } from "@/lib/monthlyPriceCore";
+import { INTERNAL_PRICE_GROUP_MALLS } from "@/lib/internalChinaPriceGroupPolicy";
 
 type Transmission = { token: string; fingerprint: string; claimedAt: string; batchId?: string; result?: string };
 type Item = { id: string; goodsKey: string; state: string; candidate: MonthlyPriceCandidate; plan: MonthlyPricePlan | null; writeIndex: number; errorCode: string | null; transmission: Transmission | null };
 type Snapshot = { run: { id: string; month: string; policy: string; warnings: string[] } | null; items: Item[] };
 type BridgeReply = { ok: boolean; error?: string; version?: string; observation?: unknown; report?: Record<string, unknown> };
 const endpoint = "/api/china-order-manager/monthly-price";
+const mallNames = new Map(Object.values(INTERNAL_PRICE_GROUP_MALLS).flat().map(mall => [mall.mallKey, mall.mallName]));
 const STATE: Record<string, string> = { QUEUED: "대기", PREPARED: "예상 변경안 준비됨", WRITING: "반영 결과 확인 필요", VERIFY_PENDING: "가격 재조회 중", VERIFIED: "샵플링 반영 확인", RESENDING: "쇼핑몰 수정전송 중", TRANSMITTED: "전송 종료 · 마켓 확인 대기", HELD: "현재가 유지", BLOCKED: "변경 제외 · 확인 필요", UNCERTAIN: "불확실 · 재전송 차단" };
 function describe(code: string) {
   if (code === "MONTHLY_PRICE_GROUP_REQUIRED_FOR_DECREASE") return "판매가를 낮추려면 이 상품의 도매·소매 가격그룹을 확인하세요.";
@@ -21,7 +23,7 @@ function describe(code: string) {
   if (/PREVIEW_REQUIRED/.test(code)) return "아직 예상 변경안을 만들지 않은 상품이 있습니다. 먼저 모든 대상의 예상 가격을 확인하세요.";
   if (/RELIST_PRODUCT_STILL_EXISTS/.test(code)) return "Shopling에 상품이 아직 남아 있어 구형 중복 종료를 차단했습니다. 먼저 품절·삭제 결과를 확인하세요.";
   if (/RELIST_RETIRE/.test(code)) return "구형 중복 종료 조건을 확인하지 못했습니다. 재등록 필요 상태와 삭제 완료 여부를 다시 확인하세요.";
-  if (/RELIST_REQUIRED/.test(code)) return "A21 판매가/옵션 전송이 200개 묶음 → 소묶음 → 개별 3단계까지 실패했습니다. 이 상품은 삭제 후 재등록 대상으로 분리했습니다.";
+  if (/RELIST_REQUIRED/.test(code)) return "마켓 전송이 실패했습니다. 해당 상품의 후속 처리는 보류합니다.";
   if (/READBACK|UNCERTAIN|MARKET_RESULT/.test(code)) return "실제 반영 결과를 확정하지 못했습니다. 완료 처리하거나 무조건 다시 전송하지 않습니다.";
   if (/LOGIN|DOM|BROWSER|CURRENT_PRICE|MALL|SHOPLING_TAB/.test(code)) return "샵플링 로그인 세션 또는 현재 가격행을 확인하지 못했습니다. 가격 변경을 보호했습니다.";
   return "자동 처리를 멈췄습니다. 아래 확인 코드를 확인하세요.";
@@ -611,16 +613,6 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
               ? `미완료 배치 결과 복구 (${terminalBatchRecoveryCount}건)`
             : "미완료 가격조정 이어가기"}
       </button>
-    ) : transmissionReviewCount > 0 || relistRequiredCount > 0 ? (
-      <div className="mt-3 space-y-1.5 rounded-lg border border-amber-700 bg-amber-950/70 px-3 py-2.5 text-xs leading-5 text-amber-100">
-        {transmissionReviewCount > 0 && <>
-          <p>이전 전송결과 확인 필요 {transmissionReviewCount}건은 실제 등록 쇼핑몰 판매가를 다시 읽어 목표가와 다른 GOODSKEY만 재전송할 수 있습니다.</p>
-          <button type="button" onClick={() => void reviewLegacyTransmissions()} disabled={!ready || busy} className="w-full rounded-md bg-amber-300 px-3 py-2 text-xs font-black text-slate-950 disabled:cursor-not-allowed disabled:opacity-40">
-            {busy ? "실제 마켓가격 확인 중…" : `과거 ${transmissionReviewCount}건 실제 가격 확인 · 미반영만 재전송`}
-          </button>
-        </>}
-        {relistRequiredCount > 0 && <p>3단계 재전송까지 실패한 {relistRequiredCount}건은 삭제 후 재등록 대상으로 분리했습니다. 이미 대체상품이 있거나 잘못 연결된 구형 중복이라면 상품별 결과에서 삭제 여부를 다시 확인한 뒤 종료할 수 있습니다.</p>}
-      </div>
     ) : (
       <>
         <button type="button" onClick={() => void preparePreview()} disabled={!ready || busy || (snapshot.run !== null && queuedCount === 0)} className="mt-3 w-full rounded-lg bg-cyan-300 px-3 py-3 text-sm font-black text-slate-950 disabled:cursor-not-allowed disabled:opacity-40">
@@ -633,6 +625,21 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
         )}
       </>
     )}
+    {(transmissionReviewCount > 0 || relistRequiredCount > 0) && <details className="mt-3 text-xs text-slate-300">
+      <summary className="cursor-pointer">과거 마켓 전송 기록 · {transmissionReviewCount + relistRequiredCount}건</summary>
+      {transmissionReviewCount > 0 && <button type="button" onClick={() => void reviewLegacyTransmissions()} disabled={!ready || busy} className="my-2 underline disabled:opacity-40">
+        {busy ? "실제 마켓가격 확인 중…" : `과거 ${transmissionReviewCount}건 실제 가격 확인 · 미반영만 재전송`}
+      </button>}
+      {relistRequiredCount > 0 && <p>마켓 전송 실패 {relistRequiredCount}건 · 후속 처리 보류</p>}
+    </details>}
+    {snapshot.items.some(item => item.plan?.targets.some(t => t.mallKey)) && <details className="mt-3 text-xs text-slate-200">
+      <summary className="cursor-pointer">샵플링 쇼핑몰별 판매가</summary>
+      <div className="mt-2 max-h-80 overflow-auto"><table className="w-full text-left">
+        <thead><tr><th>상품 · 샵플링 코드</th><th>쇼핑몰</th><th>조회 당시 판매가</th><th>반영 목표가</th></tr></thead>
+        <tbody>{snapshot.items.flatMap(item => (item.plan?.targets ?? []).filter(t => t.mallKey && t.before && t.target).map(t =>
+          <tr key={item.id + ":" + t.mallKey}><td>{item.candidate.productName} · {item.goodsKey}</td><td>{mallNames.get(t.mallKey!) ?? t.mallKey}</td><td>{money(t.before.sellPrice)}</td><td>{money(t.target.sellPrice)}</td></tr>))}
+        </tbody></table></div>
+    </details>}
     {!ready && <p className="mt-2 text-xs text-amber-200">입고확정과 배송대행 실제비용 저장 후 실행할 수 있습니다. 실제 원가 근거는 실행 시 다시 검증합니다.</p>}
     {busy && <button type="button" onClick={() => { running.current = false; setProgress("다음 작업 중지 요청 · 이미 전송한 작업은 결과 확인이 필요합니다."); }} className="mt-2 text-xs underline text-slate-300">이후 작업 중지</button>}
     <div role="status" aria-live="polite" className="mt-3 text-xs leading-5 text-cyan-100">{progress}</div>

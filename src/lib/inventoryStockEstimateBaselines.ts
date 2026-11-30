@@ -8,7 +8,7 @@ import {
 export const INVENTORY_STOCK_ESTIMATE_BASELINE_OPERATION_TYPE =
   "INVENTORY_STOCK_ESTIMATE_BASELINE_EVENT";
 
-const READ_LIMIT = 10_000;
+const READ_PAGE = 400;
 const BARCODE_PATTERN = /^B[A-Z]{1,2}\d+-\d+$/;
 
 export type InventoryStockEstimateBaselineEvent = {
@@ -141,28 +141,29 @@ export function normalizeInventoryStockEstimateInput(input: {
   };
 }
 
-export async function loadLatestInventoryStockEstimates() {
+export async function loadLatestInventoryStockEstimates(barcodes?: string[]) {
   const admin = await createSupabaseAdminClient();
   if (!admin) throw new Error("SUPABASE_ADMIN_NOT_CONFIGURED");
-  const result = await admin
-    .from("commerce_operation_runs")
-    .select("source_event_id,input_snapshot,result_snapshot,started_at")
-    .eq("operation_type", INVENTORY_STOCK_ESTIMATE_BASELINE_OPERATION_TYPE)
-    .eq("status", "SUCCEEDED")
-    .order("started_at", { ascending: true })
-    .limit(READ_LIMIT);
-  if (result.error) {
-    throw new Error(`INVENTORY_STOCK_ESTIMATE_READ_FAILED:${result.error.message}`);
-  }
-  const rows = (Array.isArray(result.data) ? result.data : []) as StoredOperationRow[];
-  if (rows.length >= READ_LIMIT) {
-    throw new Error("INVENTORY_STOCK_ESTIMATE_TRUNCATED");
-  }
   const latest = new Map<string, InventoryStockEstimateBaselineEvent>();
-  for (const row of rows) {
-    const event = eventFrom(row);
-    if (!event) throw new Error("INVENTORY_STOCK_ESTIMATE_AUTHORITY_INCOMPLETE");
-    latest.set(event.barcode, event);
+  const groups: (string[] | undefined)[] = [];
+  if (!barcodes) groups.push(undefined);
+  else for (let i = 0; i < barcodes.length; i += 80) groups.push(barcodes.slice(i, i + 80));
+  for (const group of groups) {
+    for (let offset = 0; ; offset += READ_PAGE) {
+      const query = admin.from("commerce_operation_runs")
+        .select("source_event_id,input_snapshot,result_snapshot,started_at")
+        .eq("operation_type", INVENTORY_STOCK_ESTIMATE_BASELINE_OPERATION_TYPE).eq("status", "SUCCEEDED");
+      if (group) query.in("correlation_id", group.map(code => `inventory-stock:${code}`));
+      const result = await query.order("started_at").order("source_event_id").range(offset, offset + READ_PAGE - 1);
+      if (result.error || !Array.isArray(result.data)) throw new Error("INVENTORY_STOCK_ESTIMATE_READ_FAILED");
+      for (const row of result.data) {
+        const event = eventFrom(row);
+        if (!event) throw new Error("INVENTORY_STOCK_ESTIMATE_AUTHORITY_INCOMPLETE");
+        const previous = latest.get(event.barcode);
+        if (!previous || event.occurredAt >= previous.occurredAt) latest.set(event.barcode, event);
+      }
+      if (result.data.length < READ_PAGE) break;
+    }
   }
   return latest;
 }

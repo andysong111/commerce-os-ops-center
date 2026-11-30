@@ -111,6 +111,15 @@ async function readIntake(db: Db, selected?: string) {
         })
         .map((r) => text(r.item_id)),
     );
+    const pricePlans = new Map(price.items.filter(i => i.plan?.fingerprint && ["VERIFIED", "RESENDING"].includes(i.state))
+      .map(i => [i.id, i.plan!.fingerprint]));
+    const savedPricePlans = new Map<string, string>();
+    for (const audit of await byIds([...pricePlans.keys()], ids => db.from("commerce_monthly_price_audit")
+      .select("id,item_id,evidence").in("item_id", ids).eq("event", "SHOPLING_READBACK_VERIFIED"), "id")) {
+      const fingerprint = text(receiptSeoRecord(audit.evidence).fingerprint);
+      if (fingerprint && pricePlans.get(text(audit.item_id)) === fingerprint)
+        savedPricePlans.set(text(audit.item_id), fingerprint);
+    }
     const events = logs.map((r) => receiptSeoRecord(r.input_snapshot));
     for (const target of targets)
       lines.push({
@@ -124,7 +133,7 @@ async function readIntake(db: Db, selected?: string) {
               i.candidate.options.some((o) => o.barcode === target.barcode),
           )
           .map((i) => i.goods_key),
-        priceReady: receiptSeoPriceReady(target, draftId, price, confirmed),
+        priceReady: receiptSeoPriceReady(target, draftId, price, confirmed, savedPricePlans),
         saleReady:
           receiptOnSaleState(target, undefined, events).state === "ACCEPTED",
       });

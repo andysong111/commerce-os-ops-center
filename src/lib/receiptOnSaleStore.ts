@@ -3,6 +3,8 @@ import { receiptRecord } from "./internalChinaReceiptFollowupCore";
 import { purchaseRunDraftId } from "./monthlyPriceCore";
 import { receiptOnSaleProof, receiptOnSaleState, receiptOnSaleTargets } from "./receiptOnSaleCore";
 import { loadAuthoritativeInventoryStockReport } from "./inventoryStockAuthoritativeReport";
+import { loadLatestInventoryStockEstimates } from "./inventoryStockEstimateBaselines";
+import { requireProductMasterInventoryIdentity } from "./productMasterInventoryIdentity";
 import { normalizeShoplingStockSyncInput, SHOPLING_STOCK_STATUS_SYNC_OPERATION_TYPE, storeInventoryOperation } from "./inventoryStockControl";
 import { planShoplingGoodsKeyTransmission } from "./shopling/shoplingGoodsKeyTransmission";
 import { prepareShoplingStockBatch } from "./shopling/shoplingStockBatchService";
@@ -43,10 +45,12 @@ async function loadState(input: unknown, refreshTail = false) {
   const [receipts, logs] = await Promise.all([readReceiptJournal(draftId, true), readReceiptJournal(draftId, false)]);
   const targets = receiptOnSaleTargets(draftId, receipts);
   const events = logs.map(r => receiptRecord(r.input_snapshot));
-  const report = targets.length ? await loadAuthoritativeInventoryStockReport({ refreshTail })
-    .then(result => result.report).catch(() => undefined) : undefined;
-  const rows = targets.map(target => receiptOnSaleState(target, report, events));
-  return { draftId, rows, events, report };
+  const [report, estimates] = targets.length ? await Promise.all([
+    loadAuthoritativeInventoryStockReport({ refreshTail }).then(result => result.report).catch(() => undefined),
+    loadLatestInventoryStockEstimates(targets.map(target => target.barcode)).catch(() => undefined),
+  ]) : [];
+  const rows = targets.map(target => receiptOnSaleState(target, estimates ? report : undefined, events, estimates?.get(target.barcode)));
+  return { draftId, rows, events, report, targets };
 }
 export async function readReceiptOnSaleStatus(draftId: unknown, refreshTail = false) {
   const { rows } = await loadState(draftId, refreshTail);
@@ -61,24 +65,31 @@ export async function assertReceivedOptionsTransmitted(draftId: string, barcodes
   if (!barcodes.length || barcodes.some(code => !accepted.has(code))) throw new Error("MONTHLY_PRICE_ONSALE_REQUIRED");
 }
 export async function claimReceiptOnSale(input: unknown, jobId: unknown) {
-  const { draftId, rows, events, report } = await loadState(input, true);
+  const { draftId, rows, events, report, targets } = await loadState(input, true);
   const target = rows.find(r => r.jobId === jobId);
   if (!target || !target.canStart) throw new Error(target?.message || "이번 차시의 입고 대상이 변경됐습니다.");
   const starts = events.filter(e => e.outcome === "STARTED");
   if (starts.some(start => !events.some(e => e.jobId === start.jobId && ["SUCCEEDED","FAILED","UNCERTAIN"].includes(String(e.outcome))))) {
     throw new Error("이 차시에서 진행 중인 전송의 접수 결과를 먼저 확인하세요.");
   }
-  const row = report!.rows.find(r => r.barcode === target.barcode)!;
-  const job = { jobId: target.jobId, barcode: row.barcode, modelNo: row.modelNo, productName: row.productName,
-    productKind: row.productKind, desiredStatus: "ON_SALE" as const, exactInventoryQuantity: row.exactInventoryQuantity,
-    goodsKeys: row.goodsKeys, resetAt: row.resetAt, desiredSince: row.desiredSince, operationalQueue: true, inboundAutoOnSale: true };
+  const row = report?.rows.find(r => r.barcode === target.barcode);
+  const receipt = targets.find(item => item.jobId === target.jobId)!;
+  const receivedAt = new Date(receipt.receivedAt).toISOString();
   const correlationId = "receipt-onsale:" + draftId;
-  let prepared, expected;
+  let prepared, expected, job;
   try {
+    const identity = row ?? await requireProductMasterInventoryIdentity(target.barcode);
+    if (identity.barcode !== target.barcode || !identity.productKind || (identity.productKind === "SINGLE" && !identity.modelNo))
+      throw new Error("상품 마스터에서 B코드와 모델을 확인해 주세요.");
+    job = { jobId: target.jobId, barcode: target.barcode, modelNo: identity.modelNo, productName: identity.productName || target.barcode,
+      productKind: identity.productKind, desiredStatus: "ON_SALE" as const,
+      ...(target.stockBasis === "PHYSICAL_RECEIPT" ? { inventoryQuantityKnown: false, manualStatusOnly: true } : { exactInventoryQuantity: row!.exactInventoryQuantity }),
+      goodsKeys: row?.goodsKeys ?? [], resetAt: row?.resetAt ?? receivedAt, desiredSince: row?.desiredSince ?? receivedAt, operationalQueue: true, inboundAutoOnSale: true };
+    const productKind = job.productKind;
     prepared = await prepareShoplingStockBatch([job]);
     expected = prepared.products.filter(p => p.productSaleStatus !== "E").flatMap(p => {
-      if (p.finalizeBarcode !== job.barcode || p.parentDesiredStatus !== "ON_SALE") throw new Error("입고 B코드와 최종 판매중 전송 대상이 일치하지 않습니다.");
-      const plan = planShoplingGoodsKeyTransmission(job.productKind, { goodsKey: p.goodsKey, optionCount: p.options.length });
+      if (p.finalizeBarcode !== target.barcode || p.parentDesiredStatus !== "ON_SALE") throw new Error("입고 B코드와 최종 판매중 전송 대상이 일치하지 않습니다.");
+      const plan = planShoplingGoodsKeyTransmission(productKind, { goodsKey: p.goodsKey, optionCount: p.options.length });
       const keys = [plan.transmissionKind + ":" + p.goodsKey];
       if (plan.transmissionKind === "OPTION_SEND") keys.push("PRODUCT_SALE_STATUS_SEND:" + p.goodsKey);
       return keys;
@@ -86,12 +97,12 @@ export async function claimReceiptOnSale(input: unknown, jobId: unknown) {
     if (!expected.length) throw new Error("전송할 판매 상품이 없습니다. 종료 상품과 B코드 매핑을 확인하세요.");
   } catch (error) {
     const message = error instanceof Error ? error.message : "Shopling 상품·옵션 확인 필요";
-    await storeInventoryOperation({ operationType: preflightType, correlationId, sourceEventId: "receipt-onsale-check:" + job.jobId + ":" + crypto.randomUUID(),
-      snapshot: { jobId, barcode: job.barcode, outcome: "PREFLIGHT_HELD", occurredAt: new Date().toISOString(), message } });
+    await storeInventoryOperation({ operationType: preflightType, correlationId, sourceEventId: "receipt-onsale-check:" + target.jobId + ":" + crypto.randomUUID(),
+      snapshot: { jobId, barcode: target.barcode, outcome: "PREFLIGHT_HELD", occurredAt: new Date().toISOString(), message } });
     return { job: null, message };
   }
   const snapshot = normalizeShoplingStockSyncInput({ ...job, eventId: job.jobId + ":start", outcome: "STARTED",
-    message: "입고 판매중 전송 시작", evidence: { expected, receiptId: target.receiptId, draftId } });
+    message: "입고 판매중 전송 시작", evidence: { expected, receiptId: target.receiptId, stockBasis: target.stockBasis, draftId } });
   // Two concurrent tabs observing the same journal length compete for ONE slot,
   // even when requesting different barcodes. A lost response never permits replay.
   const stored = await storeInventoryOperation({ operationType: SHOPLING_STOCK_STATUS_SYNC_OPERATION_TYPE,

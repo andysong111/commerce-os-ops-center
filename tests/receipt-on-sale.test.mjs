@@ -20,6 +20,32 @@ function evidence(job=jobId) {
       submitDispatchMethod:'ORIGINAL_SHOPLING_FUNCTION',shoplingSubmitInvoked:true,submitConfirmSeen:true,submitControlVerified:true}}
   })) };
 }
+function physicalReceipt() {
+  const event = receipt(id, barcode, 4);
+  const hash = 'a'.repeat(64);
+  Object.assign(event.input_snapshot.payload, { confirmedPhysicalHash: 'sha256:'+'b'.repeat(64), pricingVoucherHash: hash });
+  event.result_snapshot.pricingVoucherHash = hash;
+  return event;
+}
+test('November receipt can change status without a stock count and respects later stockouts and active dispatch', () => {
+  const [target] = core.receiptOnSaleTargets(draftId,[physicalReceipt()]);
+  const state = (rows, estimate) => core.receiptOnSaleState(target, {state:'READY',rows}, [], estimate);
+  assert.equal(state([]).stockBasis, 'PHYSICAL_RECEIPT');
+  assert.equal(state([], {stockBand:'OUT', occurredAt:'2026-11-20'}).canStart, true);
+  assert.equal(state([], {stockBand:'OUT', occurredAt:'2026-11-22'}).canStart, false);
+  assert.equal(state([], {stockBand:'LOW', occurredAt:'2026-11-22'}).stockBasis,'PHYSICAL_RECEIPT');
+  assert.equal(state([{...row,desiredStatus:'SOLD_OUT',salesCoverageReady:false,resetAt:'2026-11-22'}]).canStart,false);
+  assert.equal(state([{...row,desiredStatus:'SOLD_OUT',exactInventoryQuantity:0}]).canStart,false);
+  const stale = {...row,latestSyncOutcome:'UNCERTAIN',syncBlocked:false,latestSyncAt:'2026-11-18'};
+  assert.equal(state([stale]).stockBasis,'EXACT');
+  for (const patch of [{latestSyncAt:'2026-11-22'}, {syncBlocked:true}, {latestSyncOutcome:'STARTED'}])
+    assert.equal(state([{...stale,...patch}]).canStart,false);
+  assert.equal(core.receiptOnSaleState(target,undefined,[]).canStart,false);
+  const olderStart={jobId:'prior-receipt',barcode,outcome:'STARTED',occurredAt:'2026-11-15'};
+  const olderFailure={...olderStart,outcome:'FAILED',occurredAt:'2026-11-18',evidence:{marketFailureCount:1}};
+  assert.equal(core.receiptOnSaleState(target,report,[olderStart,olderFailure]).canStart,true);
+  assert.equal(core.receiptOnSaleState(target,report,[olderStart,{...olderFailure,outcome:'UNCERTAIN'}]).canStart,false);
+});
 test('confirmed receipt, already on sale, zero stock and incomplete evidence', () => {
   const rec=receipt(id,barcode,4);
   const [target]=core.receiptOnSaleTargets(draftId,[rec,{result_snapshot:{actualOrderEvidenceReconciled:true,draftId}}]);
@@ -47,8 +73,8 @@ test('each approved goods key and lane must have a distinct original popup recei
     e=>e.stockPlanComplete=false,
   ]) { const e=evidence();mutate(e);assert.equal(core.receiptOnSaleProof(e,expected,jobId),false); }
 });
-function harness(){
-  const dbRows=[{...receipt(id,barcode,4),status:'SUCCEEDED',operation_type:'CHINA_ORDER_COMMITMENT_EVENT',source:'ops-center-internal-china-receipt'}], ids=new Set();
+function harness({receiptRow=receipt(id,barcode,4),stockReport=report,estimates=new Map()}={}){
+  const dbRows=[{...receiptRow,status:'SUCCEEDED',operation_type:'CHINA_ORDER_COMMITMENT_EVENT',source:'ops-center-internal-china-receipt'}], ids=new Set();
   const db={from(){const predicates=[];
     const get=(r,k)=>k==='result_snapshot->>draftId'?r.result_snapshot.draftId:r[k];
     const q={select(){return q},eq(k,v){predicates.push(r=>get(r,k)===v);return q},in(k,v){predicates.push(r=>v.includes(r[k]));return q},order(){return q},
@@ -56,7 +82,10 @@ function harness(){
   const store=loadModule('../src/lib/receiptOnSaleStore.ts',{
     '@/lib/supabase/admin':{createSupabaseAdminClient:async()=>db},'./internalChinaReceiptFollowupCore':followup,
     './monthlyPriceCore':{purchaseRunDraftId:d=>d},'./receiptOnSaleCore':core,
-    './inventoryStockAuthoritativeReport':{loadAuthoritativeInventoryStockReport:async()=>({report})},
+    './inventoryStockAuthoritativeReport':{loadAuthoritativeInventoryStockReport:async()=>({report:stockReport})},
+    './inventoryStockEstimateBaselines':{loadLatestInventoryStockEstimates:async()=>estimates},
+    './confirmedInboundVoucherStore':{postedId:d=>d,readInboundRecord:async()=>({fingerprint:'verified',hash:'a'.repeat(64)})},
+    './productMasterInventoryIdentity':{requireProductMasterInventoryIdentity:async code=>({...row,barcode:code,modelNo:'AAA005',productName:'상품'})},
     './shopling/shoplingGoodsKeyTransmission':loadModule('../src/lib/shopling/shoplingGoodsKeyTransmission.ts',{}),
     './shopling/shoplingStockBatchService':{prepareShoplingStockBatch:async()=>({products:[{goodsKey:'10001',productSaleStatus:'B',options:[{},{}],finalizeBarcode:barcode,parentDesiredStatus:'ON_SALE'}],items:[{stockBatchPlan:'signed'}]})},
     './inventoryStockControl':{normalizeShoplingStockSyncInput:r=>r,SHOPLING_STOCK_STATUS_SYNC_OPERATION_TYPE:'sync',
@@ -78,11 +107,20 @@ test('two concurrent claims dispatch once, reload holds unknown success, exact o
   assert.equal((await store.readReceiptOnSaleStatus(draftId))[0].state,'ACCEPTED');
   await assert.rejects(store.claimReceiptOnSale(draftId,jobId));
 });
-test('market failures remain visible after the original submissions were accepted',async()=>{
+test('Shopling original acceptance releases pricing while market failures stay visible and cannot be replayed',async()=>{
   const {store}=harness();await store.claimReceiptOnSale(draftId,jobId);
   await store.finishReceiptOnSale(draftId,{jobId,barcode,outcome:'SUCCEEDED',evidence:{...evidence(),marketFailureCount:2}});
   const [r]=await store.readReceiptOnSaleStatus(draftId);
-  assert.equal(r.state,'HELD');assert.match(r.message,/마켓 실패 표시 2건/);assert.equal(r.canStart,false);
+  assert.equal(r.state,'ACCEPTED');assert.match(r.message,/마켓 실패 표시 2건/);assert.equal(r.canStart,false);
+  await store.assertReceivedOptionsTransmitted(draftId,[barcode]);
+  await assert.rejects(store.claimReceiptOnSale(draftId,jobId));
+});
+test('posted physical receipt claims a status-only signed plan with no invented current quantity',async()=>{
+  const {store,dbRows}=harness({receiptRow:physicalReceipt(),stockReport:{state:'READY',rows:[]}});
+  const {job}=await store.claimReceiptOnSale(draftId,jobId);
+  assert.equal(job.stockBatchPlan,'signed');assert.equal(job.manualStatusOnly,true);
+  assert.equal(job.inventoryQuantityKnown,false);assert.equal(job.exactInventoryQuantity,undefined);
+  assert.equal(dbRows.at(-1).input_snapshot.evidence.stockBasis,'PHYSICAL_RECEIPT');
 });
 test('purchase workspace includes the real extension bridge alongside both entry points',()=>{
   const page=readFileSync('src/app/china-order-manager/page.tsx','utf8');

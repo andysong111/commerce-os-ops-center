@@ -138,6 +138,7 @@ export function receiptSeoPriceReady(
   draftId: string,
   price: { run: MonthlyPriceRun | null; items: MonthlyPriceItem[] },
   verifiedKeeps: Set<string>,
+  savedPricePlans: Map<string, string> = new Map(),
 ) {
   const run = price.run;
   const cost = run?.source_snapshot.costs.find(
@@ -163,10 +164,12 @@ export function receiptSeoPriceReady(
     );
     if (
       !item ||
-      item.error_code ||
       !item.candidate.options.some((o) => o.barcode === target.barcode)
     )
       return false;
+    const marketOnlyError = item.state === "RESENDING" &&
+      ["MONTHLY_PRICE_MARKET_RESULT_REVIEW_REQUIRED", "MONTHLY_PRICE_RELIST_REQUIRED"].includes(item.error_code ?? "");
+    if (item.error_code && !marketOnlyError) return false;
     if (item.state === "HELD" && !item.plan) return verifiedKeeps.has(item.id);
     if (
       item.plan?.goodsKey !== c.goodsKey ||
@@ -175,6 +178,9 @@ export function receiptSeoPriceReady(
     )
       return false;
     if (item.state === "HELD") return item.plan.writes.length === 0;
+    if (item.state === "VERIFIED" || item.state === "RESENDING")
+      return !item.plan.saleStatusTransition?.restoreAfterTransmission &&
+        savedPricePlans.get(item.id) === item.plan.fingerprint;
     return (
       item.state === "TRANSMITTED" &&
       !!item.transmission?.finishedAt &&
