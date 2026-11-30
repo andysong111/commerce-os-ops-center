@@ -546,6 +546,19 @@ async function startRegistrationRun(
       latestPayload = registrationPayload;
     }
 
+    let receiptCosts;
+    if (run.run_id.startsWith("seo-run-receipt-")) {
+      const {loadReceiptSeoOptionCosts} = await import("./receiptSeoStore");
+      const options = array(item.orderOptions);
+      const codes = options.map(value => normalizeCode(record(value).barcode || (options.length === 1 ? item.barcode : "")));
+      const previousKeys = itemGoodsKeys({shoplingProducts: historyEntry.previousProducts ?? previousSnapshot.shoplingProducts ?? item.shoplingProducts});
+      receiptCosts = await loadReceiptSeoOptionCosts(codes, previousKeys);
+    }
+    const jobId = randomUUID();
+    const requestId = `product-launch-${Date.now()}-${jobId.slice(0, 8)}`;
+    const basePayload = buildProductLaunchShoplingPayload(
+      applyProductLaunchStockAvailability(item, stockAvailability), state.policy, requestId, receiptCosts,
+    );
     await persistPreparedItem(
       config,
       { userId: run.owner_id, email: run.owner_email },
@@ -555,16 +568,10 @@ async function startRegistrationRun(
       item,
     );
 
-    const jobId = randomUUID();
-    const requestId = `product-launch-${Date.now()}-${jobId.slice(0, 8)}`;
-    const basePayload = buildProductLaunchShoplingPayload(
-      applyProductLaunchStockAvailability(item, stockAvailability),
-      state.policy,
-      requestId,
-    );
-    const payload = historicalOptionRecovery
-      ? { ...basePayload, optionRecovery: historicalOptionRecovery.evidence }
-      : basePayload;
+    const payload = { ...basePayload,
+      ...(receiptCosts && {receiptOptionCosts: [...receiptCosts.values()]}),
+      ...(historicalOptionRecovery && {optionRecovery: historicalOptionRecovery.evidence}),
+    };
     const jobRow = {
       id: jobId,
       owner_id: run.owner_id,

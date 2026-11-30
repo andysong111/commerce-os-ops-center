@@ -18,7 +18,30 @@ export type ReceiptSeoLine = {
   priceReady: boolean;
   saleReady: boolean;
   goodsKeys?: string[];
+  registrationCost?: { unitCostKrw: number; listings: { goodsKey: string; unitsPerOrder: number }[] };
 };
+export type ReceiptSeoOptionCost = { barcode: string; draftId: string; receiptId: string; unitCostKrw: number; unitsPerOrder: number };
+
+export function selectReceiptSeoOptionCosts(codes: string[], previousKeys: string[], lines: ReceiptSeoLine[]): Map<string, ReceiptSeoOptionCost> {
+  const result = new Map<string, ReceiptSeoOptionCost>();
+  for (const barcode of codes) {
+    const receipts = lines.filter(line => line.barcode === barcode)
+      .sort((a, b) => b.receivedAt - a.receivedAt || b.receiptId.localeCompare(a.receiptId));
+    const line = receipts[0];
+    if (!line) continue; // A sibling option can belong to an earlier product launch.
+    const cost = line.registrationCost;
+    if (!line.priceReady || !line.saleReady || !cost || !Number.isSafeInteger(cost.unitCostKrw) || cost.unitCostKrw <= 0)
+      throw new Error(`${barcode}의 최근 입고 원가와 샵플링 판매중 접수를 확인해 주세요.`);
+    const matchingKeys = cost.listings.filter(listing => previousKeys.includes(listing.goodsKey));
+    const units = new Set((matchingKeys.length ? matchingKeys : cost.listings).map(listing => listing.unitsPerOrder));
+    const [unitsPerOrder] = units;
+    if (units.size !== 1 || !Number.isSafeInteger(unitsPerOrder) || unitsPerOrder <= 0)
+      throw new Error(`${barcode}의 상품 한 건당 판매 수량을 확인해 주세요.`);
+    result.set(barcode, { barcode, draftId: line.draftId, receiptId: line.receiptId, unitCostKrw: cost.unitCostKrw, unitsPerOrder });
+  }
+  if (!result.size) throw new Error("등록할 옵션과 일치하는 입고 B코드가 없습니다.");
+  return result;
+}
 export type ReceiptSeoCard = {
   id: string;
   codes: string[];

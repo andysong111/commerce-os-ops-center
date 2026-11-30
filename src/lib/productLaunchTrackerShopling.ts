@@ -4,6 +4,8 @@ import {
   roundUpProductLaunchPriceKrw,
 } from "./productLaunchPricePolicy.ts";
 import { randomUUID } from "node:crypto";
+import { internalPriceGroupTarget } from "./internalChinaPriceGroupPolicy.ts";
+import type { ReceiptSeoOptionCost } from "./receiptSeoPortfolio";
 
 export const PRODUCT_LAUNCH_CHANNELS = [
   { key: "wholesale1", label: "도매1", suffix: "a" },
@@ -121,6 +123,7 @@ export function buildProductLaunchShoplingPayload(
   itemInput: unknown,
   policyInput: unknown,
   requestId = `product-launch-${randomUUID()}`,
+  receiptCosts?: ReadonlyMap<string, ReceiptSeoOptionCost>,
 ): ProductLaunchShoplingPayload {
   const item = normalizeProductLaunchOptionNames(asRecord(itemInput));
   const policy = asRecord(policyInput);
@@ -149,15 +152,14 @@ export function buildProductLaunchShoplingPayload(
       : "";
   const options = rawOptions.map((value, index) => {
     const option = asRecord(value);
+    const barcode = rawOptions.length === 1 ? singleOptionBarcode : normalizeCode(option.barcode);
+    const receipt = receiptCosts?.get(barcode);
     return {
       optionName: text(option.optionName) || "옵션",
       saleOption: text(option.saleOption),
-      barcode:
-        rawOptions.length === 1
-          ? singleOptionBarcode
-          : normalizeCode(option.barcode),
+      barcode,
       optionBarcodeNo: text(option.optionBarcodeNo).toUpperCase(),
-      baseSalePriceKrw: nonNegativeInteger(option.baseSalePriceKrw),
+      baseSalePriceKrw: receipt ? receipt.unitCostKrw * receipt.unitsPerOrder * 2 : nonNegativeInteger(option.baseSalePriceKrw),
       unitCostKrw: nonNegativeInteger(option.unitCostKrw),
       stockStatus: text(option.stockStatus).toUpperCase(),
       index,
@@ -165,6 +167,8 @@ export function buildProductLaunchShoplingPayload(
   });
 
   const errors: string[] = [];
+  if (receiptCosts && (!receiptCosts.size || [...receiptCosts.keys()].some(code => !options.some(o => o.barcode === code))))
+    errors.push("입고 B코드와 샵플링 등록 옵션이 다릅니다.");
   if (!text(item.id)) errors.push("출시 상품 ID가 없습니다.");
   if (!modelNumber) errors.push("모델번호가 없습니다.");
   if (!modelName) errors.push("모델명이 없습니다.");
@@ -253,12 +257,13 @@ export function buildProductLaunchShoplingPayload(
       multipliers[channel.key],
       DEFAULT_MULTIPLIERS[channel.key],
     );
-    const pricedOptions = options.map((option) => ({
-      ...option,
-      finalSalePriceKrw: roundUpShoplingPriceKrw(
-        option.baseSalePriceKrw * multiplier,
-      ),
-    }));
+    const pricedOptions = options.map(option => {
+      const receipt = receiptCosts?.get(option.barcode);
+      const finalSalePriceKrw = receipt ? internalPriceGroupTarget({
+        latestCostKrw: receipt.unitCostKrw, unitsPerOrder: receipt.unitsPerOrder, productGroup: channel.label,
+      }) : roundUpShoplingPriceKrw(option.baseSalePriceKrw * multiplier);
+      return { ...option, finalSalePriceKrw };
+    });
     const salePrice = Math.min(...pricedOptions.map((option) => option.finalSalePriceKrw));
     const orgPrice = resolveProductLaunchBasePurchasePriceKrw(salePrice);
     const seoChannelName = seoFinal

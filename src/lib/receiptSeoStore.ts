@@ -22,6 +22,7 @@ import { calculateSeoShoplingProductDbCapacity } from "./seoShoplingProductDbCap
 import {
   buildReceiptSeoReport,
   receiptSeoPriceReady,
+  selectReceiptSeoOptionCosts,
   receiptSeoRecord,
   type ReceiptSeoCard,
   type ReceiptSeoReport,
@@ -35,7 +36,7 @@ const text = (v: unknown) => String(v ?? "").trim();
 const codes = (v: unknown) => (Array.isArray(v) ? v.map(text) : []);
 const empty = (): ReceiptSeoReport => ({ rows: [], coveredItemIds: [] });
 
-async function readIntake(db: Db, selected?: string) {
+async function readIntake(db: Db, selected?: string, optionCodes?: string[]) {
   // The original receipt is the durable membership. Even a missing launch card or a later
   // failure cannot drop it. Read the later receipts too before accepting an older draft.
   const selectedReceipts = selected
@@ -46,17 +47,16 @@ async function readIntake(db: Db, selected?: string) {
     !selectedReceipts.some((r) => receiptSeoRecord(r.result_snapshot).receiptId)
   )
     return [];
-  const marked = await pages(
-    () =>
-      db
-        .from("commerce_operation_runs")
-        .select("source_event_id,receipt_draft:result_snapshot->>draftId")
-        .eq("status", "SUCCEEDED")
-        .eq("operation_type", "CHINA_ORDER_COMMITMENT_EVENT")
-        .eq("source", "ops-center-internal-china-receipt")
-        .eq("result_snapshot->>seoRotationIntakeVersion", "1"),
-    "source_event_id",
-  );
+  const markedQuery = () => db
+    .from("commerce_operation_runs")
+    .select("source_event_id,receipt_draft:result_snapshot->>draftId")
+    .eq("status", "SUCCEEDED")
+    .eq("operation_type", "CHINA_ORDER_COMMITMENT_EVENT")
+    .eq("source", "ops-center-internal-china-receipt")
+    .eq("result_snapshot->>seoRotationIntakeVersion", "1");
+  const marked = optionCodes
+    ? await byIds(optionCodes, codes => markedQuery().in("result_snapshot->>barcode", codes), "source_event_id")
+    : await pages(markedQuery, "source_event_id");
   const ids = new Set(marked.map((r) => purchaseRunDraftId(r.receipt_draft)));
   const legacyPreview = selected && !ids.has(selected) ? selected : undefined;
   if (selected) ids.add(selected);
@@ -81,7 +81,7 @@ async function readIntake(db: Db, selected?: string) {
       rows.map((r) => text(receiptSeoRecord(r.result_snapshot).cycleMonth)),
     );
     if (months.size !== 1) throw new Error("입고 원장의 차시 월을 확인하세요.");
-    const targets = receiptOnSaleTargets(draftId, rows);
+    const targets = receiptOnSaleTargets(draftId, rows).filter(target => !optionCodes || optionCodes.includes(target.barcode));
     const [logs, price] = await Promise.all([
       readReceiptJournal(draftId, false),
       loadMonthlyPriceStatus([...months][0], draftId),
@@ -121,7 +121,11 @@ async function readIntake(db: Db, selected?: string) {
         savedPricePlans.set(text(audit.item_id), fingerprint);
     }
     const events = logs.map((r) => receiptSeoRecord(r.input_snapshot));
-    for (const target of targets)
+    for (const target of targets) {
+      const cost = price.run?.source_snapshot.costs.find(c => c.barcode === target.barcode);
+      const listings = price.items.flatMap(i => i.candidate.pricingBasis === "RECEIVED_COST" ?
+        i.candidate.options.filter(o => o.barcode === target.barcode && o.currentCostKrw === cost?.unitCostKrw)
+          .map(o => ({ goodsKey: i.goods_key, unitsPerOrder: o.unitsPerOrder })) : []);
       lines.push({
         ...target,
         draftId,
@@ -134,11 +138,19 @@ async function readIntake(db: Db, selected?: string) {
           )
           .map((i) => i.goods_key),
         priceReady: receiptSeoPriceReady(target, draftId, price, confirmed, savedPricePlans),
+        registrationCost: cost && listings.length ? {unitCostKrw: cost.unitCostKrw, listings} : undefined,
         saleReady:
           receiptOnSaleState(target, undefined, events).state === "ACCEPTED",
       });
+    }
   }
   return lines;
+}
+
+export async function loadReceiptSeoOptionCosts(codes: string[], previousKeys: string[]) {
+  const db = await createSupabaseAdminClient();
+  if (!db) throw new Error("입고 가격 원장을 연결할 수 없습니다.");
+  return selectReceiptSeoOptionCosts(codes, previousKeys, await readIntake(db, undefined, codes));
 }
 
 export async function readReceiptSeoReport(
