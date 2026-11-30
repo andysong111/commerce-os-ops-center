@@ -1,16 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sourcingReceiptProofs, reconcileSourcingReceiptArtifacts } from '../src/lib/sourcingReceiptLifecycleCore.ts';
-import {loadPurchaseCycleModule} from "./helpers/purchaseCycleHarness.mjs";
-test("warehouse receipts use the credential for storage or its accepted product-master integration",async()=>{
+import {confirmSourcingWarehouseReceipt} from "../src/lib/sourcingReceiptBridge.ts";
+test("warehouse receipts use the credential for storage or its accepted product-master integration",async(t)=>{
+  for(const name of ["SOURCING_STORAGE_INTEGRATION_SECRET","STORAGE_INTEGRATION_SECRET","SOURCING_ENGINE_INTEGRATION_SECRET","SOURCING_STORAGE_INTAKE_URL","PRODUCT_MASTER_INTEGRATION_SECRET"]){
+    const old=process.env[name];delete process.env[name];t.after(()=>{if(old===undefined) delete process.env[name];else process.env[name]=old;});
+  }
+  process.env.SOURCING_ENGINE_INTEGRATION_SECRET="engine";process.env.PRODUCT_MASTER_INTEGRATION_SECRET="master";
   for(const [dedicated,expected] of [[undefined,"master"],["storage","storage"]]){
-    const env={SOURCING_ENGINE_INTEGRATION_SECRET:"engine",PRODUCT_MASTER_INTEGRATION_SECRET:"master",SOURCING_STORAGE_INTEGRATION_SECRET:dedicated};
-    const bridge=loadPurchaseCycleModule("src/lib/sourcingReceiptBridge.ts",{}, {process:{env},fetch:async(url,opts)=>{
+    if(dedicated) process.env.SOURCING_STORAGE_INTEGRATION_SECRET=dedicated;
+    const mock=t.mock.method(globalThis,"fetch",async(url,opts)=>{
       assert.equal(new URL(url).hostname,"storage-organization.vercel.app");
       assert.equal(opts.headers["x-commerce-os-integration-secret"],expected);
       return Response.json({ok:true,status:"RECEIVED",assignedCode:"BBA8-1",modelNumber:"AAA493",skuId:"sku"});
-    }});
-    await bridge.confirmSourcingWarehouseReceipt({receiptId,barcode:"BBA8-1",payload:{sourcingConfirmed:true,sourcingIntakeId:intakeId,modelNo:"AAA493"}});
+    });
+    await confirmSourcingWarehouseReceipt({receiptId,barcode:"BBA8-1",payload:{sourcingConfirmed:true,sourcingIntakeId:intakeId,modelNo:"AAA493"}});
+    mock.mock.restore();
   }
 });
 const receiptId='11111111-1111-4111-8111-111111111111';
