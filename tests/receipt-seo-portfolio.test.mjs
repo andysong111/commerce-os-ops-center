@@ -280,6 +280,12 @@ test("price proof is bound to all listings, receipt IDs, quantity and the select
   assert.ok(!ready(item, { ...target, receiptId: "wrong" }));
   assert.ok(!ready(item, { ...target, quantity: 9 }));
   assert.ok(!ready({ ...item, state: "RESENDING" }));
+  const marketFailure = { ...item, state: "RESENDING", error_code: "MONTHLY_PRICE_RELIST_REQUIRED" };
+  const savedPriceReady = (current, fingerprint) => receiptSeoPriceReady(target, draftId,
+    {run,items:[current]}, new Set(), new Map([[current.id,fingerprint]]));
+  assert.ok(savedPriceReady(marketFailure, "hash"));
+  assert.ok(!savedPriceReady(marketFailure, "old-plan"));
+  assert.ok(!savedPriceReady({...marketFailure, state:"UNCERTAIN"}, "hash"));
   assert.ok(
     !ready({
       ...item,

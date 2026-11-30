@@ -162,7 +162,17 @@ try{
   assert.ok(events.includes('prepare'));
   scenario='happy';item=makeItem();started=true;events=[];
   item.state='RESENDING';item.errorCode='MONTHLY_PRICE_MARKET_RESULT_REVIEW_REQUIRED';item.transmission={token,fingerprint};
+  Object.assign(item.plan.targets[1], {before:{sellPrice:1350},target:{sellPrice:1490}});
+  extraItems=[{...makeItem(),id:secondItemId,goodsKey:'1234568',state:'QUEUED',plan:null}];
   await page.goto(url);
+  assert.equal(await page.getByRole('button',{name:/예상 가격 계산 계속/}).isEnabled(),true);
+  await page.getByText('샵플링 쇼핑몰별 판매가',{exact:true}).click();
+  const mallPriceRow=page.getByRole('row').filter({has:page.getByRole('cell',{name:'도매꾹',exact:true})});
+  await mallPriceRow.getByText('1,350원').waitFor();
+  await mallPriceRow.getByText('1,490원').waitFor();
+  assert.equal(events.length,0);
+  extraItems=[];
+  await page.getByText(/과거 마켓 전송 기록/).click();
   await page.getByRole('button',{name:/과거 1건 실제 가격 확인 · 미반영만 재전송/}).click();
   await page.getByText(/과거 전송결과 정리 완료 · 이미 정상 0건 · 실제 미반영 재전송 1건/).waitFor({state:'attached'});
   assert.deepEqual(events,['reviewLegacyTransmission','resendReport']);
@@ -175,6 +185,7 @@ try{
   const reviewAfterFailure={...makeItem(),id:secondItemId,goodsKey:'1234568',state:'RESENDING',errorCode:'MONTHLY_PRICE_MARKET_RESULT_REVIEW_REQUIRED',transmission:{token:'88888888-8888-4888-8888-888888888888',fingerprint}};
   extraItems=[reviewAfterFailure];
   await page.goto(url);await page.evaluate(goodsKey=>{window.bridgeMarketReadFailures[goodsKey]=1;},item.goodsKey);
+  await page.getByText(/과거 마켓 전송 기록/).click();
   await page.getByRole('button',{name:/과거 2건 실제 가격 확인 · 미반영만 재전송/}).click();
   await page.getByText(/과거 전송결과 정리 완료 · 이미 정상 0건 · 실제 미반영 재전송 1건 · 확인 보류 1건 · 조회 실패 1건/).waitFor({state:'attached'});
   assert.equal(item.errorCode,'MONTHLY_PRICE_MARKET_RESULT_REVIEW_REQUIRED');
@@ -187,7 +198,8 @@ try{
   item.state='RESENDING';item.errorCode='MONTHLY_PRICE_RELIST_REQUIRED';item.transmission={token,fingerprint};
   await page.goto(url);
   assert.equal(await page.getByRole('button',{name:/미완료 가격조정 이어가기|이전 실행 재확인·이어가기/}).count(),0);
-  await page.getByText(/3단계 재전송까지 실패한 1건은 삭제 후 재등록 대상으로 분리했습니다/).waitFor({state:'attached'});
+  await page.getByText(/과거 마켓 전송 기록/).click();
+  await page.getByText(/마켓 전송 실패 1건 · 후속 처리 보류/).waitFor();
   scenario='happy';item=makeItem();started=false;events=[];await page.goto(url+'?ready=0');assert.equal(await page.getByRole('button',{name:/예상 가격 확인/}).isDisabled(),true);
   // Real DOM parsers in Chromium. The source price-setting page and the
   // registered-shop page are separate evidence surfaces.
