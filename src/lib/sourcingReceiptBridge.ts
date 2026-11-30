@@ -37,8 +37,10 @@ function connection() {
     "https://storage-organization.vercel.app/api/sourcing-intake"
   ).trim();
   const secret = (
-    process.env.SOURCING_ENGINE_INTEGRATION_SECRET ||
-    process.env.PRODUCT_MASTER_INTEGRATION_SECRET
+    process.env.SOURCING_STORAGE_INTEGRATION_SECRET ||
+    process.env.STORAGE_INTEGRATION_SECRET ||
+    process.env.PRODUCT_MASTER_INTEGRATION_SECRET ||
+    process.env.SOURCING_ENGINE_INTEGRATION_SECRET
   )?.trim();
   const url = new URL(base);
   if (url.protocol !== "https:" || !secret) {

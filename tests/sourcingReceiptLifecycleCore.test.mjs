@@ -1,6 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sourcingReceiptProofs, reconcileSourcingReceiptArtifacts } from '../src/lib/sourcingReceiptLifecycleCore.ts';
+import {loadPurchaseCycleModule} from "./helpers/purchaseCycleHarness.mjs";
+test("warehouse receipts use the credential for storage or its accepted product-master integration",async()=>{
+  for(const [dedicated,expected] of [[undefined,"master"],["storage","storage"]]){
+    const env={SOURCING_ENGINE_INTEGRATION_SECRET:"engine",PRODUCT_MASTER_INTEGRATION_SECRET:"master",SOURCING_STORAGE_INTEGRATION_SECRET:dedicated};
+    const bridge=loadPurchaseCycleModule("src/lib/sourcingReceiptBridge.ts",{}, {process:{env},fetch:async(url,opts)=>{
+      assert.equal(new URL(url).hostname,"storage-organization.vercel.app");
+      assert.equal(opts.headers["x-commerce-os-integration-secret"],expected);
+      return Response.json({ok:true,status:"RECEIVED",assignedCode:"BBA8-1",modelNumber:"AAA493",skuId:"sku"});
+    }});
+    await bridge.confirmSourcingWarehouseReceipt({receiptId,barcode:"BBA8-1",payload:{sourcingConfirmed:true,sourcingIntakeId:intakeId,modelNo:"AAA493"}});
+  }
+});
 const receiptId='11111111-1111-4111-8111-111111111111';
 const intakeId='22222222-2222-4222-8222-222222222222';
 const outboxId='33333333-3333-4333-8333-333333333333';
