@@ -6,7 +6,7 @@ import { loadPurchaseCycleModule as load, barcode, receiptCost, receiptOperation
 const core = load("src/lib/internalChinaReceiptFollowupCore.ts");
 const repair = load("src/lib/internalChinaReceiptFollowupRepair.ts", { "./internalChinaReceiptFollowupCore": core });
 
-function monthlyHarness(count, { missingAt = -1, failureAt = -1, pageErrorAt = -1, truncated = false, invalidId = false } = {}) {
+function monthlyHarness(count, { missingAt = -1, failureAt = -1, pageErrorAt = -1, truncated = false, invalidId = false, disposed = false } = {}) {
   const costs = Array.from({ length: count }, (_, index) => {
     const receiptId = `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`;
     return { ...receiptCost, receiptId, id: `china-receipt:${receiptId}:${barcode}` };
@@ -18,6 +18,7 @@ function monthlyHarness(count, { missingAt = -1, failureAt = -1, pageErrorAt = -
     return row;
   });
   if (invalidId) rows[0].result_snapshot.receiptId = "invalid";
+  if (disposed) rows.push({ result_snapshot: { disposed: true, actualOrderEvidenceReconciled: true } });
   const before = JSON.stringify(rows);
   const calls = [], ranges = [];
   let active = 0, maximumActive = 0, cacheReads = 0;
@@ -104,6 +105,14 @@ test("a missing receipt and a failed read after receipt 30 stay pending without 
   assert.equal(result[31].errorCode, "RECEIPT_FOLLOWUP_READBACK_HTTP_503");
   assert.equal(result[33].state, "VERIFIED");
   assert.equal(h.maximumActive(), 3);
+  h.assertUnchanged();
+});
+
+test("disposed stock does not hide the verified receipts in the same month", async () => {
+  const h = monthlyHarness(1, { disposed: true });
+  const result = await h.service.loadInternalChinaReceiptFollowups("2026-09");
+  assert.equal(result.length, 1);
+  assert.equal(result[0].state, "VERIFIED");
   h.assertUnchanged();
 });
 

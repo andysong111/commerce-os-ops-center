@@ -450,3 +450,15 @@ test("latest source payload survives ledger reduction for pre-inbound sourcing m
   assert.equal(snapshot.latestPayload.productName, "검증 신규상품");
   assert.equal(snapshot.latestPayload.unitPriceCny, 8.7);
 });
+
+test("only a confirmed physical receipt can project an overage above the ordered quantity",()=>{
+  const draftId="fast-purchase-draft:"+"1".repeat(20), physicalHash="sha256:"+"3".repeat(64), receiptId="12345678-1234-4412-8000-123456789012"; const date="2026-01-04T10:00:00Z", barcode="BAA1-1";
+  const event={sourceSystem:"fast-purchase-mvp",sourceRunId:draftId,sourceLineId:"line",barcode,
+    sourceEventId:"receipt:"+receiptId+":"+barcode,status:"RECEIVED",orderedQuantity:10,receivedQuantity:15,occurredAt:date,
+    payload:{receiptId,receivedNow:15,confirmedPhysicalHash:physicalHash,pricingVoucherHash:"a".repeat(64)}};
+  const run=(source)=>buildChinaOrderLedgerSummary([{source,input_snapshot:event,started_at:date}]).commitments[0];
+  assert.equal(run("ops-center-internal-china-receipt").receivedQuantity,15);
+  assert.equal(run("ops-center-internal-china-receipt").orderedQuantity,10);
+  assert.equal(run("ops-center-internal-china-receipt").openQuantity,0);
+  assert.equal(run("other").receivedQuantity,10);
+});

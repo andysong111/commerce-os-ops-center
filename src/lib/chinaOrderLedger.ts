@@ -100,6 +100,7 @@ export type ChinaOrderLedgerSummary = {
 };
 
 type StoredOperationRow = {
+  source?: unknown;
   source_event_id?: unknown;
   input_snapshot?: unknown;
   started_at?: unknown;
@@ -237,6 +238,7 @@ export function reduceChinaOrderCommitmentEvents(
   let receivedQuantity = 0;
   let cancelledQuantity = 0;
   let manualAddedQuantity = 0;
+  let confirmedPhysicalQuantity = 0;
   let sourceRunId = first.sourceRunId;
   let reservedAt: string | null = null;
   let orderedAt: string | null = null;
@@ -296,7 +298,14 @@ export function reduceChinaOrderCommitmentEvents(
       );
     }
 
-    receivedQuantity = Math.min(committedQuantity, receivedQuantity);
+    const proof = payloadObject(event.payload);
+    if (event.status === "RECEIVED" && /^sha256:[a-f0-9]{64}$/.test(String(proof.confirmedPhysicalHash)) &&
+        /^[a-f0-9]{64}$/.test(String(proof.pricingVoucherHash)) &&
+        event.sourceEventId === "receipt:" + proof.receiptId + ":" + event.barcode &&
+        event.receivedQuantity === proof.receivedNow) {
+      confirmedPhysicalQuantity = Math.max(confirmedPhysicalQuantity, event.receivedQuantity ?? 0);
+    }
+    receivedQuantity = Math.min(Math.max(committedQuantity, confirmedPhysicalQuantity), receivedQuantity);
     cancelledQuantity = Math.min(
       Math.max(0, committedQuantity - receivedQuantity),
       cancelledQuantity,
@@ -380,7 +389,8 @@ function eventFromOperation(row: StoredOperationRow) {
       occurredAt:
         text(snapshot.occurredAt) || text(row.started_at) || undefined,
       note: text(snapshot.note),
-      payload: snapshot.payload,
+      payload: row.source !== "ops-center-internal-china-receipt" && payloadObject(snapshot.payload).confirmedPhysicalHash
+        ? { ...payloadObject(snapshot.payload), confirmedPhysicalHash: undefined } : snapshot.payload,
     });
   } catch {
     return null;
@@ -459,7 +469,7 @@ export async function loadChinaOrderLedger() {
   }
   const result = await admin
     .from("commerce_operation_runs")
-    .select("source_event_id,input_snapshot,started_at")
+    .select("source,source_event_id,input_snapshot,started_at")
     .eq("operation_type", CHINA_ORDER_EVENT_OPERATION_TYPE)
     .eq("status", "SUCCEEDED")
     .order("started_at", { ascending: false })
@@ -504,7 +514,7 @@ export async function loadChinaOrderSourcingIdentityHistory(
   }
   const result = await admin
     .from("commerce_operation_runs")
-    .select("source_event_id,input_snapshot,started_at")
+    .select("source,source_event_id,input_snapshot,started_at")
     .eq("operation_type", CHINA_ORDER_EVENT_OPERATION_TYPE)
     .eq("status", "SUCCEEDED")
     .in("input_snapshot->>barcode", normalizedBarcodes)

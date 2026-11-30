@@ -148,7 +148,7 @@ export function receiptSeoPriceReady(
     !cost ||
     run.source_snapshot.draftId !== draftId ||
     cost.draftId !== draftId ||
-    cost.provenance !== "CONFIRMED_RECEIPT_AND_CLOSED_COST" ||
+    !["CONFIRMED_RECEIPT_AND_CLOSED_COST", "CONFIRMED_PHYSICAL_AND_ORDER_COST"].includes(cost.provenance) ||
     cost.quantity !== target.quantity ||
     !cost.receiptIds.includes(target.receiptId)
   )

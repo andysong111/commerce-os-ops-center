@@ -1,3 +1,4 @@
+import { claimInboundReceiptMode } from "@/lib/inboundReceiptMode";
 import { createHash, randomUUID } from "node:crypto";
 import {
   summarizeStoredReceiptReplay,
@@ -357,6 +358,7 @@ export async function recordInternalChinaReceipt(input: InternalChinaReceiptInpu
   }
   if (receiptCosts.length !== operations.length) throw new Error("CHINA_RECEIPT_COST_CAPTURE_INCOMPLETE");
   const storedOperations = [...reconciliationOperations, ...operations];
+  await claimInboundReceiptMode(draftId, "PURCHASE_PAYMENT");
   const { baseUrl, secret } = supabaseConnection();
   const response = await fetch(`${baseUrl}/rest/v1/commerce_operation_runs?on_conflict=source_event_id&select=source_event_id`, {
     method: "POST",

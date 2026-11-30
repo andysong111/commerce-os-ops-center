@@ -22,8 +22,21 @@ export async function readReceiptJournal(draftId: string | undefined, receipts: 
     const { data, error } = await query.order("source_event_id").range(offset, offset + 399);
     if (error || !Array.isArray(data)) throw new Error("이번 차시의 입고·전송 원장을 읽지 못했습니다.");
     all.push(...data);
-    if (data.length < 400) return all;
+    if (data.length < 400) break;
   }
+  if (!receipts) return all;
+  const vouchers = all.map(row=>receiptRecord(row.result_snapshot)).filter(row=>row.pricingVoucherHash);
+  if (!vouchers.length) return all;
+  const { readInboundRecord,postedId } = await import("./confirmedInboundVoucherStore");
+  const verified = new Map<string, unknown>();
+  for (const id of new Set(vouchers.map(row=>String(row.draftId)))) {
+    const posted = await readInboundRecord(postedId(id));
+    if (posted?.fingerprint) verified.set(id,posted.hash);
+  }
+  return all.filter(row => {
+    const event = receiptRecord(row.result_snapshot);
+    return !event.pricingVoucherHash || verified.get(String(event.draftId)) === event.pricingVoucherHash;
+  });
 }
 async function loadState(input: unknown, refreshTail = false) {
   const draftId = purchaseRunDraftId(input);

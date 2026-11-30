@@ -17,6 +17,13 @@ on:
       - "src/lib/ondolpassPhysicalReceipt*.ts"
       - "local-agent/src/payment-order-totals.mjs"
       - "tests/orderTotalReceipt.test.mjs"
+      - "tests/confirmedInboundVoucher.test.mjs"
+      - "src/lib/confirmedInbound*.ts"
+      - "local-agent/mobile-work-center/*inbound*"
+      - "src/lib/postConfirmedInboundVoucher.ts"
+      - "src/lib/inboundReceiptMode.ts"
+      - "src/app/api/china-order-manager/inbound-voucher/**"
+      - "src/components/china-order-manager/InboundVoucherEntry.tsx"
       - "src/lib/monthlyPriceActions.ts"
       - "src/lib/monthlyPriceCore.ts"
       - "src/lib/monthlyPriceShopling.ts"
@@ -172,6 +179,7 @@ jobs:
       - name: Run China order ledger and monthly budget tests
         run: >-
           node --experimental-strip-types --test
+          tests/confirmedInboundVoucher.test.mjs
           tests/orderTotalReceipt.test.mjs
           tests/monthly-price-actions.test.mjs
           tests/monthly-price-core.test.mjs
