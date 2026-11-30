@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { buildMonthlyPricePlan, monthlyValidateObservation, monthlyLiveProduct, monthlyMallPrices, assertMonthlyWritePreimage, assertMonthlyPendingOptionPreimage, verifyMonthlyPricePlan, resolveMonthlyPriceGroup, monthlyRecord, MONTHLY_PRICE_POLICY } from "@/lib/monthlyPriceCore";
 import { assertMonthlyEvidenceUnchanged } from "@/lib/monthlyPriceSource";
+import { assertReceivedOptionsTransmitted } from "@/lib/receiptOnSaleStore";
 import { loadShoplingProductGroupsByGoodsKey } from "@/lib/shopling/shoplingProductGroupRegistry";
 import { ensureMonthlyShoplingSaleStatus, readMonthlyLiveProduct, writeMonthlyShoplingPrice } from "@/lib/monthlyPriceShopling";
 import { withMonthlyPriceItem, saveMonthlyPriceItem, auditMonthlyPrice, type MonthlyPriceItem } from "@/lib/monthlyPriceStore";
@@ -96,12 +97,19 @@ export async function monthlyPriceItemAction(payload: Record<string, unknown>) {
       if (item.state === "WRITING" || item.state === "UNCERTAIN") return response(item);
       if (item.state !== "PREPARED" || !item.plan || item.plan.policy !== MONTHLY_PRICE_POLICY) return response(item);
       const write = item.plan.writes[item.write_index];
+      const allowDecrease = Boolean(run.source_snapshot.draftId) && item.candidate.pricingBasis === "RECEIVED_COST" && item.plan.pricingBasis === "RECEIVED_COST";
       if (!write) { item.state = "VERIFY_PENDING"; return response(item); }
+      if (run.source_snapshot.draftId) {
+        await assertReceivedOptionsTransmitted(run.source_snapshot.draftId, item.candidate.options.map(o => o.barcode));
+      }
       let dispatched = false;
       try {
         await assertMonthlyEvidenceUnchanged(run.source_snapshot.evidenceVersion, run.source_snapshot);
         const { observed, live: resolvedLive, resolution } = await resolveCurrentGroup(item, payload.observation);
         let live = resolvedLive;
+        if (run.source_snapshot.draftId && monthlyLiveProduct(item.candidate, live).saleStatus !== "B") {
+          throw new Error("MONTHLY_PRICE_ONSALE_REQUIRED");
+        }
         if (!resolution.group || resolution.group !== item.plan.productGroup) throw new Error("MONTHLY_PRICE_GROUP_CHANGED");
         if (item.plan.groupResolution === "EXACT" && resolution.source !== "EXACT") {
           throw new Error("MONTHLY_PRICE_GROUP_CHANGED");
@@ -119,7 +127,7 @@ export async function monthlyPriceItemAction(payload: Record<string, unknown>) {
         const liveProduct = monthlyLiveProduct(item.candidate, live);
         if (write.kind !== "OPTION_PRICE") assertMonthlyPendingOptionPreimage(item.plan, liveProduct.options);
         const current = write.mallKey ? monthlyMallPrices(observed, write.mallKey) : liveProduct.prices;
-        if (assertMonthlyWritePreimage(write, current, write.mallKey ? [] : liveProduct.options) === "ALREADY_APPLIED") {
+        if (assertMonthlyWritePreimage(write, current, write.mallKey ? [] : liveProduct.options, allowDecrease) === "ALREADY_APPLIED") {
           await auditMonthlyPrice(item, "WRITE_ALREADY_MATCHES", { writeIndex: item.write_index, current });
         } else {
           item.state = "WRITING";
@@ -127,13 +135,14 @@ export async function monthlyPriceItemAction(payload: Record<string, unknown>) {
           await saveMonthlyPriceItem(item);
           await auditMonthlyPrice(item, "WRITE_INTENT", { writeIndex: item.write_index, fingerprint: item.plan.fingerprint, write });
           dispatched = true;
-          await writeMonthlyShoplingPrice(item.goods_key, write);
+          await writeMonthlyShoplingPrice(item.goods_key, write, allowDecrease);
           await auditMonthlyPrice(item, "WRITE_ACK", { writeIndex: item.write_index });
         }
         item.write_index += 1;
         item.state = item.write_index >= item.plan.writes.length ? "VERIFY_PENDING" : "PREPARED";
         item.error_code = null;
       } catch (error) {
+        if (!dispatched && code(error) === "MONTHLY_PRICE_ONSALE_REQUIRED") throw error;
         // A positive API acknowledgement isn't readback; any ambiguous write is
         // frozen. A later click verifies first and never reapplies a percentage.
         item.state = dispatched || item.write_index > 0 || item.state === "WRITING" ? "UNCERTAIN" : "BLOCKED";

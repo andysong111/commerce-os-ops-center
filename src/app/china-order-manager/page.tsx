@@ -1,5 +1,9 @@
 import Link from "next/link";
 import { ForwarderInvoiceEntry } from "@/components/china-order-manager/ForwarderInvoiceEntry";
+import { PhysicalReceiptConfirm } from "@/components/china-order-manager/PhysicalReceiptConfirm";
+import { physicalReceiptFromObservation } from "@/lib/ondolpassPhysicalReceipt";
+import { physicalReceiptRecorded } from "@/lib/ondolpassPhysicalReceiptStore";
+import { readOrderReview } from "@/lib/purchaseOrderReviewStore";
 import { loadForwarderInvoice } from "@/lib/internalChinaForwarderInvoice";
 import { StockSyncHF15Bridge } from "@/components/china-order-manager/StockSyncHF15Bridge";
 import { ReceiptSeoPanel } from "@/components/china-order-manager/ReceiptSeoPanel";
@@ -439,6 +443,9 @@ export default async function ChinaOrderManagerPage({
         )
       : 0;
   const receiptDone = orderedQuantity > 0 && inboundOpenQuantity === 0;
+  const orderReview = barcodeReceiptEvidence ? await readOrderReview(barcodeReceiptEvidence).catch(() => undefined) : null;
+  const physical = !receiptDone && ondolpassObservation ? physicalReceiptFromObservation(ondolpassObservation) : null;
+  const physicalSaved = physical ? await physicalReceiptRecorded(physical).catch(() => null) : false;
   const barcodeStageDone = Boolean(barcodeCompletion) || receiptDone;
   const forwarderDone = selectedForwarderCloses.length > 0;
   const invoiceScope = barcodeCompletion && barcodeCompletion.cycleMonth === selectedMonth && !forwarderDone
@@ -790,14 +797,16 @@ export default async function ChinaOrderManagerPage({
               number="4"
               title="입고"
               state={
-                receiptDone
+                receiptDone || physicalSaved
                   ? "done"
                   : barcodeCompletion && hasOrder
                     ? "active"
                     : "wait"
               }
               detail={
-                receiptDone
+                physicalSaved && physical
+                  ? `온돌패스 실입고 ${money.format(physical.quantity)}개 확정 · 원가 반영 대기`
+                  : receiptDone
                   ? "추적 품목 입고 완료"
                   : !barcodeCompletion
                     ? "바코드 업무 종결 후 진행"
@@ -821,7 +830,15 @@ export default async function ChinaOrderManagerPage({
                   ? "5-5 결제 대조 안내"
                   : receiptDone ? "입고·원가 입력 보기" : "입고 처리로 이동"
               }
-            />
+            >
+              {physical && physicalSaved === false && <PhysicalReceiptConfirm draftId={physical.draftId} snapshotHash={physical.snapshotHash}
+                evidenceHash={physical.evidenceHash} quantity={physical.quantity} disposed={physical.disposed} quantityDifferences={physical.quantityDifferences} />}
+              {physicalSaved === null && <p className="text-xs text-amber-200">실입고 확정 기록 조회 지연 · 새로고침해 주세요.</p>}
+              {orderReview && <p className="text-xs text-white">주문 총액 일치 {orderReview.rows.filter(r => r.matched).length}/{orderReview.rows.length}건
+                {" · "}1688 품목 원가 확인 {orderReview.rows.filter(r => r.nativeCost).length}건
+                {orderReview.rows.some(r => r.refundCheck) && " · 환불 확인 대기 " + orderReview.rows.filter(r => r.refundCheck).length + "건"}</p>}
+              {orderReview === undefined && <p className="text-xs text-amber-200">주문 총액 대조 결과 조회 지연</p>}
+            </FlowStep>
             <FlowStep
               number="5"
               title="배송대행 실제비용·원가"

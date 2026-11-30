@@ -13,6 +13,17 @@ on:
       - "src/lib/purchaseCyclePreflightSpend*.ts"
       - "src/lib/internalChinaPurchaseBudgetAudit.ts"
       - "src/lib/internalChinaReceipt.ts"
+      - "src/lib/purchaseOrderReview*.ts"
+      - "src/lib/ondolpassPhysicalReceipt*.ts"
+      - "local-agent/src/payment-order-totals.mjs"
+      - "tests/orderTotalReceipt.test.mjs"
+      - "src/lib/monthlyPriceActions.ts"
+      - "src/lib/monthlyPriceCore.ts"
+      - "src/lib/monthlyPriceShopling.ts"
+      - "src/lib/monthlyPriceSource.ts"
+      - "tests/monthly-price-core.test.mjs"
+      - "src/lib/receiptOnSaleStore.ts"
+      - "tests/monthly-price-actions.test.mjs"
       - "src/lib/internalChinaForwarderInvoice.ts"
       - "src/lib/internalChinaForwarderCost.ts"
       - "src/lib/internalChinaForwarderStoredClose.ts"
@@ -87,6 +98,11 @@ jobs:
           src/lib/internalChinaOrderEvidence.ts
           src/lib/internalChinaPurchaseBudgetAudit.ts
           src/lib/internalChinaReceipt.ts
+          src/lib/purchaseOrderReview*.ts
+          src/lib/ondolpassPhysicalReceipt*.ts
+          local-agent/src/payment-order-totals.mjs
+          src/components/china-order-manager/PhysicalReceiptConfirm.tsx
+          src/app/api/china-order-manager/physical-receipt/route.ts
           src/app/api/china-order-manager/forwarder-invoice/route.ts
           src/components/china-order-manager/ForwarderInvoiceEntry.tsx
           src/lib/internalChinaForwarderInvoice.ts
@@ -156,6 +172,9 @@ jobs:
       - name: Run China order ledger and monthly budget tests
         run: >-
           node --experimental-strip-types --test
+          tests/orderTotalReceipt.test.mjs
+          tests/monthly-price-actions.test.mjs
+          tests/monthly-price-core.test.mjs
           tests/chinaOrderLedger.test.mjs
           tests/purchasePlanningFx.test.mjs
           tests/internalChinaPurchaseDraftMvp.test.mjs

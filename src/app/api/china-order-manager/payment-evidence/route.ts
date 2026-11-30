@@ -5,6 +5,7 @@ import { create1688ImportedPaymentEvidence, create1688PaymentEvidence, create168
 import { resolveProductLaunchIdentity } from "@/lib/productLaunchTrackerServer";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { loadChinaOrderLedger } from "@/lib/chinaOrderLedger";
+import { readOrderReview, recordOrderReview } from "@/lib/purchaseOrderReviewStore";
 
 export const runtime = "nodejs";
 
@@ -35,6 +36,11 @@ export async function GET(request: Request) {
     const evidence = await loadInternalChinaFreightBarcodeReceiptEvidence(completion);
     const expectedRows = evidence.lines.map(({ orderNo, barcode, quantity }) => ({ orderNo, barcode, quantity }));
     const context = { draftId, evidenceHash: evidence.evidenceHash, expectedRows };
+    if (new URL(request.url).searchParams.get("include") === "order-review") {
+      const previous = await readOrderReview(evidence);
+      return Response.json({ ok: true, context: { ...context, supportsOrderReview: true,
+        previousReviewHash: previous?.sourceHash ?? null } }, { headers });
+    }
     if (new URL(request.url).searchParams.get("include") === "settlement") {
       const admin = await createSupabaseAdminClient();
       if (!admin) throw new Error("PAYMENT_STORE_UNAVAILABLE");
@@ -57,6 +63,11 @@ export async function POST(request: Request) {
     const completion = await loadInternalChinaFreightBarcodeCompletion(draftId);
     if (!completion || completion.evidenceHash !== body?.barcodeEvidenceHash) {
       throw new Error("PAYMENT_BARCODE_VERSION_CONFLICT");
+    }
+    if (body.orderReview !== undefined) {
+      const scope = await loadInternalChinaFreightBarcodeReceiptEvidence(completion);
+      const review = await recordOrderReview(scope, body.orderReview, body.previousHash);
+      return Response.json({ ok: true, sourceHash: review.sourceHash });
     }
     const [barcodeEvidence, storedClose, admin, ledger] = await Promise.all([
       loadInternalChinaFreightBarcodeReceiptEvidence(completion),
@@ -119,6 +130,8 @@ export async function POST(request: Request) {
     const reason = error instanceof Error ? error.message : "PAYMENT_STORE_FAILED";
     const [code, detail] = reason.split(":");
     const messages: Record<string, string> = {
+      ORDER_REVIEW_SCOPE: "현재 차시 주문과 대조 대상이 다릅니다.",
+      ORDER_REVIEW_CONFLICT: "새로운 대조 기록이 있습니다. 현재 원본으로 다시 조회하세요.",
       PAYMENT_SETTLEMENT_INVALID: "주문별 지불액·환불액 또는 품목 원가 자료를 확인해 주세요.",
       PAYMENT_SETTLEMENT_ORDER_CONFLICT: "주문의 실지출이 품목 합계 또는 취소 상태와 일치하지 않습니다. " + (detail ?? ""),
       PAYMENT_BARCODE_VERSION_CONFLICT: "바코드 완료 원본을 확인할 수 없습니다. 화면을 새로고침하세요.",
