@@ -18,7 +18,7 @@ export async function pricingVoucherCosts(
   if (
     !proposal ||
     posted?.hash !== proposal.voucher.hash ||
-    !posted.fingerprint || posted.receiptId !== proposal.receiptId
+    !posted.fingerprint || posted.fxCorrectionPending || posted.receiptId !== proposal.receiptId
   )
     throw new Error("INBOUND_VOUCHER_CHANGED");
   const { voucher, receiptId } = proposal;

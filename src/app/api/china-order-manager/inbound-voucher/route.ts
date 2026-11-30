@@ -89,6 +89,8 @@ export async function POST(request: Request) {
   } catch (error) {
     const code = error instanceof Error ? error.message.split(":")[0] : "";
     const reasons: Record<string, string> = {
+      INBOUND_VOUCHER_SAVED_FX:
+        "이 차시의 ECB 기준환율을 발주초안에 저장한 뒤 원가 전표를 다시 준비해 주세요.",
       INBOUND_VOUCHER_ORDER_TOTAL:
         "품목별 원가 합과 주문 총액을 확인해 주세요.",
       INBOUND_VOUCHER_QUANTITY: "온돌패스 실입고와 원가 자료 수량이 다릅니다.",
