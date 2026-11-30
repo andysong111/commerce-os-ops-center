@@ -106,7 +106,9 @@ export async function loadInternalChinaReceiptFollowups(cycleMonth: string) {
   if (!complete) throw new Error("RECEIPT_FOLLOWUP_LEDGER_TRUNCATED");
   const grouped = new Map<string, ReceiptStoredRow[]>();
   for (const row of rows) {
-    const id = String(receiptRecord(row.result_snapshot).receiptId ?? "");
+    const record = receiptRecord(row.result_snapshot);
+    if (record.actualOrderEvidenceReconciled === true && !record.receiptId) continue;
+    const id = String(record.receiptId ?? "");
     if (!validInternalReceiptId(id)) throw new Error("RECEIPT_FOLLOWUP_LEDGER_ID_INVALID");
     grouped.set(id, [...(grouped.get(id) ?? []), row]);
   }
