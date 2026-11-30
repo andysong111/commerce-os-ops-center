@@ -198,7 +198,7 @@ test("step 5 renders the invoice inline before payment and inventory close, with
   assert.doesNotMatch(entry, /<details|window.confirm|api\/china-order-manager\/forwarder-cost/);
   assert.match(entry, /<input id="forwarder-invoice-amount"/);
   assert.match(panel, /invoiceAmount === undefined \? won\(forwarderCostInput\) : invoiceAmount \?\? 0/);
-  assert.match(page, /ready=\{receiptDone && \(forwarderDone \|\| voucherDone\)\}/);
+  assert.match(page, /ready=\{receiptDone && \(voucherDone \? voucherVerified : forwarderDone\)\}/);
 });
 
 test("receipt engine never receives more than the current open quantity", () => {

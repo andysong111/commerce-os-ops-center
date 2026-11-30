@@ -223,6 +223,7 @@ async function receiptBackend(options={}) {
     internalChinaReceiptOrderItemId,MAX_RECEIPT_LINES,
     summarizeStoredReceiptReplay,validReceiptRequestId,
     CHINA_ORDER_EVENT_OPERATION_TYPE:'CHINA_ORDER_COMMITMENT_EVENT',
+    claimInboundReceiptMode:async(id,mode)=>{assert.equal(id,draftId);assert.equal(mode,'PURCHASE_PAYMENT');},
     loadChinaOrderLedger:async()=>({error:null,commitments:[commitment]}),
     normalizeChinaOrderCommitmentEvent:x=>x,
     buildInternalChinaActualPurchaseCostDraft:({baseDraft})=>baseDraft,

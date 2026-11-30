@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
 export function InboundVoucherEntry({
@@ -13,8 +13,42 @@ export function InboundVoucherEntry({
   posted: boolean;
 }) {
   const router = useRouter();
+  const [jobId,setJobId] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!jobId || hash) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const controller = new AbortController();
+    const until = Date.now() + 10 * 60_000;
+    async function poll() {
+      try {
+        const result = await fetch("/api/mobile-work-center",{cache:"no-store",signal:controller.signal});
+        const data = await result.json();
+        const job = data.jobs?.find((entry:{id:string}) => entry.id === jobId);
+        if (job && job.status !== "running" && job.status !== "queued") {
+          setNotice("업무 PC의 대조가 끝났습니다. 원가 준비 결과를 확인하세요.");
+          setJobId(""); router.refresh(); return;
+        }
+      } catch { if (controller.signal.aborted) return; }
+      if (Date.now() >= until) { setJobId("");setNotice("업무센터 5-5에서 진행 상황을 확인하세요.");router.refresh();return; }
+      if (!controller.signal.aborted) timer = setTimeout(poll, 7000);
+    }
+    timer = setTimeout(poll, 4000);
+    return () => {controller.abort();clearTimeout(timer);};
+  }, [jobId,hash,router]);
+  async function prepare() {
+    setBusy(true);
+    try {
+      const id = crypto.randomUUID();
+      const result = await fetch("/api/mobile-work-center", {method:"POST",headers:{"content-type":"application/json"},
+        body:JSON.stringify({type:"enqueue",command:{id,issuedAt:Date.now(),actionId:"1688-payment-review",execute:true,confirmed:true,draftId}})});
+      const data = await result.json();
+      if (!result.ok || !data.ok) throw new Error(result.status===401 || result.status===403 ? "운영자 로그인이 필요합니다." : "업무 PC 연결과 진행 중인 업무를 확인하세요.");
+      setJobId(id);setNotice("업무 PC에서 5-5 결제 대조와 발주 원가 확인을 시작합니다.");
+    } catch (error) {setNotice(error instanceof Error ? error.message : "업무 PC 연결을 확인하세요.");}
+    finally {setBusy(false);}
+  }
   async function submit(action: "stage" | "post", file?: File) {
     if (busy) return;
     setBusy(true);
@@ -56,7 +90,10 @@ export function InboundVoucherEntry({
     <div className="mt-3 space-y-2 text-sm">
       {!hash && (
         <p>
-          업무 PC에서 결제 대조를 실행하면 발주 원가가 연결됩니다.{" "}
+          <button type="button" disabled={busy || !!jobId} onClick={()=>void prepare()}
+            className="rounded bg-cyan-200 px-3 py-2 font-semibold text-slate-950 disabled:opacity-60">
+            {jobId ? "업무 PC에서 원가 확인 중…" : "발주 원가 불러오기"}
+          </button>{" "}
           <a
             className="underline"
             href={
@@ -112,7 +149,7 @@ export function InboundVoucherEntry({
               className="underline"
               href={
                 "/login?force=1&next=" +
-                encodeURIComponent("/china-order-manager?draft=" + draftId)
+                encodeURIComponent("/china-order-manager?run=" + draftId)
               }
             >
               운영자 로그인

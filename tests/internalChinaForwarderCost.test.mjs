@@ -250,7 +250,7 @@ test("normal receipt panel previews the actual multiplier and downstream cost se
   assert.ok(panel.includes("월 가격조정으로 이동"));
   assert.ok(panel.includes("#monthly-price"));
   assert.ok(page.includes("MonthlyPricePanel"));
-  assert.ok(page.includes("ready={receiptDone && (forwarderDone || voucherDone)}"));
+  assert.ok(page.includes("ready={receiptDone && (voucherDone ? voucherVerified : forwarderDone)}"));
   assert.equal(panel.includes("상품등급"), false);
 });
 

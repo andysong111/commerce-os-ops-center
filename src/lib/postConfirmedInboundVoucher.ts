@@ -6,6 +6,7 @@ import {
 import {
   loadInboundProposal,
   lockInboundProposal,
+  verifyPostedInbound,
   inboundStore,
   postedId,
   readInboundRecord,
@@ -225,6 +226,8 @@ export async function postConfirmedInboundVoucher(
   if (posted?.hash !== hash || posted.receiptId !== receiptId)
     throw new Error("INBOUND_VOUCHER_CHANGED");
   const followup = await retryInternalChinaReceiptFollowup(receiptId);
+  if (followup.state === "VERIFIED" && followup.fingerprint) await verifyPostedInbound(draftId, hash, followup.fingerprint);
+  else throw new Error("INBOUND_VOUCHER_READBACK");
   return {
     quantity: voucher.quantity,
     receiptId,

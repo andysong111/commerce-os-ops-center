@@ -68,6 +68,16 @@ export async function loadInboundProposal(draftId: string) {
     throw new Error("INBOUND_VOUCHER_CHANGED");
   return { ...plan, receiptId: saved.receiptId };
 }
+export async function verifyPostedInbound(draftId: string, hash: string, fingerprint: string) {
+  const id = postedId(draftId);
+  const posted = await readInboundRecord(id);
+  if (posted?.hash !== hash || !/^sha256:[a-f0-9]{64}$/.test(fingerprint)) throw new Error("INBOUND_VOUCHER_READBACK");
+  if (posted.fingerprint === fingerprint) return;
+  const result = await (await inboundStore()).from("commerce_operation_runs")
+    .update({result_snapshot:{...posted,fingerprint},updated_at:new Date().toISOString()}).eq("source_event_id",id)
+    .eq("result_snapshot->>hash",hash);
+  if (result.error || (await readInboundRecord(id))?.fingerprint !== fingerprint) throw new Error("INBOUND_VOUCHER_READBACK");
+}
 export async function lockInboundProposal(draftId: string, hash: string) {
   const previous = await readInboundRecord(stageId(draftId));
   if (previous?.hash !== hash) throw new Error("INBOUND_VOUCHER_CHANGED");

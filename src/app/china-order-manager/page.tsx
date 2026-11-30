@@ -310,6 +310,7 @@ export default async function ChinaOrderManagerPage({
     readInboundRecord(postedId(selectedDraftId)).catch(() => undefined),
   ]) : [null,null];
   const voucherDone = Boolean(voucherPosted && voucherStage && voucherPosted.hash === voucherStage.hash);
+  const voucherVerified = voucherDone && Boolean(voucherPosted?.fingerprint);
   const orderedQuantity = voucherDone ? Number(voucherPosted!.ordered) : total(
     effectiveReceiptOrderLines,
     (row) => row.orderedQuantity,
@@ -868,7 +869,7 @@ export default async function ChinaOrderManagerPage({
                     draftId={invoiceScope.draftId} cycleMonth={selectedMonth} evidenceHash={invoiceScope.evidenceHash}
                     invoice={invoiceRead.invoice} />)}
             </FlowStep>
-            {selectedDraftId && <MonthlyPricePanel month={selectedMonth} draftId={selectedDraftId} ready={receiptDone && (forwarderDone || voucherDone)}>
+            {selectedDraftId && <MonthlyPricePanel month={selectedMonth} draftId={selectedDraftId} ready={receiptDone && (voucherDone ? voucherVerified : forwarderDone)}>
               <ReceiptOnSalePanel key={selectedDraftId} draftId={selectedDraftId} />
               <ReceiptSeoPanel key={"seo-" + selectedDraftId} draftId={selectedDraftId} />
               <ReceiptRestockAlerts key={"sms-" + selectedDraftId} draftId={selectedDraftId} />
