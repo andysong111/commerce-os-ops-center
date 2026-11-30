@@ -3,13 +3,37 @@ import test from "node:test";
 import {
   buildReceiptSeoReport,
   receiptSeoPriceReady,
+  selectReceiptSeoOptionCosts,
   receiptSeoRunId,
   receiptSeoSuccessors,
 } from "../src/lib/receiptSeoPortfolio.ts";
+import { buildProductLaunchShoplingPayload } from "../src/lib/productLaunchTrackerShopling.ts";
+import { internalPriceGroupTarget } from "../src/lib/internalChinaPriceGroupPolicy.ts";
 import { SEO_LISTING_SHADOW_EXPECTED_PROFILES as profiles } from "../src/lib/seoListingLifecycleReconciliation.ts";
 
 const now = new Date("2026-11-28T00:00:00Z"),
   draftId = "fast-purchase-draft:5cabcbeeffd1b884a074";
+test("new receipt rotation uses confirmed B-code cost and pack size on all six Shopling groups", () => {
+  const barcode = "BCE6-1";
+  const source = line(barcode, { registrationCost: {unitCostKrw:1925, listings:[
+    {goodsKey:"123",unitsPerOrder:2}, {goodsKey:"789",unitsPerOrder:5},
+  ]}});
+  assert.throws(() => selectReceiptSeoOptionCosts([barcode], [], [source]));
+  assert.throws(() => selectReceiptSeoOptionCosts([barcode], ["123"], [source, {...source, receivedAt: 2, priceReady:false}]));
+  const prices = selectReceiptSeoOptionCosts([barcode], ["123"], [source]);
+  const option = {barcode, optionName:"색상", saleOption:"파랑", optionBarcodeNo:"123456789012", baseSalePriceKrw:500};
+  const item = {id:"card",productName:"테스트",modelNumber:"AAA123",barcode,shoplingCategory:"생활",selfCodeBase:"PLR123",
+    orderOptions:[option], detailPageAsset:{html:"<p>상품</p>",mainImageUrl:"https://example.com/image.png"}};
+  const payload = buildProductLaunchShoplingPayload(item, {}, "receipt-cost", prices);
+  assert.equal(payload.channels.length,6);
+  for (const channel of payload.channels) {
+    const expected = internalPriceGroupTarget({latestCostKrw:1925,unitsPerOrder:2,productGroup:channel.label});
+    assert.equal(channel.salePrice, expected);
+    assert.equal(channel.options[0].finalSalePriceKrw, expected);
+  }
+  assert.equal(buildProductLaunchShoplingPayload(item, {}, "ordinary").channels[0].salePrice,500);
+  assert.throws(() => buildProductLaunchShoplingPayload({...item,barcode:"BCE6-2"}, {}, "wrong-option", prices));
+});
 const line = (barcode, changes = {}) => ({
   draftId,
   barcode,
