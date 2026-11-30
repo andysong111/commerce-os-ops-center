@@ -5,7 +5,8 @@ import { loadInternalChinaOndolpassReceiptContext } from "@/lib/internalChinaOnd
 import { physicalReceiptFromObservation } from "@/lib/ondolpassPhysicalReceipt";
 import { physicalReceiptRecorded } from "@/lib/ondolpassPhysicalReceiptStore";
 import { loadForwarderInvoice } from "@/lib/internalChinaForwarderInvoice";
-import { INTERNAL_CHINA_FIXED_KRW_PER_CNY } from "@/lib/internalChinaPurchaseDraft";
+import { loadStoredInternalChinaPurchaseDraftForCost } from "@/lib/internalChinaPurchaseDraft";
+import { readPurchasePlanningFx, type PurchasePlanningFx } from "@/lib/purchasePlanningFx";
 import {
   receiptRecord,
   validInternalReceiptId,
@@ -45,14 +46,14 @@ export async function inboundSourceContext(draftId: string) {
   if (!invoice) throw new Error("INBOUND_VOUCHER_INVOICE");
   return { physical, invoice, evidence: context.evidence };
 }
-async function evaluate(draftId: string, schedule: unknown) {
+async function evaluate(draftId: string, schedule: unknown, fx: PurchasePlanningFx | "legacy-v1") {
   const { physical, invoice, evidence } = await inboundSourceContext(draftId);
   return {
     voucher: buildConfirmedInboundVoucher(
       schedule,
       physical,
       invoice,
-      INTERNAL_CHINA_FIXED_KRW_PER_CNY,
+      fx,
     ),
     evidence,
   };
@@ -60,7 +61,10 @@ async function evaluate(draftId: string, schedule: unknown) {
 export async function loadInboundProposal(draftId: string) {
   const saved = await readInboundRecord(stageId(draftId));
   if (!saved) return null;
-  const plan = await evaluate(draftId, saved.schedule);
+  const quote = readPurchasePlanningFx(saved.planningFx);
+  if (!quote && (saved.planningFx !== undefined || saved.state !== "POSTING"))
+    throw new Error("INBOUND_VOUCHER_SAVED_FX");
+  const plan = await evaluate(draftId, saved.schedule, quote ?? "legacy-v1");
   if (
     saved.hash !== plan.voucher.hash ||
     !validInternalReceiptId(saved.receiptId)
@@ -104,7 +108,11 @@ export async function stageInboundProposal(
   schedule: unknown,
   previewOnly: boolean,
 ) {
-  const { voucher } = await evaluate(draftId, schedule);
+  const draft = await loadStoredInternalChinaPurchaseDraftForCost(draftId);
+  const quote = readPurchasePlanningFx(draft?.planningFx);
+  if (!quote) throw new Error("INBOUND_VOUCHER_SAVED_FX");
+  const { voucher } = await evaluate(draftId, schedule, quote);
+  if (draft?.cycleMonth !== voucher.cycleMonth) throw new Error("INBOUND_VOUCHER_SCOPE");
   if (!previewOnly) {
     const previous = await readInboundRecord(stageId(draftId));
     if (!previous || previous.hash !== voucher.hash) {
@@ -119,6 +127,7 @@ export async function stageInboundProposal(
         hash: voucher.hash,
         receiptId: randomUUID(),
         state: "STAGED",
+        planningFx: quote,
         schedule: {
           draftId,
           scopeHash: voucher.scopeHash,

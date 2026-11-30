@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { DEFAULT_PAYMENT_FEE_MULTIPLIER } from "./productDecisionEngine/purchaseCostPolicy.ts";
+import { planningDraftRate, readPurchasePlanningFx, type PurchasePlanningFx } from "./purchasePlanningFx.ts";
 import {
   MAX_RECEIPT_LINES,
   receiptRecord,
@@ -31,8 +31,15 @@ export function buildConfirmedInboundVoucher(
   raw: unknown,
   physical: Physical,
   invoice: Invoice,
-  rate: number,
+  exchange: PurchasePlanningFx | "legacy-v1",
 ) {
+  const planningFx = readPurchasePlanningFx(exchange);
+  if (!planningFx && exchange !== "legacy-v1") fail("SAVED_FX");
+  // These two literal values reproduce existing v1 hashes, including locked retries.
+  const policy = planningFx ? planningDraftRate(planningFx) : {
+    exchangeRateKrwPerCny: 230, paymentFeeMultiplier: 1.008,
+  };
+  const rate = policy.exchangeRateKrwPerCny;
   const source = receiptRecord(raw);
   if (
     source.draftId !== physical.draftId ||
@@ -138,7 +145,7 @@ export function buildConfirmedInboundVoucher(
     item.purchaseKrw +=
       (row.pricingBasisFen / 100) *
       rate *
-      (row.platform === "1688" ? DEFAULT_PAYMENT_FEE_MULTIPLIER : 1);
+      (row.platform === "1688" ? policy.paymentFeeMultiplier : 1);
     skus.set(row.barcode, item);
   }
   if (skus.size > MAX_RECEIPT_LINES) fail("SIZE");
@@ -163,7 +170,8 @@ export function buildConfirmedInboundVoucher(
   if (quantity !== physical.quantity || !Number.isSafeInteger(quantity))
     fail("QUANTITY");
   const proof = {
-    schema: "confirmed-inbound-pricing-v1",
+    schema: planningFx ? "confirmed-inbound-pricing-v2" : "confirmed-inbound-pricing-v1",
+    ...(planningFx ? { planningFx } : {}),
     draftId: physical.draftId,
     cycleMonth: physical.cycleMonth,
     scopeHash: physical.evidenceHash,
@@ -171,7 +179,7 @@ export function buildConfirmedInboundVoucher(
     invoiceKrw: invoice.amountKrw,
     invoiceRevision: invoice.revision,
     rate,
-    feeMultiplier1688: DEFAULT_PAYMENT_FEE_MULTIPLIER,
+    feeMultiplier1688: policy.paymentFeeMultiplier,
     orders,
     lines,
     items,

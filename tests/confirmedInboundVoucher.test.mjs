@@ -3,6 +3,7 @@ import {loadPurchaseCycleModule as load, receiptId} from "./helpers/purchaseCycl
 import assert from "node:assert/strict";
 import { allocateOrderFen } from "../local-agent/mobile-work-center/inbound-schedule.mjs";
 import { buildConfirmedInboundVoucher } from "../src/lib/confirmedInboundVoucher.ts";
+import { readPurchasePlanningFx } from "../src/lib/purchasePlanningFx.ts";
 
 test("shared freight and original order total are allocated to the last fen reproducibly", () => {
   const weights = [
@@ -77,7 +78,55 @@ const make = () => {
   };
 };
 const build = ({ source, physical, invoice }) =>
-  buildConfirmedInboundVoucher(source, physical, invoice, 230);
+  buildConfirmedInboundVoucher(source, physical, invoice, "legacy-v1");
+test("November ECB voucher uses the saved unrounded quote once on both platforms and reproduces its stored proof", () => {
+  const { source, physical, invoice } = make();
+  const fx = { source: "ECB", date: "2026-11-30", baseKrwPerCny: 1449.87 / 7.2472 };
+  const compute = quote => buildConfirmedInboundVoucher(source, physical, invoice, quote);
+  const voucher = compute(fx);
+  assert.equal(voucher.schema, "confirmed-inbound-pricing-v2");
+  assert.equal(voucher.feeMultiplier1688, 1);
+  assert.equal(Math.ceil(voucher.rate), 211);
+  const cost = Math.round(100 * fx.baseKrwPerCny * 1.05 / 10 + 4600 / 2 / 10);
+  assert.deepEqual(voucher.items.map(row => row.unitCostKrw), [cost, cost]);
+  assert.equal(compute(JSON.parse(JSON.stringify(voucher.planningFx))).hash, voucher.hash);
+  assert.notEqual(compute({ ...fx, date: "2026-11-29" }).hash, voucher.hash);
+  for (const invalid of [undefined, null, 230, { ...fx, baseKrwPerCny: 0 }])
+    assert.throws(() => compute(invalid), /INBOUND_VOUCHER_SAVED_FX/);
+});
+test("stage uses the stored draft quote, pins it for replay and blocks missing or cross-cycle quotes", async () => {
+  const { source, physical, invoice } = make();
+  const fx = { source: "ECB", date: "2026-11-30", baseKrwPerCny: 1449.87 / 7.2472 };
+  let draft = { cycleMonth: physical.cycleMonth, planningFx: fx };
+  const records = new Map();
+  const table = () => ({
+    select() { return this; },
+    eq(_key, id) { this.id = id; return this; },
+    maybeSingle() { return { data: records.get(this.id) }; },
+    upsert(row) { records.set(row.source_event_id, row); return {}; },
+  });
+  const store = load("src/lib/confirmedInboundVoucherStore.ts", {
+    "@/lib/supabase/admin": { createSupabaseAdminClient: async () => ({ from: table }) },
+    "@/lib/confirmedInboundVoucher": { buildConfirmedInboundVoucher },
+    "@/lib/internalChinaOndolpassReceiptObservation": { loadInternalChinaOndolpassReceiptContext: async () =>
+      ({ observation: physical, cycleMonth: physical.cycleMonth, evidenceHash: physical.evidenceHash }) },
+    "@/lib/ondolpassPhysicalReceipt": { physicalReceiptFromObservation: x => x },
+    "@/lib/ondolpassPhysicalReceiptStore": { physicalReceiptRecorded: async () => true },
+    "@/lib/internalChinaForwarderInvoice": { loadForwarderInvoice: async () => invoice },
+    "@/lib/internalChinaPurchaseDraft": { loadStoredInternalChinaPurchaseDraftForCost: async () => draft },
+    "@/lib/purchasePlanningFx": { readPurchasePlanningFx },
+    "@/lib/internalChinaReceiptFollowupCore": { receiptRecord: x => x, validInternalReceiptId: x => Boolean(x) },
+  });
+  const staged = await store.stageInboundProposal(draftId, source, false);
+  draft = { cycleMonth: "2026-12", planningFx: fx };
+  await assert.rejects(store.stageInboundProposal(draftId, source, true), /SCOPE/);
+  draft = null;
+  await assert.rejects(store.stageInboundProposal(draftId, source, true), /SAVED_FX/);
+  const replay = await store.loadInboundProposal(draftId);
+  assert.equal(replay.voucher.hash, staged.hash);
+  assert.equal(replay.voucher.feeMultiplier1688, 1);
+  assert.equal(records.size, 1);
+});
 test("priced inbound keeps checkout quantity as the unit-cost divisor and credits only physical stock", () => {
   const x = make(),
     v = build(x);
