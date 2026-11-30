@@ -34,7 +34,7 @@ const validStocktake = {
 function adminWith(responses) {
   return {
     from(table) {
-      assert.equal(table, "commerce_operation_runs");
+      assert.ok(["commerce_operation_runs","inventory_received_order_history"].includes(table));
       let operationType = "";
       const chain = {
         select() { return chain; },
@@ -55,7 +55,7 @@ function adminWith(responses) {
 
 function inventoryService(admin) {
   return load("src/lib/inventoryStockControl.ts", {
-    "@/lib/chinaOrderLedger": { CHINA_ORDER_EVENT_OPERATION_TYPE: "CHINA_ORDER_EVENT" },
+    "@/lib/chinaOrderLedger": { CHINA_ORDER_EVENT_OPERATION_TYPE: "CHINA_ORDER_COMMITMENT_EVENT" },
     "@/lib/productDecisionLiveRefresh": {
       loadProductPlanningSnapshot: async () => ({ products: [] }),
     },
@@ -70,6 +70,22 @@ function inventoryService(admin) {
     "@/lib/supabase/admin": { createSupabaseAdminClient: async () => admin },
   });
 }
+
+test("the stock reader includes confirmed receipts beyond a capped first API page", async () => {
+  const offsets = [];
+  const values = Array.from({length:1004}, (_, i) => ({input_snapshot:{sourceLineId:String(i),receivedQuantity:i===1003 ? "15" : null}, started_at:at}));
+  const admin = {from() {
+    const query = {select(){return query;},eq(){return query;},order(){return query;},
+      limit(n){offsets.push(0);return {data:values.slice(0,n)};},
+      range(start,end){offsets.push(start);return {data:values.slice(start,end+1)};}};
+    return query;
+  }};
+  const service = inventoryService(admin);
+  const rows = await service.readInventoryOperationRows("CHINA_ORDER_COMMITMENT_EVENT");
+  assert.deepEqual(offsets,[0,500,1000]);
+  assert.equal(rows.length,1004);
+  assert.equal(rows.at(-1).input_snapshot.receivedQuantity,"15");
+});
 
 function stocktakeService(admin) {
   return load("src/lib/inventoryStocktakeBaselines.ts", {
