@@ -46,7 +46,7 @@ async function launchBackend(options = {}) {
     readProductLaunchNormalizedItem: async (_c,_o,id) => clone(normalized.get(id) || null),
     readProductLaunchNormalizedWorkspace: async () => options.missingWorkspace ? null : {normalized_read_enabled:true},
     normalizeNewProductLaunchState: value => clone(value),
-    withProductLaunchListSnapshot: value => clone(value),
+    withProductLaunchListSnapshot: value => ({...clone(value),productLaunchListSnapshot:{summaries:value.items.map(({id})=>({id}))}}),
     createSupabaseAdminHeaders: () => ({'content-type':'application/json'}),
     syncProductLaunchNormalizedChangedItems: async (_c,_o,state,_updated,ids) => {
       calls.push('normalize');
@@ -62,6 +62,17 @@ async function launchBackend(options = {}) {
         const item = normalized.get(JSON.parse(init.body).p_item_id);
         if (item) for(const option of item.orderOptions || []) option.optionBarcodeNo ||= '000000001001';
         return Response.json({ok:true});
+      }
+      if (url.pathname.endsWith('/rpc/apply_sourcing_receipt_launch_item')) {
+        const body=JSON.parse(init.body);
+        assert.equal(body.p_expected,stored.updated_at);
+        assert.equal(body.p_receipt,body.p_item.orderOptions.find(o=>o.sourcingIntakeId===body.p_intake).receiptId);
+        assert.equal(body.p_barcode,body.p_item.orderOptions.find(o=>o.sourcingIntakeId===body.p_intake).barcode);
+        assert.equal(body.p_summary.id,body.p_item.id);
+        calls.push('receipt-item');
+        stored.state_payload.items = stored.state_payload.items.map(i=>i.id===body.p_item.id?clone(body.p_item):i);
+        stored.updated_at = new Date(Date.parse(stored.updated_at)+1).toISOString();
+        return Response.json([{updated_at:stored.updated_at}]);
       }
       assert.equal(url.pathname,'/rest/v1/product_launch_tracker_states');
       assert.equal(url.searchParams.get('owner_id'),'eq.'+ownerId);
@@ -100,6 +111,7 @@ test('reserved sourcing creates one inbound-pending launch item and receipt upgr
 
   await b.run({...input(),outboxId,receivedAt:'2026-10-06T02:00:00.000Z'});
   assert.equal(b.calls.filter(call => call === 'number').length, 1);
+  assert.equal(b.calls.filter(call => call === 'receipt-item').length, 1);
   const after=b.normalized.get(intakeId);
   assert.equal(b.stored.state_payload.items.length,1);
   assert.equal(after.id,before.id);

@@ -259,10 +259,27 @@ export async function materializeSourcingLaunchItem(input: SourcingLaunchMateria
     if (stateChanged) {
       const now = new Date(Math.max(Date.now(), Date.parse(sourceUpdatedAt) + 1)).toISOString();
       const params = new URLSearchParams({select:"updated_at",owner_id:`eq.${identity.userId}`,updated_at:`eq.${sourceUpdatedAt}`});
-      const response = await fetch(`${config.value.supabaseUrl}/rest/v1/product_launch_tracker_states?${params}`,{
-        method:"PATCH",headers:{...createSupabaseAdminHeaders(config.value.secretKey),Prefer:"return=representation"},
-        body:JSON.stringify({state_payload:state,schema_version:3,updated_at:now}),cache:"no-store",signal:AbortSignal.timeout(15000),
-      });
+      const savedSummaries = record(current.productLaunchListSnapshot).summaries;
+      const scopedReceipt = lifecycleStatus === "RECEIVED" && Boolean(existing && currentOption) &&
+        Array.isArray(savedSummaries) && savedSummaries.some(row => text(record(row).id) === itemId);
+      const headers = createSupabaseAdminHeaders(config.value.secretKey);
+      let response: Response;
+      if (scopedReceipt) {
+        const summaries = record(state.productLaunchListSnapshot).summaries;
+        const changed = Array.isArray(state.items) && state.items.find(row => text(record(row).id) === itemId);
+        const summary = Array.isArray(summaries) && summaries.find(row => text(record(row).id) === itemId);
+        if (!changed || !summary) throw new Error("SOURCING_RECEIPT_LAUNCH_ACK_MISMATCH");
+        response = await fetch(`${config.value.supabaseUrl}/rest/v1/rpc/apply_sourcing_receipt_launch_item`, {
+          method: "POST", headers, cache: "no-store", signal: AbortSignal.timeout(50_000),
+          body: JSON.stringify({ p_owner: identity.userId, p_expected: sourceUpdatedAt, p_receipt: receiptId,
+            p_intake: intakeId, p_barcode: barcode, p_item: changed, p_summary: summary }),
+        });
+      } else {
+        response = await fetch(`${config.value.supabaseUrl}/rest/v1/product_launch_tracker_states?${params}`, {
+          method: "PATCH", headers: { ...headers, Prefer: "return=representation" }, cache: "no-store",
+          body: JSON.stringify({ state_payload: state, schema_version: 3, updated_at: now }), signal: AbortSignal.timeout(15000),
+        });
+      }
       if (!response.ok) {
         const detail=record(await response.json().catch(()=>null));
         if (detail.code==="57014" && attempt<3) continue;
