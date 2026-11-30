@@ -58,6 +58,8 @@ async function finalizedMissingCosts(
 ) {
   const close = await loadStoredInternalChinaForwarderClose(bundle.draftId);
   if (!close?.actualMultiplier) return costs;
+  const { readInboundRecord, postedId } = await import("./confirmedInboundVoucherStore");
+  if ((await readInboundRecord(postedId(bundle.draftId)))?.receiptId === bundle.receiptId) return costs;
   const draft = close.paymentEvidenceHash ? await loadActualPurchaseCostDraft(bundle.draftId, bundle.cycleMonth) : await loadInternalChinaDraftWithQuantityOverrides(
     await loadInternalChinaPurchaseDraft(bundle.draftId),
   );

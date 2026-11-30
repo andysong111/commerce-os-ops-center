@@ -35,7 +35,7 @@ export type MonthlyObservation = {
 export type MonthlyCost = {
   barcode: string; unitCostKrw: number; quantity: number; draftId: string;
   cycleMonth: string; closedAt: string; receiptIds: string[];
-  provenance: "CONFIRMED_RECEIPT_AND_CLOSED_COST";
+  provenance: "CONFIRMED_RECEIPT_AND_CLOSED_COST" | "CONFIRMED_PHYSICAL_AND_ORDER_COST";
 };
 export type MonthlyPriceOption = { barcode: string; optionId: string; productName?: string; unitsPerOrder: number; currentCostKrw: number; protectedCostKrw: number };
 export type MonthlyPriceCandidate = {
@@ -198,7 +198,7 @@ export function monthlyCostsFromEvidence(input: {
 }
 
 export function monthlyProtectedCosts(current: MonthlyCost[], history: MonthlyCost[]) {
-  return new Map(current.map((cost) => [cost.barcode, Math.max(cost.unitCostKrw, ...history.filter((row) => row.barcode === cost.barcode && row.provenance === "CONFIRMED_RECEIPT_AND_CLOSED_COST").map((row) => row.unitCostKrw))]));
+  return new Map(current.map((cost) => [cost.barcode, Math.max(cost.unitCostKrw, ...history.filter((row) => row.barcode === cost.barcode && ["CONFIRMED_RECEIPT_AND_CLOSED_COST", "CONFIRMED_PHYSICAL_AND_ORDER_COST"].includes(row.provenance)).map((row) => row.unitCostKrw))]));
 }
 export function monthlyValidateObservation(value: unknown, goodsKey: string, now = Date.now()): MonthlyObservation {
   const input = monthlyRecord(value);

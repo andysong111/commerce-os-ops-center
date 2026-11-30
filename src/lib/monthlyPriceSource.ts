@@ -1,3 +1,4 @@
+import { pricingVoucherCosts } from "@/lib/confirmedInboundPriceSource";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import type { InternalChinaPurchaseDraft } from "@/lib/internalChinaPurchaseDraft";
 import { applyInternalChinaActualPurchaseCosts, applyInternalChinaQuantityOverrides, type InternalChinaQuantityOverride } from "@/lib/internalChinaDraftQuantityOverride";
@@ -60,6 +61,18 @@ export async function loadMonthlyPriceSources(monthInput: unknown, selectedDraft
     const monthOfDraft = String(monthlyRecord(rows[0].result_snapshot).cycleMonth);
     const selected = monthOfDraft === month && (!selection.draftId || selection.draftId === draftId);
     if (monthOfDraft > month) continue;
+    if (rows.some(row => monthlyRecord(row.result_snapshot).pricingVoucherHash)) {
+      try {
+        const costs = await pricingVoucherCosts(draftId,rows);
+        history.push(...costs);
+        if (selected) currentCosts.push(...costs);
+        sourceProofs.push({draftId, costs, pricingVoucherHash: monthlyRecord(rows[0].result_snapshot).pricingVoucherHash});
+      } catch {
+        warnings.push(draftId + ":INBOUND_VOUCHER_CHANGED");
+        if (selected) rows.forEach(row => invalidCurrent.add(String(monthlyRecord(row.result_snapshot).barcode)));
+      }
+      continue;
+    }
     const closeRows = closes.filter((row) => monthlyRecord(row.result_snapshot).draftId === draftId);
     if (closeRows.length !== 1) { warnings.push(`${draftId}:MONTHLY_PRICE_FINAL_COST_REQUIRED`); if (selected) rows.forEach((row) => invalidCurrent.add(String(monthlyRecord(row.result_snapshot).barcode))); continue; }
     const storedClose = monthlyRecord(closeRows[0].result_snapshot);
@@ -164,5 +177,11 @@ export async function assertMonthlyEvidenceUnchanged(expected: string, scope?: P
     allOperations("INTERNAL_CHINA_PURCHASE_PREP"),
     allOperations("INTERNAL_CHINA_PURCHASE_QUANTITY_OVERRIDE"),
   ]);
+  const voucherRows = groups[0].filter(row => monthlyRecord(row.result_snapshot).pricingVoucherHash &&
+    (!scope?.draftId || monthlyRecord(row.result_snapshot).draftId === scope.draftId));
+  for (const id of new Set(voucherRows.map(row => String(monthlyRecord(row.result_snapshot).draftId)))) {
+    await pricingVoucherCosts(id, groups[0].filter(row => monthlyRecord(row.result_snapshot).draftId === id &&
+      Number(monthlyRecord(row.result_snapshot).receivedNow) > 0));
+  }
   if (evidenceHash(groups, scope?.draftId, scope?.month) !== expected) throw new Error("MONTHLY_PRICE_SOURCE_CHANGED");
 }

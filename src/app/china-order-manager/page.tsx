@@ -9,6 +9,8 @@ import { StockSyncHF15Bridge } from "@/components/china-order-manager/StockSyncH
 import { ReceiptSeoPanel } from "@/components/china-order-manager/ReceiptSeoPanel";
 import { ReceiptOnSalePanel } from "@/components/china-order-manager/ReceiptOnSalePanel";
 import { ReceiptRestockAlerts } from "@/components/china-order-manager/ReceiptRestockAlerts";
+import { readInboundRecord, postedId } from "@/lib/confirmedInboundVoucherStore";
+import { InboundVoucherEntry } from "@/components/china-order-manager/InboundVoucherEntry";
 import { MonthlyPricePanel } from "@/components/china-order-manager/MonthlyPricePanel";
 import type { ReactNode } from "react";
 import { InternalChinaFundingClosePanel } from "@/components/china-order-manager/InternalChinaFundingClosePanel";
@@ -303,15 +305,20 @@ export default async function ChinaOrderManagerPage({
     barcodeCompletion: barcodeReceiptEvidence,
   });
   const effectiveReceiptOrderLines = receiptOrderEvidence.lines;
-  const orderedQuantity = total(
+  const [voucherStage,voucherPosted] = selectedDraftId ? await Promise.all([
+    readInboundRecord("inbound-voucher-stage:" + selectedDraftId).catch(() => undefined),
+    readInboundRecord(postedId(selectedDraftId)).catch(() => undefined),
+  ]) : [null,null];
+  const voucherDone = Boolean(voucherPosted && voucherStage && voucherPosted.hash === voucherStage.hash);
+  const orderedQuantity = voucherDone ? Number(voucherPosted!.ordered) : total(
     effectiveReceiptOrderLines,
     (row) => row.orderedQuantity,
   );
-  const receivedQuantity = total(
+  const receivedQuantity = voucherDone ? Number(voucherPosted!.quantity) : total(
     effectiveReceiptOrderLines,
     (row) => row.receivedQuantity,
   );
-  const inboundOpenQuantity = total(
+  const inboundOpenQuantity = voucherDone ? 0 : total(
     effectiveReceiptOrderLines,
     (row) => row.openQuantity,
   );
@@ -471,7 +478,7 @@ export default async function ChinaOrderManagerPage({
     releasableQuantity > 0 ||
     (hasOrder && !barcodeStageDone) ||
     (Boolean(barcodeCompletion) && hasOrder && !receiptDone) ||
-    (receiptDone && !forwarderDone) ||
+    (receiptDone && !forwarderDone && !voucherDone) ||
     (forwarderDone && !fundingDone);
   const warnings = [
     draftState.error,
@@ -837,27 +844,31 @@ export default async function ChinaOrderManagerPage({
               {orderReview && <p className="text-xs text-white">주문 총액 일치 {orderReview.rows.filter(r => r.matched).length}/{orderReview.rows.length}건
                 {" · "}1688 품목 원가 확인 {orderReview.rows.filter(r => r.nativeCost).length}건
                 {orderReview.rows.some(r => r.refundCheck) && " · 환불 확인 대기 " + orderReview.rows.filter(r => r.refundCheck).length + "건"}</p>}
+              {(voucherDone || (physicalSaved && invoiceAmount)) && (voucherStage === undefined || voucherPosted === undefined
+                ? <p role="status">입고 전표 조회가 지연되고 있습니다.</p>
+                : <InboundVoucherEntry draftId={selectedDraftId} hash={String(voucherStage?.hash ?? "")} posted={voucherDone} />)}
               {orderReview === undefined && <p className="text-xs text-amber-200">주문 총액 대조 결과 조회 지연</p>}
             </FlowStep>
             <FlowStep
               number="5"
               title="배송대행 실제비용·원가"
               id="purchase-run-forwarder-cost"
-              state={forwarderDone ? "done" : invoiceScope || receiptDone ? "active" : "wait"}
+              state={forwarderDone || voucherDone ? "done" : invoiceScope || receiptDone ? "active" : "wait"}
               detail={forwarderDone
                 ? `실제 부대비용 ${money.format(forwarderCostKrw)}원`
+                : voucherDone ? "저장한 청구액을 판매가용 원가에 배분했습니다."
                 : invoiceScope ? "청구액을 먼저 저장할 수 있습니다. 원가는 결제 대조와 전량 입고 후 확정합니다."
                 : receiptDone ? "최종 청구액 직접 입력" : "배송대행지 바코드 출력 후 입력"}
               href={receiptDone && costRows.length > 0 ? "#purchase-run-input-workspace" : undefined}
               actionLabel={forwarderDone ? "실제비용·원가 내역 보기" : "실제비용·원가 입력"}
             >
-              {invoiceScope && (invoiceRead.failed
+              {invoiceScope && !voucherDone && (invoiceRead.failed
                 ? <p role="alert" className="mt-2 text-sm text-amber-200">저장된 청구액을 읽지 못했습니다. 새로고침해 주세요.</p>
                 : <ForwarderInvoiceEntry key={`${invoiceScope.draftId}:${invoiceScope.evidenceHash}:${invoiceRead.invoice?.revision ?? ""}`}
                     draftId={invoiceScope.draftId} cycleMonth={selectedMonth} evidenceHash={invoiceScope.evidenceHash}
                     invoice={invoiceRead.invoice} />)}
             </FlowStep>
-            {selectedDraftId && <MonthlyPricePanel month={selectedMonth} draftId={selectedDraftId} ready={receiptDone && forwarderDone}>
+            {selectedDraftId && <MonthlyPricePanel month={selectedMonth} draftId={selectedDraftId} ready={receiptDone && (forwarderDone || voucherDone)}>
               <ReceiptOnSalePanel key={selectedDraftId} draftId={selectedDraftId} />
               <ReceiptSeoPanel key={"seo-" + selectedDraftId} draftId={selectedDraftId} />
               <ReceiptRestockAlerts key={"sms-" + selectedDraftId} draftId={selectedDraftId} />

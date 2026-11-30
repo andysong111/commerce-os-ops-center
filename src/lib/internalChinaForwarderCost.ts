@@ -507,7 +507,12 @@ export async function recordInternalChinaForwarderCost(
 
   const draft = await loadActualPurchaseCostDraft(draftId, actualCycleMonth);
   let reconciliation: InternalChinaReceiptCostReconciliation;
-  try {
+  const { readInboundRecord, postedId } = await import("./confirmedInboundVoucherStore");
+  const pricingVoucher = await readInboundRecord(postedId(draftId));
+  if (pricingVoucher) {
+    if (pricingVoucher.invoiceKrw !== actualCostKrw) throw new Error("INBOUND_VOUCHER_INVOICE_CONFLICT");
+    reconciliation = {matchedRows:0,updatedRows:0,productMasterSynced:false,productMasterError:null};
+  } else try {
     reconciliation = await reconcileReceiptCosts(
       draft,
       actualCycleMonth,
