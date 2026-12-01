@@ -21,6 +21,7 @@ on:
       - "src/app/api/inventory-stock-control/unified-batch/**"
       - "tests/shoplingStockBatch*.test.mjs"
       - "tests/shoplingStockStateHf102.test.mjs"
+      - "tests/shoplingStockStateHf103.test.mjs"
       - "src/lib/inventoryStockSalesTail.ts"
       - "src/lib/inventoryStockSalesTailCoverage.ts"
       - "src/lib/inventoryStockSyncResolution.ts"
@@ -269,7 +270,7 @@ jobs:
       - name: Regression - HF101 in-flight initial owner snapshot
         run: node --experimental-strip-types --test tests/shoplingStockStateHf101.test.mjs tests/shoplingStockStateHf100.test.mjs tests/shoplingStockStateHf96.test.mjs tests/shoplingStockReadyBarrier.test.mjs tests/inventoryStockShoplingLaunchPlan.test.mjs
       - name: BCD8 option and product sale-state planning, phased receipts and recovery
-        run: node --experimental-strip-types --test tests/shoplingStockBatchPlan.test.mjs tests/shoplingStockBatchPreflight.test.mjs tests/shoplingStockStateHf102.test.mjs
+        run: node --experimental-strip-types --test tests/shoplingStockBatchPlan.test.mjs tests/shoplingStockBatchPreflight.test.mjs tests/shoplingStockStateHf102.test.mjs tests/shoplingStockStateHf103.test.mjs
       - name: Regression - explicit idle acknowledgement between B-codes
         run: node --experimental-strip-types --test tests/shoplingStockReadyBarrier.test.mjs
       - name: Regression - explicit direct-run progress and completion summary

@@ -51,7 +51,7 @@ try {
     window.posted=[];
     window.addEventListener('message',event=>{
       const d=event.data;
-      const post=msg=>window.postMessage({...msg,extensionVersion:'0.6.62'},location.origin);
+      const post=msg=>window.postMessage({...msg,extensionVersion:'0.6.63'},location.origin);
       if(d?.type===base+'EXTENSION_PING_HF27'){
         post({type:base+'EXTENSION_READY_HF27'});
         post({type:base+'STATUS_HF27',statusProbeOk:true,idleConfirmed:true,active:null});
