@@ -121,7 +121,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
       setBusy(false);
     }
   }
-  async function preparePreview() {
+  async function preparePreview(recheckBlocked = false) {
     if (running.current) return;
     running.current = true; setBusy(true); setError(""); setProgress("");
     const current = generation.current;
@@ -145,7 +145,14 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
       await bridgeReady();
       if (!active() || !await waitForLogin() || !active()) return;
       setProgress("입고 원장·실제 원가·현재 판매가를 읽어 예상 변경안을 계산합니다. 아직 가격은 변경하지 않습니다.");
-      const data = await api({ action: "start", month }) as Snapshot;
+      let data: Snapshot;
+      if (recheckBlocked && snapshot.run) {
+        data = await api({ action: "resumePreflight", runId: snapshot.run.id }) as Snapshot;
+      } else if (snapshot.run && snapshot.items.length) {
+        data = await refreshRun(snapshot.run.id);
+      } else {
+        data = await api({ action: "start", month }) as Snapshot;
+      }
       if (!active()) return;
       setSnapshot(data);
       if (!data.run) throw new Error("MONTHLY_PRICE_RUN_REQUIRED");
@@ -572,7 +579,8 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
   // Every explicit continuation of an old run goes through resumePreflight.
   // This also exposes a recovery path when stale GROUP_REQUIRED or
   // INACTIVE_LISTING rows are the only unfinished work.
-  const existingRunResume = Boolean(snapshot.run) && (activeExecutionCount > 0 || retryablePrewriteBlockCount > 0 || terminalBatchRecoveryCount > 0);
+  const previewOnlyRetry = Boolean(draftId) && retryablePrewriteBlockCount > 0 && activeExecutionCount === 0 && terminalBatchRecoveryCount === 0;
+  const existingRunResume = Boolean(snapshot.run) && (activeExecutionCount > 0 || (retryablePrewriteBlockCount > 0 && !previewOnlyRetry) || terminalBatchRecoveryCount > 0);
   const money = (value: number) => `${Math.round(value).toLocaleString("ko-KR")}원`;
   const shortReason = (code: string | null) => {
     if (!code) return "확인 필요";
@@ -651,6 +659,11 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
         <button type="button" onClick={() => void preparePreview()} disabled={!ready || busy || (snapshot.run !== null && queuedCount === 0)} className="mt-3 w-full rounded-lg bg-cyan-300 px-3 py-3 text-sm font-black text-slate-950 disabled:cursor-not-allowed disabled:opacity-40">
           {busy ? "예상 가격 계산 중…" : snapshot.run && queuedCount === 0 ? "예상 변경안 계산 완료" : snapshot.run ? `샵플링 전용 창 열고 예상 가격 계산 계속 (${queuedCount}상품)` : "샵플링 전용 창 열고 예상 가격 확인"}
         </button>
+        {previewOnlyRetry && queuedCount === 0 && (
+          <button type="button" onClick={() => void preparePreview(true)} disabled={!ready || busy} className="mt-2 rounded border border-slate-500 px-2 py-1 text-xs text-slate-200 disabled:opacity-40">
+            보류 상품 예상가 다시 확인 ({retryablePrewriteBlockCount}상품)
+          </button>
+        )}
         {preparedCount > 0 && (
           <button type="button" onClick={() => void applyChanges(false)} disabled={!ready || busy || queuedCount > 0} className="mt-2 w-full rounded-lg bg-emerald-400 px-3 py-3 text-sm font-black text-slate-950 disabled:cursor-not-allowed disabled:opacity-40">
             {busy ? "가격 반영 중…" : `이대로 가격조정 실행 (${preparedCount}상품)`}

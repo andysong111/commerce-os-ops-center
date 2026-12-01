@@ -111,17 +111,7 @@ export async function createMonthlyPriceRun(source: MonthlyPriceSources) {
   const run = stored.data as MonthlyPriceRun;
   const items = await db.from("commerce_monthly_price_items").upsert(source.candidates.map((candidate) => ({ run_id: run.id, goods_key: candidate.goodsKey, candidate, state: candidate.reason ? "BLOCKED" : "QUEUED", error_code: candidate.reason })), { onConflict: "run_id,goods_key", ignoreDuplicates: true });
   fail(items.error);
-  const status = await loadMonthlyPriceRunStatus(run);
-  for (const item of status.items) {
-    if (item.state !== "BLOCKED" || item.candidate.reason || item.write_index !== 0) continue;
-    // Only an explicit new click may retry a pre-write failure. Lease/CAS guards
-    // prevent resetting another tab's in-flight item; unknown writes never reset.
-    await withMonthlyPriceItem(item.id, run.id, async (locked) => {
-      if (locked.state !== "BLOCKED" || locked.write_index !== 0 || locked.candidate.reason) return;
-      locked.state = "QUEUED"; locked.plan = null; locked.error_code = null;
-      await auditMonthlyPrice(locked, "EXPLICIT_PREFLIGHT_RETRY", {});
-    });
-  }
+  // Seeding is idempotent. Only resumeMonthlyPriceRunPreflight reopens blocked rows.
   return loadMonthlyPriceRunStatus(run);
 }
 export async function claimMonthlyPriceItem(id: string) {
