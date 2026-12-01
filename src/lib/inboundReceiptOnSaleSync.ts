@@ -20,6 +20,12 @@ function post(draftId: string, action: string, fields = {}) {
 export async function readInboundOnSale(draftId: string) {
   return (await request(endpoint + "?draftId=" + encodeURIComponent(draftId))).rows;
 }
+export async function reviewInboundOnSale(draftId: string, rows: ReceiptOnSaleRow[], signal?: AbortSignal) {
+  for (const row of rows.filter(item => item.canRecheck)) {
+    if (signal?.aborted) return;
+    await post(draftId, "review", { jobId: row.jobId });
+  }
+}
 function resultFrom(event: MessageEvent) {
   const d = event.data;
   if (event.source !== window || event.origin !== location.origin || d?.type !== bridge + "RESULT" ||
@@ -30,7 +36,7 @@ function resultFrom(event: MessageEvent) {
 }
 
 export function watchReceiptOnSaleRecovery(draftId: string, rows: ReceiptOnSaleRow[], changed: () => void, failed: (message: string) => void) {
-  const ids = new Set(rows.filter(r => r.state === "STARTED" || (r.state === "HELD" && !r.canStart)).map(r => r.jobId));
+  const ids = new Set(rows.filter(r => r.state === "STARTED" || (r.state === "HELD" && !r.canRecheck)).map(r => r.jobId));
   const saving = new Set<string>();
   const listen = (event: MessageEvent) => {
     const r = resultFrom(event);

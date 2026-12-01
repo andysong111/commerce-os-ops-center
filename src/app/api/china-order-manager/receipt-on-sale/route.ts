@@ -1,4 +1,4 @@
-import { claimReceiptOnSale, finishReceiptOnSale, readReceiptOnSaleStatus } from "@/lib/receiptOnSaleStore";
+import { claimReceiptOnSale, finishReceiptOnSale, readReceiptOnSaleStatus, reconcileReceiptOnSale } from "@/lib/receiptOnSaleStore";
 import { resolveProductLaunchIdentity } from "@/lib/productLaunchTrackerServer";
 
 export const dynamic = "force-dynamic";
@@ -20,7 +20,11 @@ export async function POST(request: Request) {
   if (!identity.ok) return Response.json(identity.body, { status: identity.status, headers });
   try {
     const data = await request.json();
-    if (data.action === "refresh") return Response.json({ ok: true, rows: await readReceiptOnSaleStatus(data.draftId, true) }, { headers });
+    if (data.action === "refresh" || data.action === "reconcile") {
+      const recovered = await reconcileReceiptOnSale(data.draftId);
+      return Response.json({ ok: true, recovered, rows: await readReceiptOnSaleStatus(data.draftId, true) }, { headers });
+    }
+    if (data.action === "review") return Response.json({ ok: true, ...await claimReceiptOnSale(data.draftId, data.jobId, true) }, { headers });
     if (data.action === "claim") return Response.json({ ok: true, ...await claimReceiptOnSale(data.draftId, data.jobId) }, { headers });
     if (data.action === "hold") return Response.json({ ok: true, ...await finishReceiptOnSale(data.draftId, { jobId: data.jobId, barcode: data.barcode, outcome: "UNCERTAIN", holdDetached: true, message: "확장 작업 종료 · 원래 전송의 접수증 확인 필요" }) }, { headers });
     if (data.action === "finish") return Response.json({ ok: true, ...await finishReceiptOnSale(data.draftId, data) }, { headers });

@@ -6,6 +6,7 @@ const BARCODE_PATTERN = /^B[A-Z]{1,2}\d+-\d+$/;
 
 export type ProductMasterInventoryIdentity = {
   barcode: string;
+  catalogBarcode?: string;
   state: "READY" | "MISSING" | "CONFLICT";
   reason: string | null;
   skuId: string | null;
@@ -74,6 +75,7 @@ function normalizeIdentity(value: unknown): ProductMasterInventoryIdentity | nul
       : null;
   return {
     barcode,
+    ...(text(row.catalogBarcode) ? { catalogBarcode: text(row.catalogBarcode) } : {}),
     state: state as ProductMasterInventoryIdentity["state"],
     reason: text(row.reason) || null,
     skuId: text(row.skuId) || null,
@@ -86,8 +88,13 @@ function normalizeIdentity(value: unknown): ProductMasterInventoryIdentity | nul
   };
 }
 
-export async function loadProductMasterInventoryIdentities(
+export function loadProductMasterInventoryIdentities(inputBarcodes: unknown[]) {
+  return readInventoryIdentities(inputBarcodes);
+}
+
+async function readInventoryIdentities(
   inputBarcodes: unknown[],
+  lookupBy?: "warehouseLocation",
 ): Promise<ProductMasterInventoryIdentity[]> {
   const barcodes = normalizeInventoryBarcodes(inputBarcodes, 100);
   if (!barcodes.length) return [];
@@ -99,7 +106,7 @@ export async function loadProductMasterInventoryIdentities(
       "content-type": "application/json",
       "x-commerce-os-integration-secret": secret,
     },
-    body: JSON.stringify({ barcodes }),
+    body: JSON.stringify({ barcodes, lookupBy }),
     cache: "no-store",
     signal: AbortSignal.timeout(15_000),
   });
@@ -185,10 +192,10 @@ export async function searchProductMasterInventoryIdentities(query: string) {
   };
 }
 
-export async function requireProductMasterInventoryIdentity(barcode: unknown) {
+export async function requireProductMasterInventoryIdentity(barcode: unknown, lookupBy?: "warehouseLocation") {
   const normalized = normalizeInventoryBarcode(barcode);
   if (!normalized) throw new Error("INVENTORY_BARCODE_INVALID");
-  const [identity] = await loadProductMasterInventoryIdentities([normalized]);
+  const [identity] = await readInventoryIdentities([normalized], lookupBy);
   if (!identity || identity.state !== "READY" || !identity.productKind) {
     throw new Error(
       `INVENTORY_BARCODE_IDENTITY_BLOCKED:${normalized}:${identity?.reason || identity?.state || "UNKNOWN"}`,
