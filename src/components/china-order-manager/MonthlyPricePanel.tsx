@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { MONTHLY_PRICE_BRIDGE, MONTHLY_PRICE_POLICY, MONTHLY_PRICE_EXTENSION_VERSION } from "@/lib/monthlyPriceContract";
 import type { MonthlyPriceCandidate, MonthlyPricePlan } from "@/lib/monthlyPriceCore";
+import type { ReceiptOnSaleRow } from "@/lib/receiptOnSaleCore";
+import { ReceiptOnSalePanel } from "./ReceiptOnSalePanel";
 import { INTERNAL_PRICE_GROUP_MALLS } from "@/lib/internalChinaPriceGroupPolicy";
 
 type Transmission = { token: string; fingerprint: string; claimedAt: string; batchId?: string; result?: string };
@@ -72,6 +74,12 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
     return postMonthlyPrice({ ...payload, month, draftId });
   }
   const [snapshot, setSnapshot] = useState<Snapshot>({ run: null, items: [] });
+  const [receiptRows, setReceiptRows] = useState<ReceiptOnSaleRow[] | null>(null);
+  const acceptedBarcodes = new Set(receiptRows?.filter(row => row.state === "ACCEPTED").map(row => row.barcode));
+  function canApplyPrice(item: Item) {
+    const options = item.candidate.options;
+    return !draftId || (options.length > 0 && options.every(option => acceptedBarcodes.has(option.barcode)));
+  }
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [progress, setProgress] = useState("");
   const [retireConfirmId, setRetireConfirmId] = useState("");
   const generation = useRef(0), running = useRef(false);
@@ -192,7 +200,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
         const prepared = latest.items.filter((item) => item.state === "PREPARED").length;
         setProgress(pending
           ? `예상가 계산이 중단되었습니다. 남은 ${pending}상품을 다시 확인하면 이어서 계산합니다.`
-          : `예상 변경안 준비 완료 · 실제 변경 예정 ${prepared}상품 · 아래 예상값을 확인한 뒤 실행하세요.`);
+          : `예상 변경안 준비 완료 · 실제 변경 예정 ${prepared}상품`);
       }
     } catch (cause) {
       if (generation.current === current) setError(cause instanceof Error ? cause.message : "MONTHLY_PRICE_FAILED");
@@ -218,6 +226,8 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
       if (unpreviewed && !resumeExistingRun) throw new Error("MONTHLY_PRICE_PREVIEW_REQUIRED");
 
       let historyMissingSkipped = 0;
+      let waitingForOnSale = 0;
+      let interruptedAt = "";
       const newBatchId = crypto.randomUUID();
       const newBatchItems: Item[] = [];
       const existingBatchIds = new Set<string>();
@@ -249,6 +259,10 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
             if (!resumeExistingRun) continue;
             await step("prepare");
           }
+          if (item.state === "PREPARED" && !canApplyPrice(item)) {
+            waitingForOnSale++;
+            continue;
+          }
           while (active() && item.state === "PREPARED") await step("write");
           if (!active()) break;
           if (["VERIFY_PENDING", "UNCERTAIN", "WRITING"].includes(item.state)) await step("verify");
@@ -263,9 +277,14 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
           }
         } catch (itemError) {
           const code = itemError instanceof Error ? itemError.message : "MONTHLY_PRICE_ITEM_FAILED";
+          if (code === "MONTHLY_PRICE_ONSALE_REQUIRED" && item.state === "PREPARED") {
+            waitingForOnSale++;
+            continue;
+          }
+          interruptedAt = `${item.goodsKey} · ${describe(code)}`;
           if (generation.current === current) {
             setError(code);
-            setProgress(`${item.goodsKey} · ${describe(code)}`);
+            setProgress(interruptedAt);
           }
           break;
         }
@@ -400,12 +419,18 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
 
       if (active()) {
         data = await refreshRun(runId);
+        if (!active()) return;
         if (terminalFailureCodes.size) setError([...terminalFailureCodes].join(", "));
-        setProgress(historyMissingSkipped
+        const transmitted = data.items.filter(item => item.state === "TRANSMITTED").length;
+        if (interruptedAt) {
+          setProgress(`가격조정 중단 · ${interruptedAt}`);
+        } else if (waitingForOnSale) {
+          setProgress(`판매중 확인 대기 ${waitingForOnSale}상품 · 차시 누적 전송 종료 ${transmitted}상품. 해당 B코드의 판매중 전송 접수와 샵플링 판매 상태를 확인해 주세요.`);
+        } else setProgress(historyMissingSkipped
           ? `자동 처리 종료 · 이전 전송기록 없음 ${historyMissingSkipped}건은 재전송하지 않고 보류 · 나머지 상품 처리 완료`
           : inconsistentTerminalRows
             ? `자동 처리 종료 · 배치 전체와 개별 결과가 다른 ${inconsistentTerminalRows}건은 완료 처리하지 않고 실제 마켓가격 확인 대상으로 보류`
-          : "자동 처리 종료 · 판매가→옵션 단계 일괄전송 완료 · 보호·확인 필요 항목을 확인하세요.");
+          : `가격조정 결과 · 차시 누적 전송 종료 ${transmitted}상품 · 전송결과 확인 ${data.items.filter(deferredMarketResult).length}상품`);
       }
     } catch (cause) {
       if (generation.current === current) setError(cause instanceof Error ? cause.message : "MONTHLY_PRICE_FAILED");
@@ -550,6 +575,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
   const count = (states: string[]) => snapshot.items.filter((item) => states.includes(item.state)).length;
   const queuedCount = count(["QUEUED"]);
   const preparedCount = count(["PREPARED"]);
+  const eligibleCount = snapshot.items.filter(item => item.state === "PREPARED" && canApplyPrice(item)).length;
   const transmissionReviewCount = snapshot.items.filter((item) =>
     item.state === "RESENDING" && item.errorCode === "MONTHLY_PRICE_MARKET_RESULT_REVIEW_REQUIRED"
   ).length;
@@ -644,6 +670,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
   return <section id="monthly-price" className="rounded-xl border border-cyan-700 bg-slate-900 p-3" data-testid="monthly-price-panel">
     <div className="flex items-center gap-2"><span className="flex h-6 w-6 items-center justify-center rounded-full bg-cyan-400 text-xs font-black text-slate-950">6</span><h3 className="font-black text-white">입고 후 가격조정{children && " · 판매중 전송 · SEO 대량등록"}</h3></div>
     <p className="mt-2 text-xs leading-5 text-slate-300">{month} {draftId ? "선택 차시의 입고상품" : "입고상품"}만 처리합니다. {draftId && (!snapshot.run || snapshot.items.some(i => i.candidate.pricingBasis === "RECEIVED_COST")) ? "판매중 전송 후 확정 입고원가의 2배에 판매 단위와 마켓별 가격 정책을 적용합니다. 기존가보다 높으면 인상하고 낮으면 인하합니다." : "기존 차시의 저장된 가격 정책으로 계산합니다."}</p>
+    {draftId && <ReceiptOnSalePanel draftId={draftId} rows={receiptRows} setRows={setReceiptRows} />}
     {existingRunResume ? (
       <button type="button" onClick={() => void applyChanges(true)} disabled={!ready || busy} className="mt-3 w-full rounded-lg bg-amber-300 px-3 py-3 text-sm font-black text-slate-950 disabled:cursor-not-allowed disabled:opacity-40">
         {busy
@@ -664,9 +691,12 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
             보류 상품 예상가 다시 확인 ({retryablePrewriteBlockCount}상품)
           </button>
         )}
-        {preparedCount > 0 && (
+        {draftId && preparedCount > eligibleCount && (
+          <p className="mt-2 text-xs text-amber-200">{receiptRows === null ? "판매중 접수 내역 확인 필요" : `판매중 전송 접수 대기 · 가격조정 ${preparedCount - eligibleCount}상품`}</p>
+        )}
+        {eligibleCount > 0 && (
           <button type="button" onClick={() => void applyChanges(false)} disabled={!ready || busy || queuedCount > 0} className="mt-2 w-full rounded-lg bg-emerald-400 px-3 py-3 text-sm font-black text-slate-950 disabled:cursor-not-allowed disabled:opacity-40">
-            {busy ? "가격 반영 중…" : `이대로 가격조정 실행 (${preparedCount}상품)`}
+            {busy ? "가격 반영 중…" : `이대로 가격조정 실행 (${eligibleCount}상품)`}
           </button>
         )}
       </>

@@ -7,7 +7,6 @@ import { readOrderReview } from "@/lib/purchaseOrderReviewStore";
 import { loadForwarderInvoice } from "@/lib/internalChinaForwarderInvoice";
 import { StockSyncHF15Bridge } from "@/components/china-order-manager/StockSyncHF15Bridge";
 import { ReceiptSeoPanel } from "@/components/china-order-manager/ReceiptSeoPanel";
-import { ReceiptOnSalePanel } from "@/components/china-order-manager/ReceiptOnSalePanel";
 import { ReceiptRestockAlerts } from "@/components/china-order-manager/ReceiptRestockAlerts";
 import { readInboundRecord, postedId } from "@/lib/confirmedInboundVoucherStore";
 import { InboundVoucherEntry } from "@/components/china-order-manager/InboundVoucherEntry";
@@ -870,7 +869,6 @@ export default async function ChinaOrderManagerPage({
                     invoice={invoiceRead.invoice} />)}
             </FlowStep>
             {selectedDraftId && <MonthlyPricePanel month={selectedMonth} draftId={selectedDraftId} ready={receiptDone && (voucherDone ? voucherVerified : forwarderDone)}>
-              <ReceiptOnSalePanel key={selectedDraftId} draftId={selectedDraftId} />
               <ReceiptSeoPanel key={"seo-" + selectedDraftId} draftId={selectedDraftId} />
               <ReceiptRestockAlerts key={"sms-" + selectedDraftId} draftId={selectedDraftId} />
             </MonthlyPricePanel>}

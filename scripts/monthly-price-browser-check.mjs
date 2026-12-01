@@ -12,11 +12,17 @@ assert.ok(fixtureExtensionVersion,'monthly price extension version is missing fr
 const bundle=await build({stdin:{contents:`import React from 'react';import{createRoot}from'react-dom/client';import{MonthlyPricePanel}from'./src/components/china-order-manager/MonthlyPricePanel';const query=new URLSearchParams(location.search);createRoot(document.getElementById('root')).render(<MonthlyPricePanel month="2026-09" draftId={query.get('draftId')||undefined} ready={query.get('ready')!=='0'}/>);`,resolveDir:root,loader:'tsx'},bundle:true,write:false,platform:'browser',format:'iife',jsx:'automatic',alias:{'@':path.join(root,'src')}});
 const runId='11111111-1111-4111-8111-111111111111',itemId='22222222-2222-4222-8222-222222222222',secondItemId='22222222-2222-4222-8222-222222222223',thirdItemId='22222222-2222-4222-8222-222222222224',token='44444444-4444-4444-8444-444444444444',fingerprint='a'.repeat(64);
 let scenario='happy',events=[],started=false,extraItems=[];
+let receipts = [], writeError = '';
 function makeItem(){return{id:itemId,goodsKey:'1234567',state:scenario==='blocked'?'BLOCKED':scenario==='resume'?'RESENDING':'QUEUED',candidate:{productName:'테스트 상품 A',productGroup:'도매1',options:[{barcode:'ABC1-1',optionId:'1',productName:'테스트 상품 A',protectedCostKrw:500,currentCostKrw:500,unitsPerOrder:1},{barcode:'ABC1-2',optionId:'2',productName:'테스트 상품 B',protectedCostKrw:700,currentCostKrw:700,unitsPerOrder:1}],reason:scenario==='blocked'?'MONTHLY_PRICE_CONFIRMED_COST_REQUIRED':null},plan:{fingerprint,productGroup:'도매1',targets:[{mallKey:null,before:{sellPrice:1000},target:{sellPrice:1200},options:[{optionId:'1',barcode:'ABC1-1',optionValue:'화이트',beforeFinalSellPrice:1000,targetFinalSellPrice:1200,policyTargetSellPrice:1200},{optionId:'2',barcode:'ABC1-2',optionValue:'블랙',beforeFinalSellPrice:1500,targetFinalSellPrice:1800,policyTargetSellPrice:1800}]},{mallKey:'SMALL_00069'}],writes:[{},{}],protectedDecreaseCount:1,optionChangeCount:2},writeIndex:0,errorCode:scenario==='blocked'?'MONTHLY_PRICE_CONFIRMED_COST_REQUIRED':null,transmission:scenario==='resume'?{token,fingerprint}:null};}
 let item=makeItem();
 const snapshot=()=>({ok:true,run:started?{id:runId,month:'2026-09',policy:'MONTHLY_CONFIRMED_COST_OPTION_AWARE_INCREASE_ONLY_V2',warnings:[]}:null,items:started?[item,...extraItems]:[]});
 const server=createServer(async(req,res)=>{
   if(req.url==='/bundle.js'){res.setHeader('content-type','text/javascript');return res.end(bundle.outputFiles[0].text);}
+  if (req.url.startsWith('/api/china-order-manager/receipt-on-sale')) {
+    assert.equal(req.method, 'GET');
+    res.setHeader('content-type','application/json');
+    return res.end(JSON.stringify({ok:true, rows:receipts}));
+  }
   if(req.url.startsWith('/api/china-order-manager/monthly-price')){
     res.setHeader('content-type','application/json');
     if(req.method==='GET')return res.end(JSON.stringify(snapshot()));
@@ -27,6 +33,7 @@ const server=createServer(async(req,res)=>{
       return res.end(JSON.stringify(snapshot()));
     }
     const target=[item,...extraItems].find(row=>row.id===p.itemId)||item;
+    if (p.action === 'write' && writeError) return res.end(JSON.stringify({ok:false,code:writeError}));
     if(p.action==='reviewLegacyTransmission'){
       target.state='RESENDING';target.errorCode=null;target.transmission={token:'77777777-7777-4777-8777-777777777777',fingerprint,batchId:p.nextBatchId};
       return res.end(JSON.stringify({ok:true,item:{...target,requeued:true,marketReview:{state:'MISMATCH'}}}));
@@ -113,6 +120,42 @@ try{
   assert.deepEqual(events,['prepare','resumePreflight','prepare']);
   assert.equal(blocked.state,'PREPARED');
   assert.equal(await page.evaluate(()=>window.bridgeEvents.some(e=>['START','BATCH_START'].includes(e.command))),false);
+  // The price CTA follows the original selling-status receipts for every option.
+  // A second product can proceed while the first waits for its other option.
+  receipts = ['ABC1-1','ABC1-2'].map(barcode => ({barcode,jobId:barcode,quantity:1,state:'PENDING'}));
+  blocked.candidate = {...blocked.candidate, options:[blocked.candidate.options[0]]};
+  events = [];
+  await page.reload();
+  await page.getByText('판매중 전송 접수 대기 · 가격조정 2상품').waitFor();
+  const applyPrice = page.getByRole('button',{name:/이대로 가격조정 실행/});
+  assert.equal(await applyPrice.count(),0);
+  assert.equal(await page.getByRole('button',{name:'판매중 전송 이어가기'}).isEnabled(),true);
+  assert.deepEqual(events,[]);
+  receipts[0].state = 'ACCEPTED';
+  await page.getByRole('button',{name:'결과 새로고침'}).click();
+  await page.getByRole('button',{name:'이대로 가격조정 실행 (1상품)'}).click();
+  await page.getByRole('status').getByText(/판매중 확인 대기 1상품 · 차시 누적 전송 종료 1상품/).waitFor();
+  assert.equal(item.writeIndex,0);
+  assert.equal(blocked.state,'TRANSMITTED');
+  assert.equal(await applyPrice.count(),0);
+  receipts[1].state = 'ACCEPTED';
+  await page.getByRole('button',{name:'결과 새로고침'}).click();
+  writeError = 'MONTHLY_PRICE_ONSALE_REQUIRED';
+  events = [];
+  await applyPrice.click();
+  await page.getByRole('status').getByText(/판매중 확인 대기 1상품 · 차시 누적 전송 종료 1상품/).waitFor();
+  assert.deepEqual(events,['write']);
+  assert.equal(item.writeIndex,0);
+  assert.equal(await page.getByText(/일괄전송 완료/).count(),0);
+  writeError = 'MONTHLY_PRICE_SOURCE_CHANGED';
+  await applyPrice.click();
+  await page.getByRole('status').getByText(/가격조정 중단/).waitFor();
+  assert.equal(item.writeIndex,0);
+  writeError = '';
+  await applyPrice.click();
+  await page.getByRole('status').getByText(/차시 누적 전송 종료 2상품/).waitFor();
+  assert.equal(item.state,'TRANSMITTED');
+  console.log('Verified receipt-first price CTA, partial acceptance, blocked writes and accurate completion.');
   extraItems=[];
   started=false; item=makeItem(); events=[];
   await page.goto(url);await page.getByRole('button',{name:/예상 가격 확인/}).click();
