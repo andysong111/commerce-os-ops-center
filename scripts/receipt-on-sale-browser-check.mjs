@@ -9,7 +9,11 @@ const bundle = await build({stdin:{contents:`
 import React from 'react';import {createRoot} from 'react-dom/client';
 import {StockSyncHF15Bridge} from './src/components/china-order-manager/StockSyncHF15Bridge';
 import {ReceiptOnSalePanel} from './src/components/china-order-manager/ReceiptOnSalePanel';
-createRoot(document.querySelector('main')).render(<><StockSyncHF15Bridge/><ReceiptOnSalePanel draftId="${draftId}"/></>);
+function Workspace() {
+  const [rows, setRows] = React.useState(null);
+  return <><StockSyncHF15Bridge/><ReceiptOnSalePanel draftId="${draftId}" rows={rows} setRows={setRows}/></>;
+}
+createRoot(document.querySelector('main')).render(<Workspace/>);
 `,resolveDir:root,loader:'tsx'},bundle:true,write:false,platform:'browser',format:'iife',jsx:'automatic',alias:{'@':path.join(root,'src')}});
 const server = createServer((req,res) => {
   if (req.url === '/ui.js') { res.setHeader('content-type','application/javascript');res.end(bundle.outputFiles[0].text); }

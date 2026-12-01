@@ -5,8 +5,11 @@ import type { ReceiptOnSaleRow } from "@/lib/receiptOnSaleCore";
 
 const labels = { ACCEPTED: "접수 완료", HELD: "보류", STARTED: "결과 대기", PENDING: "전송 대기" } as const;
 
-export function ReceiptOnSalePanel({ draftId }: { draftId: string }) {
-  const [rows, setRows] = useState<ReceiptOnSaleRow[] | null>(null);
+export function ReceiptOnSalePanel({ draftId, rows, setRows }: {
+  draftId: string;
+  rows: ReceiptOnSaleRow[] | null;
+  setRows: (rows: ReceiptOnSaleRow[] | null) => void;
+}) {
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
@@ -25,7 +28,7 @@ export function ReceiptOnSalePanel({ draftId }: { draftId: string }) {
     } catch (e) {
       if (seq === generation.current && !controller.current?.signal.aborted) { setRows(null); setNotice(e instanceof Error ? e.message : "전송 원장 조회 실패"); }
     }
-  }, [draftId]);
+  }, [draftId, setRows]);
   useEffect(() => {
     const timer = window.setTimeout(refresh, 0);
     return () => window.clearTimeout(timer);

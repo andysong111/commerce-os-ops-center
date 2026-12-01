@@ -124,7 +124,10 @@ test('posted physical receipt claims a status-only signed plan with no invented 
 });
 test('purchase workspace includes the real extension bridge alongside both entry points',()=>{
   const page=readFileSync('src/app/china-order-manager/page.tsx','utf8');
-  assert.match(page,/<StockSyncHF15Bridge \/>/);assert.match(page,/<ReceiptOnSalePanel key=\{selectedDraftId\} draftId=\{selectedDraftId\}/);
+  assert.match(page,/<StockSyncHF15Bridge \/>/);
+  assert.match(page,/<MonthlyPricePanel month=\{selectedMonth\} draftId=\{selectedDraftId\}/);
+  const step=readFileSync('src/components/china-order-manager/MonthlyPricePanel.tsx','utf8');
+  assert.match(step,/<ReceiptOnSalePanel draftId=\{draftId\}/);
   const ui=readFileSync('src/components/china-order-manager/InternalChinaReceiptPanel.tsx','utf8');
   assert.match(ui,/runInboundReceiptOnSaleSync\(\s*draftId, setNotice/);
 });
