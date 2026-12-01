@@ -9,7 +9,7 @@ const root=process.cwd(), out=path.join(root,'output/monthly-price');mkdirSync(o
 const contractSource=readFileSync(path.join(root,'src/lib/monthlyPriceContract.ts'),'utf8');
 const fixtureExtensionVersion=contractSource.match(/MONTHLY_PRICE_EXTENSION_VERSION\s*=\s*"([^"]+)"/)?.[1];
 assert.ok(fixtureExtensionVersion,'monthly price extension version is missing from the contract');
-const bundle=await build({stdin:{contents:`import React from 'react';import{createRoot}from'react-dom/client';import{MonthlyPricePanel}from'./src/components/china-order-manager/MonthlyPricePanel';createRoot(document.getElementById('root')).render(<MonthlyPricePanel month="2026-09" ready={new URLSearchParams(location.search).get('ready')!=='0'}/>);`,resolveDir:root,loader:'tsx'},bundle:true,write:false,platform:'browser',format:'iife',jsx:'automatic',alias:{'@':path.join(root,'src')}});
+const bundle=await build({stdin:{contents:`import React from 'react';import{createRoot}from'react-dom/client';import{MonthlyPricePanel}from'./src/components/china-order-manager/MonthlyPricePanel';const query=new URLSearchParams(location.search);createRoot(document.getElementById('root')).render(<MonthlyPricePanel month="2026-09" draftId={query.get('draftId')||undefined} ready={query.get('ready')!=='0'}/>);`,resolveDir:root,loader:'tsx'},bundle:true,write:false,platform:'browser',format:'iife',jsx:'automatic',alias:{'@':path.join(root,'src')}});
 const runId='11111111-1111-4111-8111-111111111111',itemId='22222222-2222-4222-8222-222222222222',secondItemId='22222222-2222-4222-8222-222222222223',thirdItemId='22222222-2222-4222-8222-222222222224',token='44444444-4444-4444-8444-444444444444',fingerprint='a'.repeat(64);
 let scenario='happy',events=[],started=false,extraItems=[];
 function makeItem(){return{id:itemId,goodsKey:'1234567',state:scenario==='blocked'?'BLOCKED':scenario==='resume'?'RESENDING':'QUEUED',candidate:{productName:'테스트 상품 A',productGroup:'도매1',options:[{barcode:'ABC1-1',optionId:'1',productName:'테스트 상품 A',protectedCostKrw:500,currentCostKrw:500,unitsPerOrder:1},{barcode:'ABC1-2',optionId:'2',productName:'테스트 상품 B',protectedCostKrw:700,currentCostKrw:700,unitsPerOrder:1}],reason:scenario==='blocked'?'MONTHLY_PRICE_CONFIRMED_COST_REQUIRED':null},plan:{fingerprint,productGroup:'도매1',targets:[{mallKey:null,before:{sellPrice:1000},target:{sellPrice:1200},options:[{optionId:'1',barcode:'ABC1-1',optionValue:'화이트',beforeFinalSellPrice:1000,targetFinalSellPrice:1200,policyTargetSellPrice:1200},{optionId:'2',barcode:'ABC1-2',optionValue:'블랙',beforeFinalSellPrice:1500,targetFinalSellPrice:1800,policyTargetSellPrice:1800}]},{mallKey:'SMALL_00069'}],writes:[{},{}],protectedDecreaseCount:1,optionChangeCount:2},writeIndex:0,errorCode:scenario==='blocked'?'MONTHLY_PRICE_CONFIRMED_COST_REQUIRED':null,transmission:scenario==='resume'?{token,fingerprint}:null};}
@@ -97,6 +97,23 @@ try{
   await page.getByRole('button',{name:/이대로 가격조정 실행/}).waitFor();
   assert.deepEqual(events,['start','prepare']);
   assert.equal(await page.evaluate(()=>window.bridgeEvents.filter(e=>e.command==='READ').length),1);
+  // A receipt run with one remaining preview and an already reviewed blocker.
+  item=makeItem();
+  const blocked={...makeItem(),id:secondItemId,goodsKey:'1234568',state:'BLOCKED',plan:null,errorCode:'MONTHLY_PRICE_OPTION_BARCODE_CONFLICT'};
+  extraItems=[blocked];events=[];
+  await page.goto(url+'?draftId=fast-purchase-draft:0123456789abcdef');
+  await page.getByRole('button',{name:/예상 가격 계산 계속 \(1상품\)/}).click();
+  await page.getByText(/예상 변경안 준비 완료/).waitFor();
+  assert.deepEqual(events,['prepare']);
+  assert.equal(blocked.state,'BLOCKED');
+  assert.equal(await page.getByRole('button',{name:'예상 변경안 계산 완료'}).isDisabled(),true);
+  assert.deepEqual(await page.evaluate(()=>window.bridgeEvents.filter(e=>e.command==='READ').map(e=>e.payload.goodsKey)),[item.goodsKey]);
+  await page.getByRole('button',{name:/보류 상품 예상가 다시 확인/}).click();
+  await page.getByText(/예상 변경안 준비 완료/).waitFor();
+  assert.deepEqual(events,['prepare','resumePreflight','prepare']);
+  assert.equal(blocked.state,'PREPARED');
+  assert.equal(await page.evaluate(()=>window.bridgeEvents.some(e=>['START','BATCH_START'].includes(e.command))),false);
+  extraItems=[];
   started=false; item=makeItem(); events=[];
   await page.goto(url);await page.getByRole('button',{name:/예상 가격 확인/}).click();
   await page.getByTestId('monthly-price-preview').waitFor({state:'attached'});

@@ -83,7 +83,7 @@ function resumeStoreHarness() {
     plan:null,write_index:0,claim_token:null,claim_until:null,error_code:'MONTHLY_PRICE_GROUP_REQUIRED',
     transmission:null,updated_at:'2026-09-22T00:00:00Z'
   };
-  const state={run,item,audit:[],rpcCount:0};
+  const state={run,item,otherItems:[],audit:[],rpcCount:0};
   const db={
     rpc:async(name,args)=>{
       assert.equal(name,'claim_monthly_price_item');assert.equal(args.p_item_id,itemId);
@@ -97,6 +97,8 @@ function resumeStoreHarness() {
         eq(key,value){filters.push([key,value]);return q;},
         order(){return q;},
         limit(){return q;},
+        is(key,value){filters.push([key,value]);return q;},
+        upsert(_rows,options){assert.equal(options.ignoreDuplicates,true);return q;},
         update(value){patch=value;return q;},
         insert:async(value)=>{
           assert.equal(table,'commerce_monthly_price_audit');
@@ -121,7 +123,7 @@ function resumeStoreHarness() {
             }else result={data:[],error:null};
           }else if(table==='commerce_monthly_price_items'){
             const runOk=filters.every(([key,value])=>key!=='run_id'||value===state.item.run_id);
-            result={data:runOk?[structuredClone(state.item)]:[],error:null};
+            result={data:runOk?structuredClone([state.item,...state.otherItems]):[],error:null};
           }else result={data:[],error:null};
           return Promise.resolve(result).then(yes,no);
         },
@@ -133,6 +135,24 @@ function resumeStoreHarness() {
   const source={month:'2026-09',sourceHash:'fresh-hash',evidenceVersion:'evidence-v1',candidates:[freshCandidate],costs:[],warnings:[],scope:[]};
   return {state,api,source};
 }
+
+test('continuing the last queued preview preserves previously blocked items across repeated starts',async()=>{
+  const {api,state,source}=resumeStoreHarness();
+  source.sourceHash=state.run.source_hash;
+  state.item.candidate.reason=null;
+  state.item.error_code='MONTHLY_PRICE_GROUP_REQUIRED_FOR_DECREASE';
+  const pendingCandidate={...state.item.candidate,goodsKey:'1234568'};
+  source.candidates.push(pendingCandidate);
+  const pending={...state.item,id:'22222222-2222-4222-8222-222222222223',goods_key:pendingCandidate.goodsKey,candidate:pendingCandidate,state:'QUEUED',error_code:null};
+  state.otherItems.push(pending);
+  for(let click=0;click<2;click++){
+    const status=await api.createMonthlyPriceRun(source);
+    assert.deepEqual(status.items.map(row=>row.state),['BLOCKED','QUEUED']);
+    assert.equal(status.items[0].error_code,'MONTHLY_PRICE_GROUP_REQUIRED_FOR_DECREASE');
+    assert.equal(state.rpcCount,0);
+    assert.deepEqual(state.audit,[]);
+  }
+});
 
 test('actual resume preflight persists stale GROUP_REQUIRED -> QUEUED and audits the transition',async()=>{
   const h=resumeStoreHarness();
