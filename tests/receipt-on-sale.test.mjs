@@ -73,7 +73,7 @@ test('each approved goods key and lane must have a distinct original popup recei
     e=>e.stockPlanComplete=false,
   ]) { const e=evidence();mutate(e);assert.equal(core.receiptOnSaleProof(e,expected,jobId),false); }
 });
-function harness({receiptRow=receipt(id,barcode,4),stockReport=report,estimates=new Map()}={}){
+function harness({receiptRow=receipt(id,barcode,4),stockReport=report,estimates=new Map(),prepare,identity,indexed,live}={}){
   const dbRows=[{...receiptRow,status:'SUCCEEDED',operation_type:'CHINA_ORDER_COMMITMENT_EVENT',source:'ops-center-internal-china-receipt'}], ids=new Set();
   const db={from(){const predicates=[];
     const get=(r,k)=>k==='result_snapshot->>draftId'?r.result_snapshot.draftId:r[k];
@@ -85,9 +85,11 @@ function harness({receiptRow=receipt(id,barcode,4),stockReport=report,estimates=
     './inventoryStockAuthoritativeReport':{loadAuthoritativeInventoryStockReport:async()=>({report:stockReport})},
     './inventoryStockEstimateBaselines':{loadLatestInventoryStockEstimates:async()=>estimates},
     './confirmedInboundVoucherStore':{postedId:d=>d,readInboundRecord:async()=>({fingerprint:'verified',hash:'a'.repeat(64)})},
-    './productMasterInventoryIdentity':{requireProductMasterInventoryIdentity:async code=>({...row,barcode:code,modelNo:'AAA005',productName:'상품'})},
+    './productMasterInventoryIdentity':{requireProductMasterInventoryIdentity:identity ?? (async code=>({...row,barcode:code,modelNo:'AAA005',productName:'상품'}))},
+    './shopling/shoplingBcodeIndex':{loadIndexedShoplingGoodsKeys:indexed},
+    './monthlyPriceShopling':{readMonthlyLiveProduct:live},
     './shopling/shoplingGoodsKeyTransmission':loadModule('../src/lib/shopling/shoplingGoodsKeyTransmission.ts',{}),
-    './shopling/shoplingStockBatchService':{prepareShoplingStockBatch:async()=>({products:[{goodsKey:'10001',productSaleStatus:'B',options:[{},{}],finalizeBarcode:barcode,parentDesiredStatus:'ON_SALE'}],items:[{stockBatchPlan:'signed'}]})},
+    './shopling/shoplingStockBatchService':{prepareShoplingStockBatch:prepare ?? (async()=>({products:[{goodsKey:'10001',productSaleStatus:'B',options:[{},{}],finalizeBarcode:barcode,parentDesiredStatus:'ON_SALE'}],items:[{stockBatchPlan:'signed'}]}))},
     './inventoryStockControl':{normalizeShoplingStockSyncInput:r=>r,SHOPLING_STOCK_STATUS_SYNC_OPERATION_TYPE:'sync',
       storeInventoryOperation:async o=>{if(ids.has(o.sourceEventId))return {duplicate:true};ids.add(o.sourceEventId);
         dbRows.push({status:'SUCCEEDED',operation_type:o.operationType,correlation_id:o.correlationId,input_snapshot:o.snapshot});return {duplicate:false}}}
@@ -130,4 +132,67 @@ test('purchase workspace includes the real extension bridge alongside both entry
   assert.match(step,/<ReceiptOnSalePanel draftId=\{draftId\}/);
   const ui=readFileSync('src/components/china-order-manager/InternalChinaReceiptPanel.tsx','utf8');
   assert.match(ui,/runInboundReceiptOnSaleSync\(\s*draftId, setNotice/);
+});
+
+function hf102Evidence(job) {
+  const original = evidence(job);
+  Object.assign(original,{code:'SHOPLING_HF102_MARKET_PLAN_ACCEPTED',responsibilityReceiptAccepted:true});
+  original.stockStateGroupReceipts.forEach((leg,index) => {
+    const proof=leg.evidence.originalSubmitReceipt;
+    const child=job+'/a21/'+index+'/0';
+    proof.receiptKey=proof.assignmentOwnerKey=[child,child,proof.productKind,proof.goodsKeyQuery].join(':');
+  });
+  return original;
+}
+test('HF102 child plan accepts exact ordered popup receipts and repairs only the old rejected success once',async()=>{
+  const expected=['OPTION_SEND:10001','PRODUCT_SALE_STATUS_SEND:10001'];
+  assert.equal(core.receiptOnSaleProof(hf102Evidence(jobId),expected,jobId),true);
+  for(const corrupt of [
+    e=>e.stockStateGroupReceipts.reverse(),
+    e=>e.stockStateGroupReceipts.pop(),
+    e=>{const p=e.stockStateGroupReceipts[0].evidence.originalSubmitReceipt;p.receiptKey=p.assignmentOwnerKey=p.receiptKey.replaceAll('/0/0','/0/1')},
+    e=>{const leg=e.stockStateGroupReceipts[1];leg.acceptedPopupTabId=leg.evidence.originalSubmitReceipt.popupTabId=5},
+  ]) {const e=hf102Evidence(jobId);corrupt(e);assert.equal(core.receiptOnSaleProof(e,expected,jobId),false);}
+  const {store,dbRows}=harness();
+  await store.claimReceiptOnSale(draftId,jobId);
+  const old=hf102Evidence(jobId);old.stockPlanComplete=false;
+  await store.finishReceiptOnSale(draftId,{jobId,barcode,outcome:'SUCCEEDED',evidence:old});
+  assert.deepEqual([...await store.reconcileReceiptOnSale(draftId)],[barcode]);
+  assert.deepEqual([...await store.reconcileReceiptOnSale(draftId)],[]);
+  assert.equal(dbRows.filter(r=>r.input_snapshot.outcome==='STARTED').length,1);
+  assert.equal((await store.readReceiptOnSaleStatus(draftId))[0].state,'ACCEPTED');
+});
+test('preflight holds skip normal continue, verify the current warehouse color before requeue without dispatch',async()=>{
+  let color='검정', starts=0;
+  const {store,dbRows}=harness({receiptRow:physicalReceipt(),stockReport:{state:'READY',rows:[]},
+    identity:async (code,mode)=>{assert.equal(mode,'warehouseLocation');return {...row,barcode:code,catalogBarcode:'000000000708',optionName:'색상: 카키',modelNo:'AAA189'}},
+    prepare:async()=>{starts++;return {products:[{goodsKey:'10001',productSaleStatus:'B',options:[{barcode,selection:[{title:'색상',value:color}]},{}],finalizeBarcode:barcode,parentDesiredStatus:'ON_SALE'}],items:[{stockBatchPlan:'signed'}]}}});
+  assert.equal((await store.claimReceiptOnSale(draftId,jobId)).job,null);
+  const held=(await store.readReceiptOnSaleStatus(draftId))[0];assert.equal(held.canStart,false);assert.equal(held.canRecheck,true);
+  await assert.rejects(store.claimReceiptOnSale(draftId,jobId));assert.equal(starts,1);
+  await store.claimReceiptOnSale(draftId,jobId,true);assert.equal(dbRows.filter(r=>r.input_snapshot.outcome==='PREFLIGHT_HELD').length,1);
+  color='카키';await store.claimReceiptOnSale(draftId,jobId,true);
+  assert.equal((await store.readReceiptOnSaleStatus(draftId))[0].state,'PENDING');
+  assert.equal(dbRows.filter(r=>r.input_snapshot.outcome==='STARTED').length,0);
+});
+test('supplemental obsolete keys need both a missing index entry and an empty live product lookup',async()=>{
+  for(const scenario of ['deleted','indexed','live']){
+    const {store}=harness({stockReport:{state:'READY',rows:[{...row,goodsKeys:['119253','10001']}]},
+      indexed:async()=>scenario==='indexed'?['119253','10001']:['10001'],live:async()=>scenario==='live'?[{goods_key:'119253',sale_status:'B'}]:[],
+      prepare:async ([job])=>{if(job.goodsKeys.includes('119253'))throw Error('SHOPLING_STOCK_BATCH_PRODUCT_MISSING:119253');
+        return {products:[{goodsKey:'10001',productSaleStatus:'B',options:[{},{}],finalizeBarcode:barcode,parentDesiredStatus:'ON_SALE'}],items:[{stockBatchPlan:'signed'}]}}});
+    const result=await store.claimReceiptOnSale(draftId,jobId);
+    if(scenario==='deleted')assert.deepEqual(result.job.goodsKeys,['10001']);else assert.equal(result.job,null);
+  }
+});
+
+test('unresolved popup protects overlapping listing keys, independent keys stay eligible',async()=>{
+  for(const [key,blocked] of [['10001',true],['20002',false]]){
+    const {store,dbRows}=harness();
+    for(const outcome of ['STARTED','UNCERTAIN'])dbRows.push({status:'SUCCEEDED',operation_type:'sync',correlation_id:'receipt-onsale:'+draftId,
+      input_snapshot:{jobId:'other-job',barcode:'BAC2-1',outcome,evidence:{expected:['OPTION_SEND:'+key]}}});
+    const result=await store.claimReceiptOnSale(draftId,jobId);
+    assert.equal(result.job===null,blocked);
+    if(blocked)assert.match(result.message,/BAC2-1/);
+  }
 });

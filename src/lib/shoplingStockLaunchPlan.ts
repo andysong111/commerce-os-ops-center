@@ -18,6 +18,11 @@ export function supportsStockParentFinalization(extensionVersion: string | null 
   return major > 0 || minor > 6 || (minor === 6 && patch >= 62);
 }
 
+export function supportsReceiptPopupRecovery(extensionVersion: string | null | undefined) {
+  const [major, minor, patch] = versionParts(extensionVersion);
+  return major > 0 || minor > 6 || (minor === 6 && patch >= 63);
+}
+
 export function supportsOptionFirstParallel(
   extensionVersion: string | null | undefined,
 ) {

@@ -5,6 +5,7 @@ import { receiptFollowupBundle, receiptRecord, type ReceiptStoredRow } from "./i
 export type ReceiptOnSaleRow = {
   barcode: string; receiptId: string; quantity: number; jobId: string;
   state: "PENDING" | "STARTED" | "ACCEPTED" | "HELD"; message: string; canStart: boolean; canHold?: boolean;
+  canRecheck?: boolean;
   stockBasis?: "EXACT" | "PHYSICAL_RECEIPT";
 };
 type ReceiptTarget = Pick<ReceiptOnSaleRow, "barcode" | "receiptId" | "quantity" | "jobId"> & { receivedAt: number; verifiedPhysical: boolean };
@@ -81,9 +82,9 @@ export function receiptOnSaleState(target: ReceiptTarget, report: InventoryStock
       (row.latestSyncOutcome === "UNCERTAIN" && !olderUncertain))) return held(row.syncBlockReason || "이전 전송 결과 확인 필요");
   if (row && ((exact && (row.desiredStatus !== "ON_SALE" || !Number.isSafeInteger(row.exactInventoryQuantity) || row.exactInventoryQuantity <= 0)) ||
       (row.desiredStatus === "SOLD_OUT" && (sinceReceipt(row.resetAt) || sinceReceipt(row.desiredSince))))) return held("현재 판매 가능 재고 없음");
-  const problem = matching.filter(e => e.outcome === "PREFLIGHT_HELD").at(-1);
+  const check = matching.filter(e => e.outcome === "PREFLIGHT_HELD" || e.outcome === "PREFLIGHT_READY").at(-1);
   const stockBasis = exact ? "EXACT" : "PHYSICAL_RECEIPT";
-  if (problem) return { ...held(String(problem.message), true), stockBasis };
+  if (check?.outcome === "PREFLIGHT_HELD") return { ...held(String(check.message)), canRecheck: true, stockBasis };
   return { ...target, stockBasis, state: "PENDING", canStart: true, message: !exact ? "실입고 확인 · 수량 변경 없이 판매중 전송 대기" :
     row?.syncNeeded ? "판매중 전송 대기" : "판매중 덮어쓰기 전송 대기" };
 }
@@ -93,6 +94,13 @@ export function receiptOnSaleState(target: ReceiptTarget, report: InventoryStock
 export function receiptOnSaleProof(evidence: unknown, expected: string[], jobId: string) {
   const e = receiptRecord(evidence);
   if (e.stockPlanComplete !== true || !expected.length || !Array.isArray(e.stockStateGroupReceipts)) return false;
+  const groups: { lane: string; keys: string[] }[] = [];
+  for (const lane of ["OPTION_SEND", "PRODUCT_SALE_STATUS_SEND"]) {
+    const keys = expected.filter(entry => entry.startsWith(lane + ":")).map(entry => entry.slice(lane.length + 1));
+    for (let i = 0; i < keys.length; i += 200) groups.push({ lane, keys: keys.slice(i, i + 200) });
+  }
+  let groupIndex = 0, offset = 0;
+  let format: "child" | "legacy" | undefined;
   const seen = new Set<string>(), popups = new Set<number>();
   for (const raw of e.stockStateGroupReceipts) {
     const leg = receiptRecord(raw), proof = receiptRecord(receiptRecord(leg.evidence).originalSubmitReceipt);
@@ -106,7 +114,21 @@ export function receiptOnSaleProof(evidence: unknown, expected: string[], jobId:
       proof.targetChecked !== true || proof.topChecked !== true ||
       proof.productKind !== (leg.transmissionKind === "OPTION_SEND" ? "OPTION" : "SINGLE") ||
       typeof proof.receiptKey !== "string" || proof.receiptKey !== proof.assignmentOwnerKey ||
-      !proof.receiptKey.startsWith(jobId + ":") || !proof.receiptKey.endsWith(":" + proof.productKind + ":" + proof.goodsKeyQuery)) return false;
+      !proof.receiptKey.endsWith(":" + proof.productKind + ":" + proof.goodsKeyQuery)) return false;
+    const child = jobId + "/a21/" + groupIndex + "/" + offset;
+    const group = groups[groupIndex];
+    const childFormat = proof.receiptKey.startsWith(jobId + "/a21/");
+    if (format && format !== (childFormat ? "child" : "legacy")) return false;
+    format = childFormat ? "child" : "legacy";
+    if (childFormat) {
+      const suffix = ":" + proof.productKind + ":" + proof.goodsKeyQuery;
+      const binding = proof.receiptKey.slice(0, -suffix.length);
+      const execution = binding.slice(child.length + 1);
+      if (!binding.startsWith(child + ":") || (execution !== child && !/^\d{13}-[a-z0-9]+$/.test(execution)) ||
+          !group || group.lane !== leg.transmissionKind || group.keys.slice(offset, offset + keys.length).join(",") !== proof.goodsKeyQuery) return false;
+      offset += keys.length;
+      if (offset === group.keys.length) { groupIndex++; offset = 0; }
+    } else if (!proof.receiptKey.startsWith(jobId + ":")) return false;
     popups.add(Number(proof.popupTabId));
     for (const key of keys) {
       const entry = leg.transmissionKind + ":" + key;

@@ -122,7 +122,7 @@ try{
   assert.equal(await page.evaluate(()=>window.bridgeEvents.some(e=>['START','BATCH_START'].includes(e.command))),false);
   // The price CTA follows the original selling-status receipts for every option.
   // A second product can proceed while the first waits for its other option.
-  receipts = ['ABC1-1','ABC1-2'].map(barcode => ({barcode,jobId:barcode,quantity:1,state:'PENDING'}));
+  receipts = ['ABC1-1','ABC1-2'].map(barcode => ({barcode,jobId:barcode,quantity:1,state:'PENDING',canStart:true}));
   blocked.candidate = {...blocked.candidate, options:[blocked.candidate.options[0]]};
   events = [];
   await page.reload();
@@ -132,6 +132,7 @@ try{
   assert.equal(await page.getByRole('button',{name:'판매중 전송 이어가기'}).isEnabled(),true);
   assert.deepEqual(events,[]);
   receipts[0].state = 'ACCEPTED';
+  receipts[0].canStart = false;
   await page.getByRole('button',{name:'결과 새로고침'}).click();
   await page.getByRole('button',{name:'이대로 가격조정 실행 (1상품)'}).click();
   await page.getByRole('status').getByText(/판매중 확인 대기 1상품 · 차시 누적 전송 종료 1상품/).waitFor();
@@ -139,6 +140,7 @@ try{
   assert.equal(blocked.state,'TRANSMITTED');
   assert.equal(await applyPrice.count(),0);
   receipts[1].state = 'ACCEPTED';
+  receipts[1].canStart = false;
   await page.getByRole('button',{name:'결과 새로고침'}).click();
   writeError = 'MONTHLY_PRICE_ONSALE_REQUIRED';
   events = [];

@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { holdDetachedReceipt, readInboundOnSale, runInboundReceiptOnSaleSync, watchReceiptOnSaleRecovery } from "@/lib/inboundReceiptOnSaleSync";
+import { holdDetachedReceipt, readInboundOnSale, reviewInboundOnSale, runInboundReceiptOnSaleSync, watchReceiptOnSaleRecovery } from "@/lib/inboundReceiptOnSaleSync";
 import type { ReceiptOnSaleRow } from "@/lib/receiptOnSaleCore";
 
 const labels = { ACCEPTED: "접수 완료", HELD: "보류", STARTED: "결과 대기", PENDING: "전송 대기" } as const;
@@ -54,6 +54,15 @@ export function ReceiptOnSalePanel({ draftId, rows, setRows }: {
     } catch (e) { setNotice(e instanceof Error ? e.message : "전송 확인 필요"); }
     finally { await refresh(); running.current = false; setBusy(false); window.dispatchEvent(new Event("commerce-receipt-step-changed")); }
   }
+  async function review() {
+    if (running.current || !rows) return;
+    running.current = true; setBusy(true); setNotice("보류된 상품의 창고 위치와 샵플링 연결을 확인하고 있습니다.");
+    try {
+      await reviewInboundOnSale(draftId, rows, controller.current?.signal);
+      setNotice("연결을 확인한 상품은 전송 대기로 이동했습니다. 남은 사유는 B코드별 결과에서 확인하세요.");
+    } catch (e) { setNotice(e instanceof Error ? e.message : "상품 연결 확인 필요"); }
+    finally { await refresh(); running.current = false; setBusy(false); }
+  }
   return <section aria-label="이번 차시 입고 B코드 판매중 전송" className="mt-4 border-t border-slate-600 pt-3 text-xs text-slate-200">
     <h4 className="text-sm font-bold text-white">입고 B코드 판매중 전송</h4>
     {rows && (rows.length ? <p className="my-2">{(Object.keys(labels) as (keyof typeof labels)[]).map(k => labels[k] + " " + rows.filter(r => r.state === k).length + "건").join(" · ")}</p> : <p className="my-2">이번 차시에 확정된 입고 B코드가 없습니다.</p>)}
@@ -62,9 +71,11 @@ export function ReceiptOnSalePanel({ draftId, rows, setRows }: {
     </details>}
     <div className="flex flex-wrap gap-2">
       <button type="button" className="rounded bg-cyan-300 px-3 py-2 font-bold text-slate-950 disabled:opacity-40" onClick={run}
-        disabled={busy || !rows?.length || rows.some(r => r.state === "STARTED") || rows.every(r => r.state === "ACCEPTED")}>판매중 전송 이어가기</button>
+        disabled={busy || !rows?.some(r => r.canStart) || rows.some(r => r.state === "STARTED")}>판매중 전송 이어가기</button>
+      {rows?.some(r => r.canRecheck) && <button type="button" className="rounded border border-slate-500 px-3 py-2" disabled={busy || rows.some(r => r.state === "STARTED")} onClick={review}>보류 상품 연결 재확인 ({rows.filter(r => r.canRecheck).length}건)</button>}
       <button type="button" className="rounded border border-slate-500 px-3 py-2" disabled={busy} onClick={() => { setNotice(""); void refresh(); }}>결과 새로고침</button>
     </div>
     <p aria-live="polite" className="mt-2">{notice || (rows === null ? "입고 전송 원장 조회 중" : "")}</p>
+    <a className="text-cyan-200 underline" href="/api/shopling-stock-state-sync/download-hf103">판매중 전송 확장 v0.6.63 받기</a>
   </section>;
 }
