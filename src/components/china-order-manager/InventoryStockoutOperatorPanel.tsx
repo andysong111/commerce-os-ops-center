@@ -9,8 +9,7 @@ import {
 } from "@/lib/inventoryStockBulkInput";
 import {
   planShoplingStockLaunch,
-  supportsAllDateStockSync,
-  supportsStockParentFinalization,
+  supportsAllDateStockSync, supportsMallPriceDropdown,
 } from "@/lib/shoplingStockLaunchPlan";
 import { requireShoplingAuthenticatedSession } from "@/lib/shoplingStockSessionPreflight";
 import { acquireShoplingTurn, type ShoplingTurn } from "@/lib/shoplingCardTurn";
@@ -195,7 +194,7 @@ export function friendlyShoplingStockSyncFailure(
     raw.includes("enableAllDateSearch is not defined") ||
     raw.includes("A21_CONTENT_EXCEPTION")
   ) {
-    return "Shopling A21 작업 프레임·성공표 영수증을 확인하지 못했습니다. Shopling에는 이미 접수됐을 수 있으므로 같은 B코드를 다시 실행하지 말고 A21 결과를 먼저 확인해 주세요. 이후 재고상태 자동화 확장을 v0.6.62로 업데이트해 주세요.";
+    return "Shopling A21 작업 프레임·성공표 영수증을 확인하지 못했습니다. Shopling에는 이미 접수됐을 수 있으므로 같은 B코드를 다시 실행하지 말고 A21 결과를 먼저 확인해 주세요. 이후 재고상태 자동화 확장을 v0.6.64로 업데이트해 주세요.";
   }
   if (
     raw.includes("A21_ALL_DATE_FILTER_NOT_FOUND") ||
@@ -885,14 +884,14 @@ function InventoryStockoutGenericPanel() {
 
       if (type === "COMMERCE_OS_SHOPLING_STOCK_SYNC_EXTENSION_READY") {
         const version = String(data.extensionVersion || "");
-        const supported = supportsAllDateStockSync(version) && supportsStockParentFinalization(version);
+        const supported = supportsAllDateStockSync(version) && supportsMallPriceDropdown(version);
         extensionReadyRef.current = supported;
         extensionVersionRef.current = version;
         setExtensionReady(supported);
         setExtensionVersion(version);
         if (!supported) {
           setSyncNotice(
-            `Shopling 자동화 v${version || "확인 불가"}는 옵션 접수 후 상품 판매상태 전송을 지원하지 않아 사용할 수 없습니다. v0.6.62로 업데이트해 주세요.`,
+            `Shopling 자동화 v${version || "확인 불가"}에서 쇼핑몰별 판매가를 정확히 선택하려면 v0.6.64 이상으로 업데이트해 주세요.`,
           );
         } else {
           setSyncNotice((current) =>
@@ -1185,7 +1184,7 @@ function InventoryStockoutGenericPanel() {
       !extensionReadyRef.current
     ) {
       setNotice(
-        "품절·판매중 전송 전에 Shopling 자동화 확장 v0.6.62를 연결해 주세요.",
+        "품절·판매중 전송 전에 Shopling 자동화 확장 v0.6.64를 연결해 주세요.",
       );
       return;
     }
@@ -1283,7 +1282,7 @@ function InventoryStockoutGenericPanel() {
     if (current?.status !== "STOPPED" || activeBatch.current || launchingNext.current) return;
     if (!extensionReadyRef.current) {
       setSyncNotice(
-        "Shopling 자동화 확장 v0.6.62 연결을 확인한 뒤 다시 시도해 주세요.",
+        "Shopling 자동화 확장 v0.6.64 연결을 확인한 뒤 다시 시도해 주세요.",
       );
       return;
     }
@@ -1418,7 +1417,7 @@ function InventoryStockoutGenericPanel() {
           {extensionReady
             ? `Shopling 자동화 연결됨${extensionVersion ? ` · v${extensionVersion}` : ""}`
             : extensionVersion
-              ? `Shopling 자동화 업데이트 필요 · v${extensionVersion} → v0.6.62`
+              ? `Shopling 자동화 업데이트 필요 · v${extensionVersion} → v0.6.64`
             : "Shopling 자동화 연결 대기"}
         </span>
         {inputErrors.length ? (

@@ -18,9 +18,9 @@ export function supportsStockParentFinalization(extensionVersion: string | null 
   return major > 0 || minor > 6 || (minor === 6 && patch >= 62);
 }
 
-export function supportsReceiptPopupRecovery(extensionVersion: string | null | undefined) {
+export function supportsMallPriceDropdown(extensionVersion: string | null | undefined) {
   const [major, minor, patch] = versionParts(extensionVersion);
-  return major > 0 || minor > 6 || (minor === 6 && patch >= 63);
+  return major > 0 || minor > 6 || (minor === 6 && patch >= 64);
 }
 
 export function supportsOptionFirstParallel(

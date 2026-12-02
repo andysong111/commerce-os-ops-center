@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { INVENTORY_QUEUE_PATH, inventoryStockReadClient, startInventoryPolling } from "@/lib/inventoryStockConnection";
-import { planShoplingStockLaunch, supportsAllDateStockSync, supportsStockParentFinalization } from "@/lib/shoplingStockLaunchPlan";
+import { planShoplingStockLaunch, supportsAllDateStockSync, supportsMallPriceDropdown } from "@/lib/shoplingStockLaunchPlan";
 import { requireShoplingAuthenticatedSession } from "@/lib/shoplingStockSessionPreflight";
 import { acquireShoplingTurn } from "@/lib/shoplingCardTurn";
 import { waitForShoplingStockIdle } from "@/lib/shoplingStockReadyBarrier";
@@ -351,12 +351,12 @@ export function StockSyncOperationalQueuePanel({ initialPayload }: { initialPayl
       const type = String(data.type || "");
       if (type === "COMMERCE_OS_SHOPLING_STOCK_SYNC_EXTENSION_READY") {
         const version = String(data.extensionVersion || "");
-        const supported = supportsAllDateStockSync(version) && supportsStockParentFinalization(version);
+        const supported = supportsAllDateStockSync(version) && supportsMallPriceDropdown(version);
         extensionVersionRef.current = version;
         setExtensionVersion(version);
         setExtensionReady(supported);
         if (!supported) {
-          setNotice(`Shopling 자동화 v${version || "확인 불가"}는 옵션 접수 후 상품 판매상태 전송을 지원하지 않아 사용할 수 없습니다. v0.6.62로 업데이트해 주세요.`);
+          setNotice(`Shopling 자동화 v${version || "확인 불가"}에서 쇼핑몰별 판매가를 정확히 선택하려면 v0.6.64 이상으로 업데이트해 주세요.`);
         }
         return;
       }

@@ -332,7 +332,9 @@ try{
   const mallSelect = '<select id="price" name="tsmt_sale_price_tp"><option value="J">최종전송 판매가</option><option value="P">상품 판매가</option><option value="E">쇼핑몰별 판매가(미세팅시 최종전송판매가)</option></select>';
   const mallRadio = '<label><input type="radio" name="price" checked>최종전송판매가</label><label><input id="price" type="radio" name="price" value="J">쇼핑몰별판매가</label>';
   let capturedSource;
-  for (const [control, expected] of [[mallSelect,true],[mallRadio,true],[mallSelect + mallRadio,false],[mallSelect.replace('value="E"','value="P"'),false],['',false]]) {
+  for (const [control, expected] of [[mallSelect,true],[mallRadio,true],[mallSelect + mallRadio,false],[mallSelect.replace('value="E"','value="J"'),false],
+    [mallSelect.replace('value="E"','value="E" hidden'),false],
+    [mallSelect.replace('<option value="E"', '<optgroup disabled><option value="E"').replace('</select>', '</optgroup></select>'),false],[mallSelect.replace('value="E"','value="P"'),false],['',false]]) {
     await listPage.goto('about:blank');
     await listPage.setContent('<p>쇼핑몰상품수정 상품 수정전송</p><form><label><input id="all_srch_no_term_btn" type="checkbox">전체</label>' +
       control + '<label>검색항목<select><option>샵플링상품코드</option></select><input id="search" type="text"></label><button>검색</button></form>');
@@ -361,6 +363,20 @@ try{
     }
     if (expected) assert.equal(result.selected,control === mallRadio ? 'J' : 'E');
     else assert.ok(result.events.some(e => e.code === 'A21_MALL_PRICE_SOURCE_NOT_FOUND'));
+  }
+  const workerSource = readFileSync(path.join(root,'public/shopling-a21-price-option-resend/background-v020.js'),'utf8');
+  await listPage.goto('about:blank');
+  await listPage.addScriptTag({content:workerSource.slice(workerSource.indexOf('function originalListSelection('),workerSource.indexOf('const wakingRuns'))});
+  for (const [control, allowed] of [[mallSelect,true],[mallSelect.replace('value="E"','value="J"'),false],[mallSelect + mallSelect,false],
+    [mallSelect.replace('value="E"','value="E" hidden'),false]]) {
+    const proof = await listPage.evaluate(markup => {
+      document.body.innerHTML = markup + '<table><tr><td><input type="checkbox" name="row" value="101" checked>114992</td></tr></table>';
+      const select = document.querySelector('select');
+      select.selectedIndex = [...select.options].findIndex(option => option.textContent.startsWith('쇼핑몰별'));
+      window.name = 'commerce-os-a21-v016:' + encodeURIComponent(JSON.stringify({jobId:'same',runId:'run',mode:'PRICE'}));
+      return window.originalListSelection('same','run','PRICE','114992');
+    }, control);
+    assert.deepEqual(proof, allowed ? {source:'E',ids:['101']} : null);
   }
   await listPage.close();
   console.log('Verified A21 dropdown and radio search, plus ambiguous and missing price controls.');

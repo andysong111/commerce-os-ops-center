@@ -68,7 +68,7 @@ try {
       window.stockDispatches = [];
       window.stockComplete = complete;
       const prefix = "COMMERCE_OS_SHOPLING_STOCK_SYNC_";
-      const emit = (type, data) => window.postMessage({ type: prefix + type, extensionVersion: "0.6.62", ...data }, location.origin);
+      const emit = (type, data) => window.postMessage({ type: prefix + type, extensionVersion: "0.6.64", ...data }, location.origin);
       window.addEventListener("message", e => {
         if (e.origin !== location.origin || e.source !== window) return;
         if (e.data?.type === prefix + "EXTENSION_PING_HF27") {
@@ -90,7 +90,7 @@ try {
     }, { complete });
     try {
       await page.goto(origin + "/china-order-manager/stock-control", { waitUntil: "domcontentloaded" });
-      await page.getByText(/자동화 연결됨 · v0.6.62/).first().waitFor();
+      await page.getByText(/자동화 연결됨 · v0.6.64/).first().waitFor();
       await page.getByPlaceholder(/BAA1-1/).fill(barcodes.join("\n"));
       await page.getByRole("button", { name: /전체 2건 저장·적용 시작/ }).click();
       await page.waitForFunction((complete) => {
