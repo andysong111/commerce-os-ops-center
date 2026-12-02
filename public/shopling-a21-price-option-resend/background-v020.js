@@ -506,6 +506,7 @@ if (chrome.webNavigation?.onCreatedNavigationTarget) {
       if (!state || state.state !== "RUNNING") return;
       const job = state.jobs.find((item) => item.status === "RUNNING" && item.workerTabId === details.sourceTabId && ["POPUP_OPENING", "POPUP_CONFIG"].includes(item.stage));
       if (!job || !Number.isInteger(details.tabId)) return;
+      if (job.monthlySubmitOnly && job.popupTabId && job.popupTabId !== details.tabId) return;
       job.popupTabId = details.tabId;
       const tab = await chrome.tabs.get(details.tabId).catch(() => null);
       job.popupWindowId = tab?.windowId ?? null;

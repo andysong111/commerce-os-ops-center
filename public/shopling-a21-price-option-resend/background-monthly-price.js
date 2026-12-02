@@ -125,7 +125,7 @@ importScripts("background-v044.js", "monthly-price-dom.js");
     return {
       batchId: state.monthlyBatchId,
       state: terminal ? (items.every((row) => row.state === "SUCCEEDED") ? "SUCCEEDED" : "PARTIAL_FAILURE") : state.state,
-      phase,
+      phase: (state.monthlySubmitOnly && scoped.find(job => job.status === "RUNNING")?.mode) || phase,
       activeWindows: scoped.filter((job) => job.status === "RUNNING").length,
       retryingCount: scoped.filter((job) => ["PRICE", "OPTION"].includes(job.mode) && Number(job.monthlyAttempt || 1) > 1 && ["QUEUED", "RUNNING"].includes(job.status)).length,
       relistRequiredCount: items.filter((row) => row.relistRequired === true).length,

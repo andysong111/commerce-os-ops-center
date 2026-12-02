@@ -7,7 +7,7 @@ import type { ReceiptOnSaleRow } from "@/lib/receiptOnSaleCore";
 import { ReceiptOnSalePanel } from "./ReceiptOnSalePanel";
 import { INTERNAL_PRICE_GROUP_MALLS } from "@/lib/internalChinaPriceGroupPolicy";
 
-type Transmission = { token: string; fingerprint: string; claimedAt: string; batchId?: string; result?: string };
+type Transmission = { token: string; fingerprint: string; claimedAt: string; batchId?: string; result?: string; completionBasis?: "SHOPLING_SUBMIT" };
 type Item = { id: string; goodsKey: string; state: string; candidate: MonthlyPriceCandidate; plan: MonthlyPricePlan | null; writeIndex: number; errorCode: string | null; transmission: Transmission | null };
 type Snapshot = { run: { id: string; month: string; policy: string; warnings: string[] } | null; items: Item[] };
 type BridgeReply = { ok: boolean; error?: string; version?: string; observation?: unknown; report?: Record<string, unknown>; loginState?: "READY" | "WAITING" | "CLOSED" };
@@ -332,6 +332,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
       };
 
       const runBatch = async (batchId: string, batchItems: Item[], startNew: boolean) => {
+        const pending = new Map(batchItems.map(item => [item.id, item]));
         let reply = startNew
           ? await monthlyPriceBridge("BATCH_START", {
               month,
@@ -351,18 +352,28 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
           const report = reply.report;
           if (!report) throw new Error("MONTHLY_PRICE_EXTENSION_REPORT_REQUIRED");
           if (report.state === "MISSING") {
-            await markBatchMissing(batchItems);
+            await markBatchMissing([...pending.values()]);
             return;
           }
           if (report.state !== "RUNNING" && report.state !== "STARTING") {
-            await applyTerminalBatchReport(report, batchItems);
+            await applyTerminalBatchReport(report, [...pending.values()]);
             return;
+          }
+          // Save each completed purchase product while the next popup is running.
+          for (const row of Array.isArray(report.items) ? report.items : []) {
+            const local = pending.get(row.itemId);
+            if (local?.transmission?.completionBasis !== "SHOPLING_SUBMIT" || row.state !== "SUCCEEDED") continue;
+            const saved = await api({ action: "resendReport", itemId: local.id, runId, report: row });
+            if (updateFromApi(saved, local).state === "TRANSMITTED") {
+              pending.delete(local.id);
+              polls = 0;
+            }
           }
           const phase = String(report.phase ?? "");
           const activeWindows = Number(report.activeWindows ?? 0);
           const total = Number(report.itemCount ?? batchItems.length);
           const phaseText = phase === "PRICE" ? "판매가" : phase === "OPTION" ? "옵션" : phase === "STATUS_SELLING" ? "품절→판매중" : phase === "STATUS_SOLD_OUT" ? "상태 복구" : "마켓 수정전송";
-          setProgress(draftId ? `샵플링 상품별 순차 전송 · ${total}상품 · ${phaseText} 단계` : `마켓 일괄전송 ${total}개 · ${phaseText} 단계 · 작업창 ${activeWindows}개 병렬 · 판매가 전체 완료 후 옵션 진행`);
+          setProgress(draftId ? `샵플링 송신 완료 ${total - pending.size}/${total}상품 · ${phaseText} 단계` : `마켓 일괄전송 ${total}개 · ${phaseText} 단계 · 작업창 ${activeWindows}개 병렬 · 판매가 전체 완료 후 옵션 진행`);
           await new Promise((resolve) => setTimeout(resolve, 2000));
           if (!active()) return;
           reply = await monthlyPriceBridge("BATCH_STATUS", { batchId }, 10000);
