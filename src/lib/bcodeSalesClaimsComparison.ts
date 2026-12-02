@@ -63,21 +63,74 @@ export function minimumSalesKrw(input: string): number | null {
   const won = Number(whole + fraction.padEnd(4, "0"));
   return Number.isSafeInteger(won) ? won : null;
 }
-export function comparisonPeriods(reports: AnalyticsMonth[]) {
-  return reports.flatMap((report) => {
-    const daily = reports.length === 1;
-    const count = daily ? Number(report.through.slice(-2)) : 1;
-    return Array.from({ length: count }, (_, i) => ({
-      label: daily
-        ? report.month + "-" + String(i + 1).padStart(2, "0")
-        : report.month,
-      noRecords: !report.quality.ordersRead && !report.quality.claimsRead,
-    }));
-  });
+export const intervalNames = {
+  day: "일별",
+  week: "주별",
+  month: "월별",
+} as const;
+export type TrendInterval = keyof typeof intervalNames;
+export type TrendPeriod = {
+  label: string;
+  start: string;
+  end: string;
+  noRecords: boolean;
+  partialRecords: boolean;
+};
+
+function periodKey(day: string, interval: TrendInterval) {
+  if (interval === "day") return day;
+  if (interval === "month") return day.slice(0, 7);
+  // Source keys are already KST calendar dates. UTC arithmetic avoids host timezone offsets.
+  const date = new Date(day + "T00:00:00Z");
+  date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
+  return date.toISOString().slice(0, 10);
 }
-export function comparisonSkus(reports: AnalyticsMonth[]) {
+
+export function comparisonPeriods(
+  reports: AnalyticsMonth[],
+  interval: TrendInterval,
+) {
+  const periods = new Map<string, TrendPeriod>();
+  for (const report of reports) {
+    const empty = !report.quality.ordersRead && !report.quality.claimsRead;
+    for (let i = 1; i <= Number(report.through.slice(-2)); i++) {
+      const day = report.month + "-" + String(i).padStart(2, "0");
+      const key = periodKey(day, interval);
+      const previous = periods.get(key);
+      if (previous) {
+        previous.end = day;
+        previous.partialRecords ||= previous.noRecords !== empty;
+        previous.noRecords &&= empty;
+      } else {
+        periods.set(key, {
+          label: key,
+          start: day,
+          end: day,
+          noRecords: empty,
+          partialRecords: false,
+        });
+      }
+    }
+  }
+  return [...periods.values()];
+}
+
+export function periodCaption(p: TrendPeriod) {
+  return p.start === p.end ? p.start : p.start + " ~ " + p.end;
+}
+
+export function shortPeriod(p: TrendPeriod, interval: TrendInterval) {
+  if (interval === "month") return Number(p.start.slice(5, 7)) + "월";
+  return Number(p.start.slice(5, 7)) + "/" + Number(p.start.slice(-2));
+}
+
+export function comparisonSkus(
+  reports: AnalyticsMonth[],
+  interval: TrendInterval,
+) {
   const rows = new Map<string, ComparisonSku>();
   const observed = new Map<string, string>();
+  const days = new Map<string, string>();
   for (const report of reports) {
     const monthlySales = new Map<string, number>();
     for (const d of report.days) {
@@ -88,7 +141,11 @@ export function comparisonSkus(reports: AnalyticsMonth[]) {
         peakMonthlyGrossKrw: 0,
       };
       sumMetrics(row.metrics, d);
-      const period = reports.length === 1 ? d.day : report.month;
+      let period = days.get(d.day);
+      if (!period) {
+        period = periodKey(d.day, interval);
+        days.set(d.day, period);
+      }
       const bucket = row.periods.get(period) ?? emptyMetrics();
       row.periods.set(period, sumMetrics(bucket, d));
       monthlySales.set(d.bcode, (monthlySales.get(d.bcode) ?? 0) + d.grossKrw);

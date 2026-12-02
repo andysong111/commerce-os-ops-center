@@ -46,7 +46,7 @@ test("a split listing labelled 단품 uses the exact master option for the histo
   const enriched = await withBcodeProductLabels(old);
   assert.equal(enriched.days, old.days);
   assert.equal(old.productLabels, undefined);
-  const rows = compare.comparisonSkus([enriched]);
+  const rows = compare.comparisonSkus([enriched], "day");
   const sort = { key: "bcode", direction: "ascending" };
   assert.equal(
     compare.sortedComparisonRows(rows, "나뭇잎 물통커버", sort)[0]?.bcode,
@@ -129,7 +129,7 @@ test("portfolio includes every SKU reaching the monthly floor, not the period su
   ]);
   const dec = month("2026-12", "2026-12-03", []);
   const reports = [oct, nov, dec];
-  const all = compare.comparisonSkus(reports);
+  const all = compare.comparisonSkus(reports, "month");
   const sort = { key: "grossKrw", direction: "descending" };
   const list = (min) => compare.sortedComparisonRows(all, "", sort, min);
   assert.equal(list(0).length, 21);
@@ -140,10 +140,10 @@ test("portfolio includes every SKU reaching the monthly floor, not the period su
   assert.equal(qualifies.metrics.grossKrw, 160000);
   assert.equal(qualifies.periods.get("2026-10").grossKrw, 100000);
   assert.equal(list(100001).length, 0);
-  assert.equal(compare.comparisonPeriods(reports)[2].noRecords, true);
-  assert.equal(compare.comparisonPeriods([dec]).length, 3);
+  assert.equal(compare.comparisonPeriods(reports, "month")[2].noRecords, true);
+  assert.equal(compare.comparisonPeriods([dec], "day").length, 3);
   const daily = compare
-    .comparisonSkus([oct])
+    .comparisonSkus([oct], "day")
     .find((row) => row.bcode === codes[19]);
   assert.equal(daily.periods.get("2026-10-02").grossKrw, 40000);
   assert.equal(daily.peakMonthlyGrossKrw, 100000);
@@ -172,6 +172,79 @@ test("monthly floor accepts exact won precision in ten-thousand won units", () =
   ]) {
     assert.equal(compare.minimumSalesKrw(invalid), null);
   }
+});
+
+test("calendar weeks span year and month ends, clip to observed dates and preserve missing coverage", () => {
+  const month = (m, end, facts, read) => ({
+    month: m,
+    through: end,
+    products: {},
+    quality: { ordersRead: read, claimsRead: 0 },
+    days: facts.map(([day, value]) => ({
+      ...core.emptyMetrics(),
+      day,
+      bcode: "BAC4-1",
+      grossKrw: value,
+      returns: 1,
+    })),
+  });
+  const dec = month(
+    "2025-12",
+    "2025-12-31",
+    [
+      ["2025-12-28", 10],
+      ["2025-12-31", 30],
+    ],
+    2,
+  );
+  const jan = month(
+    "2026-01",
+    "2026-01-06",
+    [
+      ["2026-01-01", 40],
+      ["2026-01-04", 20],
+      ["2026-01-05", 50],
+    ],
+    3,
+  );
+  const reports = [dec, jan];
+  for (const interval of ["day", "week", "month"]) {
+    const [row] = compare.comparisonSkus(reports, interval);
+    assert.equal(row.metrics.grossKrw, 150);
+    assert.equal(row.peakMonthlyGrossKrw, 110);
+    const periods = compare.comparisonPeriods(reports, interval);
+    assert.equal(
+      periods.reduce(
+        (n, p) => n + (row.periods.get(p.label)?.grossKrw ?? 0),
+        0,
+      ),
+      150,
+    );
+    assert.equal(
+      periods.reduce((n, p) => n + (row.periods.get(p.label)?.returns ?? 0), 0),
+      5,
+    );
+    assert.equal(periods.length, { day: 37, week: 6, month: 2 }[interval]);
+    if (interval === "week") {
+      const cross = periods.find((p) => p.label === "2025-12-29");
+      assert.equal(cross.start, "2025-12-29");
+      assert.equal(cross.end, "2026-01-04");
+      assert.equal(row.periods.get(cross.label).grossKrw, 90);
+      assert.equal(periods.at(-1).end, "2026-01-06");
+    }
+  }
+  const emptyDec = month("2025-12", "2025-12-31", [], 0);
+  const weeks = compare.comparisonPeriods([emptyDec, jan], "week");
+  assert.equal(weeks[0].noRecords, true);
+  assert.equal(weeks.at(-2).partialRecords, true);
+  assert.equal(weeks.at(-2).noRecords, false);
+  assert.equal(weeks.at(-1).partialRecords, false);
+  assert.equal(compare.comparisonPeriods([jan], "week")[0].start, "2026-01-01");
+  assert.equal(
+    compare.comparisonPeriods([month("2024-02", "2024-02-29", [], 0)], "day")
+      .length,
+    29,
+  );
 });
 
 const xml = load("src/lib/shopling/shoplingReadClient.ts", {
