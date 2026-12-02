@@ -1,6 +1,7 @@
 import { expand1688ProductNumber } from "../../public/product-launch-tracker-app/lib/supplier-identity.mjs";
 import { assertPurchaseLinksAllowed } from "@/lib/supplierPurchaseGuard";
 import { createHash } from "node:crypto";
+import { loadManualPurchaseRun, type ManualPurchaseRun } from "@/lib/purchaseRunMode";
 import { internalChinaOrderEvidenceIssues } from "@/lib/internalChinaOrderEvidence";
 import { PURCHASE_DRAFT_EXECUTION_LINE_LIMIT } from "@/lib/purchaseDraftLimits";
 import { calculateInternalChinaOrderedSpendKrw } from "@/lib/internalChinaPurchaseOrderSpend";
@@ -82,6 +83,7 @@ export type InternalChinaPurchaseDraftLine = {
 };
 
 export type InternalChinaPurchaseDraft = {
+  manualRun?: ManualPurchaseRun;
   draftId: string;
   cycleMonth: string;
   cycleMode: "ON_DEMAND" | "MONTHLY_LEGACY";
@@ -238,6 +240,7 @@ function effectiveCommitmentQuantity(row: {
 async function currentCommitments(
   draftId: string,
   preloadedLedger?: ChinaOrderLedgerRead,
+  allowEmpty = false,
 ) {
   const ledger = preloadedLedger ?? await loadChinaOrderLedger();
   if (ledger.error) {
@@ -261,6 +264,7 @@ async function currentCommitments(
       )
       .sort((left, right) => left.barcode.localeCompare(right.barcode));
     if (progressed.length) return progressed;
+    if (allowEmpty) return [];
     throw new Error("INTERNAL_CHINA_DRAFT_NOT_FOUND");
   }
   return commitments;
@@ -295,10 +299,10 @@ async function readSavedPrep(draftId: string) {
 async function buildMetadataByBarcode(barcodes: string[]) {
   const warnings: string[] = [];
   const [planningRead, trackerRead] = await Promise.all([
-    loadProductPlanningSnapshot()
+    (barcodes.length ? loadProductPlanningSnapshot() : Promise.resolve(null))
       .then((value) => ({ value, error: null as unknown }))
       .catch((error: unknown) => ({ value: null, error })),
-    loadProductLaunchPurchaseMetadataByBarcode()
+    (barcodes.length ? loadProductLaunchPurchaseMetadataByBarcode() : Promise.resolve(null))
       .then((value) => ({ value, error: null as unknown }))
       .catch((error: unknown) => ({ value: null, error })),
   ]);
@@ -394,8 +398,8 @@ async function buildBaseDraft(
   options?: { ledger?: ChinaOrderLedgerRead },
 ): Promise<InternalChinaPurchaseDraft> {
   const draftId = validDraftId(draftIdInput);
-  const ledger = options?.ledger ?? await loadChinaOrderLedger();
-  const commitments = await currentCommitments(draftId, ledger);
+  const [ledger, manual] = await Promise.all([options?.ledger ?? loadChinaOrderLedger(), loadManualPurchaseRun(draftId)]);
+  const commitments = await currentCommitments(draftId, ledger, Boolean(manual));
   const trustedPayloadRows = purchaseReplacementTrustedPayloadRows(
     ledger.commitments,
     commitments,
@@ -487,7 +491,7 @@ async function buildBaseDraft(
     },
   );
 
-  const ordered = commitments.every(
+  const ordered = commitments.length > 0 && commitments.every(
     (row) =>
       row.orderedQuantity > 0 ||
       ["ORDERED", "PARTIALLY_RECEIVED", "RECEIVED"].includes(row.status),
@@ -495,7 +499,7 @@ async function buildBaseDraft(
   const sourceUpdatedAt = commitments.reduce(
     (latest, row) =>
       Date.parse(row.updatedAt) > Date.parse(latest) ? row.updatedAt : latest,
-    commitments[0]?.updatedAt ?? new Date(0).toISOString(),
+    commitments[0]?.updatedAt ?? manual?.createdAt ?? new Date(0).toISOString(),
   );
   const sourceCycleMonths = [
     ...new Set(
@@ -508,7 +512,7 @@ async function buildBaseDraft(
     throw new Error("INTERNAL_CHINA_DRAFT_CYCLE_CONFLICT");
   }
   const cycleMonth =
-    sourceCycleMonths[0] ?? seoulCalendarMonth(sourceUpdatedAt);
+    manual?.cycle.cycleStartDate.slice(0, 7) ?? sourceCycleMonths[0] ?? seoulCalendarMonth(sourceUpdatedAt);
   const payloadCycles = commitments
     .map((row) => object(row.latestPayload))
     .map((payload) => ({
@@ -523,9 +527,9 @@ async function buildBaseDraft(
     .filter(isPurchaseRunCycleBasis);
   const cycleKeys = [...new Set(payloadCycles.map((row) => row.cycleKey))];
   if (cycleKeys.length > 1) throw new Error("INTERNAL_CHINA_DRAFT_RUN_CYCLE_CONFLICT");
-  const purchaseRunCycle = cycleKeys.length === 1
+  const purchaseRunCycle = manual?.cycle ?? (cycleKeys.length === 1
     ? payloadCycles.find((row) => row.cycleKey === cycleKeys[0]) ?? null
-    : null;
+    : null);
   const planningFx = readConsistentPurchasePlanningFx(
     commitments.map((row) => object(row.latestPayload).planningFx),
   );
@@ -540,6 +544,7 @@ async function buildBaseDraft(
     revenueRangeStartDate: purchaseRunCycle?.revenueRangeStartDate ?? null,
     revenueRangeEndDate: purchaseRunCycle?.revenueRangeEndDate ?? null,
     cycleBootstrap: purchaseRunCycle?.bootstrap ?? false,
+    ...(manual ? { manualRun: manual } : {}),
     status: ordered ? "ORDERED" : "DRAFT",
     exchangeRateKrwPerCny: INTERNAL_CHINA_FIXED_KRW_PER_CNY,
     internalOrderCostMultiplier: INTERNAL_CHINA_ORDER_COST_MULTIPLIER,
@@ -933,7 +938,12 @@ export async function markInternalChinaPurchaseDraftOrdered(
   if (draft.status === "ORDERED") {
     return { draft, duplicate: true, externalOrderExecuted: false as const };
   }
+  if (draft.manualRun) {
+    const { applyInternalChinaQuantityOverrides, loadInternalChinaQuantityOverrides } = await import("@/lib/internalChinaDraftQuantityOverride");
+    draft = applyInternalChinaQuantityOverrides(draft, await loadInternalChinaQuantityOverrides(draft.draftId));
+  }
   draft = mergeInput(draft, input);
+  if (!draft.lines.length) throw new Error("INTERNAL_CHINA_ORDER_EMPTY");
   if (draft.lines.length > PURCHASE_DRAFT_EXECUTION_LINE_LIMIT) {
     throw new Error(
       `INTERNAL_CHINA_ORDER_LINE_LIMIT:${draft.lines.length}:${PURCHASE_DRAFT_EXECUTION_LINE_LIMIT}`,

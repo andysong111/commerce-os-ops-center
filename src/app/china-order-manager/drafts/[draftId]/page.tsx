@@ -1,3 +1,4 @@
+import { ManualRunSourcingPanel } from "@/components/china-order-manager/ManualRunSourcingPanel";
 import Link from "next/link";
 import { InternalChinaDraftStickySave } from "@/components/china-order-manager/InternalChinaDraftStickySave";
 import { InternalChinaPurchaseBudgetAudit } from "@/components/china-order-manager/InternalChinaPurchaseBudgetAudit";
@@ -44,7 +45,7 @@ export default async function InternalChinaPurchaseDraftPage({
     const baseDraft = await loadInternalChinaPurchaseDraft(draftId, { ledger });
     const [loadedDraft, persistedAdjustments] = await Promise.all([
       loadInternalChinaDraftWithQuantityOverrides(baseDraft),
-      loadPurchaseDraftOperatorAdjustments(draftId, { ledger }),
+      baseDraft.manualRun && !baseDraft.lines.length ? { quantityOverrides: [] } : loadPurchaseDraftOperatorAdjustments(draftId, { ledger }),
     ]);
     draft = loadedDraft;
     // The upper audit and lower order workspace must calculate from the exact
@@ -100,8 +101,8 @@ export default async function InternalChinaPurchaseDraftPage({
     <div className="space-y-6">
       <PageHeader
         eyebrow="COMMERCE OS · OPS CENTER NATIVE CHINA ORDER MVP"
-        title="중국 발주초안"
-        description="발주차시별 주문 준비 화면입니다. 모델명·모델번호·옵션과 대략 재고상태를 확인한 뒤 한 번의 재계산으로 최신 수량과 예산 잔액을 반영합니다."
+        title={draft.manualRun ? "수동 발주초안" : "중국 발주초안"}
+        description={draft.manualRun ? "주문품목 추가에서 기존 상품을 검색해 수량을 저장하세요. 1688 신규상품은 소싱 확정 후 같은 차시의 입고 대기 품목에 연결됩니다." : "발주차시별 주문 준비 화면입니다. 모델명·모델번호·옵션과 대략 재고상태를 확인한 뒤 한 번의 재계산으로 최신 수량과 예산 잔액을 반영합니다."}
         actions={
           <div className="flex flex-wrap gap-2">
             <Link
@@ -121,10 +122,12 @@ export default async function InternalChinaPurchaseDraftPage({
       />
 
       <section className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm leading-6 text-emerald-950">
-        <strong>현재 발주차시</strong> · 계산 시작 {draft.cycleStartDate} · 판매 반영 {draft.revenueRangeStartDate || draft.previousCycleStartDate || "차시 전환 기준"}~{draft.revenueRangeEndDate || "계산 시작 전날"} · <span className="font-mono">{draft.draftId}</span> · {draft.lineCount.toLocaleString("ko-KR")} SKU · {draft.totalQuantity.toLocaleString("ko-KR")}개. 첫 전환 차시는 2026년 9월 1일부터 계산하고, 이후에는 가장 최근 입고확정 완료 차시의 계산 시작일 다음 날부터 계산합니다. 각 상품의 대략 재고를 버튼으로 고르고 <strong>`재고상태 저장 후 발주안 재계산`</strong>을 누르면, 수량·제외·추가 변경과 함께 같은 차시의 새 Draft로 교체합니다. 발주 가능액은 월별로 적립되며 실제 주문완료 금액만 차감됩니다.
+        <strong>현재 발주차시</strong> · 계산 시작 {draft.cycleStartDate} · 판매 반영 {draft.revenueRangeStartDate || draft.previousCycleStartDate || "차시 전환 기준"}~{draft.revenueRangeEndDate || "계산 시작 전날"} · <span className="font-mono">{draft.draftId}</span> · {draft.lineCount.toLocaleString("ko-KR")} SKU · {draft.totalQuantity.toLocaleString("ko-KR")}개. 첫 전환 차시는 2026년 9월 1일부터 계산하고, 이후에는 가장 최근 입고확정 완료 차시의 계산 시작일 다음 날부터 계산합니다. {draft.manualRun ? "직접 선택한 품목과 수량을 기준으로 원가와 예산을 확인합니다." : <>각 상품의 대략 재고를 버튼으로 고르고 <strong>`재고상태 저장 후 발주안 재계산`</strong>을 누르면, 수량·제외·추가 변경과 함께 같은 차시의 새 Draft로 교체합니다.</>} 발주 가능액은 월별로 적립되며 실제 주문완료 금액만 차감됩니다.
       </section>
 
       <InternalChinaPurchaseBudgetAudit audit={budgetAudit} />
+
+      {draft.manualRun && draft.status === "DRAFT" ? <ManualRunSourcingPanel draftId={draft.draftId} /> : null}
 
       <InternalChinaDraftBatchEditor
         initialDraft={draft}

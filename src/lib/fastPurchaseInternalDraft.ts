@@ -1,3 +1,4 @@
+import { claimPurchaseRunMode, loadManualPurchaseRuns } from "@/lib/purchaseRunMode";
 import { createHash } from "node:crypto";
 import {
   CHINA_ORDER_EVENT_OPERATION_TYPE,
@@ -289,7 +290,7 @@ export async function storeValidatedMonthlyPurchaseDraft(input: {
       draft.createdAt &&
       (draft.cycleKey === purchaseRunCycle.cycleKey ||
         draft.cycleStartDate === purchaseRunCycle.cycleStartDate) &&
-      draft.openQuantity > 0,
+      (draft.openQuantity > 0 || draft.manualRun),
   );
   if (sameCycle.length > 1) {
     throw new Error(`FAST_PURCHASE_CYCLE_MULTIPLE_DRAFTS:${purchaseRunCycle.cycleKey}`);
@@ -298,13 +299,16 @@ export async function storeValidatedMonthlyPurchaseDraft(input: {
   if (
     currentCycleDraft &&
     currentCycleDraft.draftId !== proposedDraftId &&
-    (input.allowAdoptExistingReservedDraft !== true ||
+    (currentCycleDraft.manualRun || input.allowAdoptExistingReservedDraft !== true ||
       currentCycleDraft.orderedQuantity > 0 ||
       currentCycleDraft.receivedQuantity > 0)
   ) {
     throw new Error(
       `FAST_PURCHASE_CYCLE_ALREADY_USED:${purchaseRunCycle.cycleKey}:${currentCycleDraft.draftId}`,
     );
+  }
+  if (input.allowAdoptExistingReservedDraft && !currentCycleDraft) {
+    await claimPurchaseRunMode(purchaseRunCycle.cycleStartDate, null);
   }
   const draftId = currentCycleDraft?.draftId || proposedDraftId;
 
@@ -432,18 +436,22 @@ export async function loadFastPurchaseInternalDrafts(options?: {
   const rows = ledger.commitments.filter(
     (row) => row.sourceSystem === SOURCE_SYSTEM,
   );
-  const groups = new Map<string, typeof rows>();
+  const manualRead = await loadManualPurchaseRuns().then(runs => ({ runs, error: null as string | null }))
+    .catch(() => ({ runs: [], error: "PURCHASE_RUN_MODE_UNAVAILABLE" }));
+  const manualRuns = new Map(manualRead.runs.map(run => [run.draftId, run]));
+  const groups = new Map<string, typeof rows>([...manualRuns.keys()].map(id => [id, []]));
   for (const row of rows) {
     const draftId = row.sourceRunId || "UNKNOWN_DRAFT";
     groups.set(draftId, [...(groups.get(draftId) ?? []), row]);
   }
   const drafts = [...groups.entries()]
     .map(([draftId, lines]) => {
+      const manual = manualRuns.get(draftId);
       const createdAt = lines.reduce((earliest, line) => {
         const candidate = line.reservedAt || line.updatedAt;
         if (!earliest) return candidate;
         return Date.parse(candidate) < Date.parse(earliest) ? candidate : earliest;
-      }, "");
+      }, manual?.createdAt ?? "");
       const payloadMonths = [
         ...new Set(
           lines
@@ -464,9 +472,9 @@ export async function loadFastPurchaseInternalDrafts(options?: {
         }))
         .filter(isPurchaseRunCycleBasis);
       const distinctCycleKeys = [...new Set(payloadCycles.map((cycle) => cycle.cycleKey))];
-      const purchaseRunCycle = distinctCycleKeys.length === 1
+      const purchaseRunCycle = manual?.cycle ?? (distinctCycleKeys.length === 1
         ? payloadCycles.find((cycle) => cycle.cycleKey === distinctCycleKeys[0]) ?? null
-        : null;
+        : null);
       const cycleStartDate = purchaseRunCycle?.cycleStartDate || seoulDateFromTimestamp(createdAt);
       const receiptConfirmedAt = lines.reduce((latest, line) => {
         if (line.receivedQuantity <= 0 || line.openQuantity > 0) return latest;
@@ -480,6 +488,7 @@ export async function loadFastPurchaseInternalDrafts(options?: {
         lines.every((line) => line.orderedQuantity <= 0 || line.openQuantity === 0);
       return {
         draftId,
+        manualRun: Boolean(manual),
         cycleMonth:
           payloadMonths.length === 1
             ? payloadMonths[0]
@@ -521,7 +530,7 @@ export async function loadFastPurchaseInternalDrafts(options?: {
             Date.parse(line.updatedAt) > Date.parse(latest)
               ? line.updatedAt
               : latest,
-          lines[0]?.updatedAt ?? new Date(0).toISOString(),
+          lines[0]?.updatedAt ?? createdAt,
         ),
         lines: lines.map((line) => ({
           barcode: line.barcode,
@@ -541,5 +550,5 @@ export async function loadFastPurchaseInternalDrafts(options?: {
       const active = Number(right.openQuantity > 0) - Number(left.openQuantity > 0);
       return active || Date.parse(right.updatedAt) - Date.parse(left.updatedAt);
     });
-  return { drafts, error: ledger.error };
+  return { drafts, error: ledger.error ?? manualRead.error };
 }

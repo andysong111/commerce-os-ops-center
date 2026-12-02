@@ -10,6 +10,8 @@ import {
   resolveActiveSourcingPurchaseDraftId,
   resolveExistingSourcingPurchase as resolveExistingSourcingPurchaseDomain,
 } from "@/domain/sourcing-purchase-replay";
+import { loadManualPurchaseRun, manualPurchaseDraftId } from "@/lib/purchaseRunMode";
+import { seoulDateFromTimestamp } from "@/lib/purchaseRunCycle";
 import { seoulCalendarMonth } from "@/lib/monthlyPurchasePolicy";
 import { createSupabaseAdminHeaders } from "@/lib/supabase/admin";
 import { materializeSourcingReservedLaunchItem } from "@/lib/sourcingLaunchMaterialization";
@@ -21,6 +23,8 @@ const BARCODE = /^[A-Z]{3}\d+-\d+$/;
 const MODEL_NO = /^AAA\d{3,}(?:-\d+)?$/i;
 
 export type SourcingPurchaseIngressInput = {
+  targetDraftId?: unknown;
+  conceptId?: unknown;
   intakeId?: unknown;
   outboxId?: unknown;
   barcode?: unknown;
@@ -109,11 +113,23 @@ export function normalizeSourcingPurchaseIngress(input: SourcingPurchaseIngressI
 
 export async function ingestSourcingPurchase(input: SourcingPurchaseIngressInput) {
   const normalized = normalizeSourcingPurchaseIngress(input);
+  const target = input.targetDraftId;
+  if (target !== undefined && (typeof target !== "string" || !/^fast-purchase-draft:[a-f0-9]{20}$/.test(target))) throw new Error("SOURCING_TARGET_DRAFT_INVALID");
   const ledger = await loadChinaOrderLedger();
   if (ledger.error) throw new Error("SOURCING_PURCHASE_LEDGER_UNAVAILABLE:" + ledger.error);
 
+  if (target && (!text(input.conceptId) || text(input.conceptId).length > 120)) throw new Error("SOURCING_TARGET_CONCEPT_INVALID");
   const replay = resolveExistingSourcingPurchase(ledger.commitments, normalized);
   if (replay) {
+    if (target) {
+      const row = ledger.commitments.find(r => r.sourceLineId === replay.externalLineId && r.sourceRunId === target);
+      const payload = row?.latestPayload as Record<string, unknown> | undefined;
+      if (replay.draftId !== target || payload?.sourcingConceptId !== text(input.conceptId) ||
+        payload.saleOption !== normalized.saleOption || payload.chinaOption !== normalized.chinaOption ||
+        payload.supplierLink !== normalized.supplierLink || Number(payload.unitPriceCny) !== normalized.unitPriceCny) {
+        throw new Error("SOURCING_TARGET_DRAFT_CONFLICT");
+      }
+    }
     const launch = await materializeSourcingReservedLaunchItem({
       intakeId: normalized.intakeId,
       outboxId: normalized.outboxId,
@@ -129,12 +145,26 @@ export async function ingestSourcingPurchase(input: SourcingPurchaseIngressInput
     return { ...replay, launchItemId: launch.itemId, launchLifecycleStatus: launch.lifecycleStatus };
   }
 
-  const cycleMonth = seoulCalendarMonth(normalized.sourceConfirmedAt);
-  const cycleRows = ledger.commitments.filter(
+  const manual = await loadManualPurchaseRun(target ?? manualPurchaseDraftId(seoulDateFromTimestamp(normalized.sourceConfirmedAt)));
+  if (target && !manual) throw new Error("SOURCING_TARGET_DRAFT_INVALID");
+  if (!target && manual) throw new Error("SOURCING_TARGET_DRAFT_REQUIRED");
+  const cycleMonth = manual?.cycle.cycleStartDate.slice(0, 7) ?? seoulCalendarMonth(normalized.sourceConfirmedAt);
+  if (target) {
+    const { assertInternalChinaMonthlyPurchaseOpen } = await import("@/lib/internalChinaMonthlyPurchaseClose");
+    await assertInternalChinaMonthlyPurchaseOpen(cycleMonth);
+  }
+  let cycleRows = ledger.commitments.filter(
     (row) =>
       row.sourceSystem === SOURCE_SYSTEM &&
-      chinaOrderCommitmentCycleMonth(row) === cycleMonth,
+      (target ? row.sourceRunId === target : chinaOrderCommitmentCycleMonth(row) === cycleMonth),
   );
+  if (!target) {
+    // A previous manual run in the same calendar month has its own purchase and receipt lifecycle.
+    const runIds = [...new Set(cycleRows.map(row => row.sourceRunId).filter((id): id is string => Boolean(id)))];
+    const manualRuns = await Promise.all(runIds.map(id => loadManualPurchaseRun(id)));
+    const manualIds = new Set(manualRuns.flatMap(run => run ? [run.draftId] : []));
+    cycleRows = cycleRows.filter(row => !row.sourceRunId || !manualIds.has(row.sourceRunId));
+  }
   if (
     cycleRows.some(
       (row) =>
@@ -146,8 +176,10 @@ export async function ingestSourcingPurchase(input: SourcingPurchaseIngressInput
     throw new Error("SOURCING_PURCHASE_MONTH_ALREADY_PROGRESSING");
   }
 
-  const draftId =
-    resolveActiveSourcingPurchaseDraftId(cycleRows) || deterministicDraftId(cycleMonth);
+  // An independent sourcing reservation must never overwrite a manually selected B-code.
+  if (target && cycleRows.some(row => row.barcode === normalized.barcode)) throw new Error("SOURCING_TARGET_BARCODE_CONFLICT");
+  const draftId = target ?? (resolveActiveSourcingPurchaseDraftId(cycleRows) || deterministicDraftId(cycleMonth));
+  if (!target && await loadManualPurchaseRun(draftId)) throw new Error("SOURCING_TARGET_DRAFT_REQUIRED");
   const sourceLineId = draftId + ":" + normalized.barcode;
   const sourceEventId =
     draftId + ":" + normalized.barcode + ":sourcing:" + normalized.outboxId;
@@ -164,6 +196,7 @@ export async function ingestSourcingPurchase(input: SourcingPurchaseIngressInput
     note: "소싱확정 자동 인입 · " + normalized.modelNumber + " · " + normalized.productName,
     payload: {
       sourcingConfirmed: true,
+      ...(manual ? { sourcingConceptId: text(input.conceptId), cycleMonth, cycleMode: manual.cycle.mode, cycleKey: manual.cycle.cycleKey, cycleStartDate: manual.cycle.cycleStartDate, previousCycleStartDate: manual.cycle.previousCycleStartDate, revenueRangeStartDate: manual.cycle.revenueRangeStartDate, revenueRangeEndDate: manual.cycle.revenueRangeEndDate, cycleBootstrap: manual.cycle.bootstrap } : {}),
       sourcingIntakeId: normalized.intakeId,
       sourcingOutboxId: normalized.outboxId,
       modelNo: normalized.modelNumber,

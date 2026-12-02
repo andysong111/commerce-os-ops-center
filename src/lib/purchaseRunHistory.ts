@@ -2,6 +2,7 @@ import { seoulDateFromTimestamp } from "./purchaseRunCycle.ts";
 
 export type PurchaseRunHistorySource = {
   draftId: string;
+  manualRun?: boolean;
   createdAt: string;
   cycleStartDate: string;
   previousCycleStartDate: string | null;
@@ -22,6 +23,7 @@ export type PurchaseRunHistoryItem = PurchaseRunHistorySource & {
 };
 
 function stateOf(draft: PurchaseRunHistorySource): PurchaseRunHistoryItem["state"] {
+  if (draft.manualRun && draft.lineCount === 0) return "DRAFT";
   if (draft.receivedQuantity > 0 && draft.openQuantity === 0) return "RECEIVED";
   if (draft.receivedQuantity > 0 && draft.openQuantity > 0) return "RECEIVING";
   if (

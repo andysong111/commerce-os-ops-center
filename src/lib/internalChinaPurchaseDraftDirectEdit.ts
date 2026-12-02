@@ -103,6 +103,7 @@ function manualAdditionOperation(input: {
     occurredAt: input.occurredAt,
     note: `현재 발주초안 직접 편집 · 목표수량 ${input.targetQuantity}개`,
     payload: {
+      ...(input.draft.manualRun ? { cycleMonth: input.draft.cycleMonth, cycleMode: input.draft.cycleMode, cycleKey: input.draft.cycleKey, cycleStartDate: input.draft.cycleStartDate, previousCycleStartDate: input.draft.previousCycleStartDate, revenueRangeStartDate: input.draft.revenueRangeStartDate, revenueRangeEndDate: input.draft.revenueRangeEndDate, cycleBootstrap: input.draft.cycleBootstrap } : {}),
       manualAddition: true,
       directEdit: true,
       manualAdditionProvenanceVersion:
@@ -178,6 +179,12 @@ export async function applyInternalChinaPurchaseDraftDirectEdit(
     }
   }
 
+  if (draft.manualRun && request.additions.length) {
+    const { loadPurchaseStrategyState } = await import("@/lib/purchaseStrategyState");
+    const policy = await loadPurchaseStrategyState();
+    const stopped = new Set(policy.states.filter(row => row.status === "DISCONTINUED").map(row => row.barcode));
+    if (request.additions.some(row => stopped.has(row.barcode))) throw new Error("PURCHASE_DRAFT_PRODUCT_DISCONTINUED");
+  }
   const productByBarcode = new Map(
     planning.products
       .filter((row) => row.skuActive !== false)

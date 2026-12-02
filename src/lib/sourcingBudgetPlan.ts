@@ -49,6 +49,7 @@ export type SourcingBudgetPlanSelection = {
 };
 
 export type SourcingBudgetReusedReservation = {
+  handoff?: { draftId: string; intakeId: string; outboxId: string; status: string; externalLineId: string };
   conceptId: string;
   variantKey: string | null;
   barcode: string;
@@ -62,6 +63,7 @@ export type SourcingBudgetReusedReservation = {
 };
 
 export type SourcingBudgetPlan = {
+  supportsTargetDraft?: boolean;
   version: "sourcing-budget-plan-v1";
   generatedAt: string;
   targetCycleMonth: string;
@@ -527,6 +529,7 @@ export async function loadSourcingBudgetPlan(
   );
   const payload = await responseJson(response);
   assertPlan(payload.plan);
+  payload.plan.supportsTargetDraft = payload.supportsTargetDraft === true;
   if (payload.plan.reusedConfirmedVariants.length === 0) return payload.plan;
   const { loadProductLaunchPurchaseMetadataByBarcode } = await import(
     "./productLaunchPurchaseMetadata.ts"
@@ -566,6 +569,7 @@ export async function loadManualPilotCatalog(options: {
 }
 
 export async function confirmSourcingBudgetPlan(input: SourcingBudgetPlanInput & {
+  targetDraftId?: string;
   expectedSourceFingerprint: string;
   expectedPlanFingerprint: string;
 }, options: { env?: Readonly<Record<string, string | undefined>> } = {}): Promise<SourcingBudgetConfirmationResult> {
