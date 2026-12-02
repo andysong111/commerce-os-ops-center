@@ -290,6 +290,7 @@ async function newPopupCandidates(state, job) {
   const claimed = new Set(state.jobs.map((item) => item.popupTabId).filter(Number.isInteger));
   const exact = tabs.filter((tab) => Number.isInteger(tab.id) && isTargetPopup(tab.url) && !baseline.has(tab.id) && !claimed.has(tab.id));
   const opener = exact.filter((tab) => tab.openerTabId === job.workerTabId);
+  if (job.monthlySubmitOnly) return opener;
   return opener.length ? opener : exact;
 }
 
@@ -312,6 +313,7 @@ async function bindPopup(jobId) {
       const latest = await loadState();
       const current = latest?.jobs?.find((item) => item.id === jobId);
       if (!latest || !current || current.status !== "RUNNING") return;
+      if (current.monthlySubmitOnly && (current.submitStarted || !["POPUP_OPENING", "POPUP_CONFIG"].includes(current.stage))) return;
       current.popupTabId = tab.id;
       current.popupWindowId = tab.windowId;
       current.popupFrameId = 0;
@@ -324,7 +326,7 @@ async function bindPopup(jobId) {
           runId: latest.runId,
           jobId: current.id,
           mode: current.mode,
-        }, "content-a21-v020.js");
+        }, current.monthlySubmitOnly ? "content-a21-v024.js" : "content-a21-v020.js");
       } catch (error) {
         await failJob(current.id, "V020_POPUP_CONTENT", error instanceof Error ? error.message : String(error));
       }
@@ -359,6 +361,12 @@ async function monitorResult(jobId) {
     const state = await loadState();
     const job = state?.jobs?.find((item) => item.id === jobId);
     if (!state || !job || job.status !== "RUNNING" || !Number.isInteger(job.popupTabId)) return;
+    if (job.monthlySubmitOnly) {
+      if (job.stage === "SUBMIT_CLICKED" && now() - job.submitStartedAt >= 30_000) {
+        await failJob(job.id, "MONTHLY_PRICE_SUBMIT_RECEIPT_REQUIRED", "송신 시도 후 원래 팝업의 접수 응답을 확인할 수 없습니다.");
+      }
+      return; // The footer watcher owns completion, including popup-to-result navigation.
+    }
     const tab = await chrome.tabs.get(job.popupTabId).catch(() => null);
     if (!tab) {
       await failJob(job.id, "V020_RESULT_WINDOW_CLOSED", "결과 확인 전에 송신창이 닫혀 성공 처리하지 않았습니다.");
@@ -561,8 +569,12 @@ chrome.runtime.onInstalled.addListener((details) => {
   if (details.reason === "install") void chrome.storage.local.remove(STATE_KEY);
 });
 
+const submitPermitsInFlight = new Set();
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!String(message?.type || "").startsWith("A21_")) return false;
+  const permitId = message.type === "A21_STAGE" && message.stage === "SUBMIT_CLICKED" ? message.jobId : null;
+  if (permitId && submitPermitsInFlight.has(permitId)) { sendResponse({ ok: false }); return false; }
+  if (permitId) submitPermitsInFlight.add(permitId);
   void (async () => {
     try {
       if (message?.type === "A21_GET_PLAN") return sendResponse({ ok: true, plan: await fetchPlan() });
@@ -573,6 +585,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const state = await loadState();
         const job = state?.jobs?.find((item) => item.id === String(message.jobId));
         if (state && job && job.status === "RUNNING") {
+          if (job.monthlySubmitOnly && (job.submitStarted || ["POPUP_CONFIG", "SUBMIT_CLICKED", "RESULT_WAIT"].includes(message.stage))) {
+            if (sender.tab?.id !== job.popupTabId || sender.frameId !== job.popupFrameId || !isTargetPopup(sender.url)) return sendResponse({ ok: false });
+            if (message.stage === "SUBMIT_CLICKED" && !job.submitStarted && job.stage === "POPUP_CONFIG" &&
+                message.submitMode === job.mode && message.payloadCount === job.selectedRowCount && job.selectedRowCount > 0) {
+              job.submitStarted = true;
+              job.submitStartedAt = now();
+              setTimeout(() => void monitorResult(job.id), 30_100);
+            } else if (message.stage === "RESULT_WAIT" && job.submitStarted && message.submitInvoked === true &&
+                       message.submitMode === job.mode && message.payloadCount === job.selectedRowCount) {
+              job.submitReceipt = { goodsKey: job.goodsKeys[0], mode: job.mode, popupTabId: job.popupTabId,
+                frameId: job.popupFrameId, submitInvoked: true };
+            } else if (message.stage !== "POPUP_CONFIG" || job.submitStarted) {
+              if (message.stage === "SUBMIT_CLICKED" && !job.submitStarted) {
+                await failJob(job.id, "MONTHLY_PRICE_POPUP_TARGET_MISMATCH", "선택한 쇼핑몰 행과 송신창 대상을 확인하세요.");
+              }
+              return sendResponse({ ok: false });
+            }
+          }
           job.stage = String(message.stage || job.stage);
           job.selectedRowCount = Number(message.selectedRowCount || job.selectedRowCount || 0);
           job.totalResultCount = Number(message.totalResultCount || job.totalResultCount || 0);
@@ -583,7 +613,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           if (job.stage === "POPUP_OPENING") setTimeout(() => void bindPopup(job.id), 120);
           if (job.stage === "RESULT_WAIT") setTimeout(() => void monitorResult(job.id), 300);
         }
-        return sendResponse({ ok: true });
+        return sendResponse({ ok: Boolean(job && job.status === "RUNNING") });
       }
       if (message?.type === "A21_SPLIT_REQUIRED") {
         await splitBatch(String(message.jobId), Number(message.totalResultCount || 0));
@@ -603,6 +633,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const candidates = state?.jobs?.filter((item) => item.status === "RUNNING" && ["POPUP_OPENING", "POPUP_CONFIG"].includes(item.stage)) || [];
         if (!state || state.state !== "RUNNING" || !Number.isInteger(tabId) || candidates.length !== 1) return sendResponse({ ok: false, error: "popup_claim_not_unique" });
         const job = candidates[0];
+        if (job.monthlySubmitOnly && (job.submitStarted || (!job.popupTabId && sender.tab.openerTabId !== job.workerTabId))) return sendResponse({ ok: false });
         if (!job.popupTabId) job.popupTabId = tabId;
         if (job.popupTabId !== tabId) return sendResponse({ ok: false, error: "popup_claim_tab_mismatch" });
         job.popupWindowId = sender?.tab?.windowId ?? null;
@@ -615,6 +646,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return sendResponse({ ok: false, error: "unsupported_message" });
     } catch (error) {
       return sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) });
+    } finally {
+      if (permitId) submitPermitsInFlight.delete(permitId);
     }
   })();
   return true;

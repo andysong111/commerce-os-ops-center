@@ -22,7 +22,7 @@ const [manifestText, popupRun, popupRunHtml, exactPopup, mainSubmitBridge, statu
 test("A21 v0.4.4 keeps CDP and scans all runtime frames plus accessibility tree", () => {
   const manifest = JSON.parse(manifestText);
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, "0.5.21");
+  assert.equal(manifest.version, "0.5.22");
   assert.equal(manifest.background.service_worker, "background-monthly-price.js");
   assert.ok(manifest.permissions.includes("debugger"));
   assert.ok(!manifest.content_scripts.some((row) => row.js?.some((name) => name.includes("result-watch"))));
@@ -74,11 +74,12 @@ test("A21 v0.4.4 preserves price-first serial queue from v0.4.1", () => {
 test("monthly v0.5.15 batches up to 200 GOODSKEY and parallelizes only within the current phase", () => {
   assert.match(monthlyBackground, /MAX_MONTHLY_PARALLEL = 4/);
   assert.match(backgroundBase, /MAX_SEARCH_CODES = 200/);
-  assert.match(monthlyBackground, /buildBatches\(items\)/);
+  assert.match(monthlyBackground, /buildBatches\(rows\)/);
   assert.match(monthlyBackground, /monthlyModes: \["PRICE", "OPTION"\]/);
   assert.match(monthlyBackground, /phaseJobs\(state, "PRICE"\)/);
   assert.match(monthlyBackground, /phaseJobs\(state, "OPTION"\)/);
-  assert.match(monthlyBackground, /MAX_MONTHLY_PARALLEL - activeMonthlyJobs/);
+  assert.match(monthlyBackground, /state\.monthlySubmitOnly \? 1 : MAX_MONTHLY_PARALLEL/);
+  assert.match(monthlyBackground, /capacity - activeMonthlyJobs/);
   assert.match(monthlyBackground, /MONTHLY_PRICE_BATCH_START/);
   assert.match(monthlyBackground, /MONTHLY_PRICE_BATCH_STATUS/);
 });
@@ -151,7 +152,7 @@ test("A21 resend plan still requires verified Shopling stored prices before tran
     "readback.mallMissingCount === 0",
     "readback.mallMatchCount === readback.mallCheckCount",
   ]) assert.ok(planRoute.includes(needle), `missing ${needle}`);
-  assert.match(downloadRoute, /const VERSION = "0\.5\.21"/);
+  assert.match(downloadRoute, /const VERSION = "0\.5\.22"/);
   assert.match(downloadRoute, /background-v044\.js/);
   assert.match(downloadRoute, /debugger/);
   assert.match(downloadRoute, /shopling_a21_resend_manifest_version_mismatch/);
@@ -167,7 +168,7 @@ test("v0.5.19 self-heals invalidated Commerce OS page bridge contexts", async ()
   assert.match(monthlyBackground, /china-order-manager\*/);
   assert.match(bridge, /__commerceOsMonthlyPriceBridge/);
   assert.match(bridge, /removeEventListener\("message", previous\.listener\)/);
-  assert.match(bridge, /globalThis\[slot\] = \{ version: "0\.5\.21", listener \}/);
+  assert.match(bridge, /globalThis\[slot\] = \{ version: "0\.5\.22", listener \}/);
   assert.match(bridge, /typeof runtime\.sendMessage !== "function"/);
   assert.match(monthlyBackground, /probe\[0\]\?\.result === true/);
   assert.match(bridge, /MONTHLY_PRICE_EXTENSION_RELOAD_REQUIRED/);

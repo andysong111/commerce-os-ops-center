@@ -362,7 +362,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
           const activeWindows = Number(report.activeWindows ?? 0);
           const total = Number(report.itemCount ?? batchItems.length);
           const phaseText = phase === "PRICE" ? "판매가" : phase === "OPTION" ? "옵션" : phase === "STATUS_SELLING" ? "품절→판매중" : phase === "STATUS_SOLD_OUT" ? "상태 복구" : "마켓 수정전송";
-          setProgress(`마켓 일괄전송 ${total}개 · ${phaseText} 단계 · 작업창 ${activeWindows}개 병렬 · 판매가 전체 완료 후 옵션 진행`);
+          setProgress(draftId ? `샵플링 상품별 순차 전송 · ${total}상품 · ${phaseText} 단계` : `마켓 일괄전송 ${total}개 · ${phaseText} 단계 · 작업창 ${activeWindows}개 병렬 · 판매가 전체 완료 후 옵션 진행`);
           await new Promise((resolve) => setTimeout(resolve, 2000));
           if (!active()) return;
           reply = await monthlyPriceBridge("BATCH_STATUS", { batchId }, 10000);
@@ -371,7 +371,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
       };
 
       if (active() && newBatchItems.length) {
-        setProgress(`마켓 수정전송 준비 · ${newBatchItems.length}개 GOODSKEY · 200개 단위 · 최대 4개 창 병렬`);
+        setProgress(draftId ? `샵플링 가격·옵션 송신 준비 · ${newBatchItems.length}상품 · 상품별 순차 전송` : `마켓 수정전송 준비 · ${newBatchItems.length}개 GOODSKEY · 200개 단위 · 최대 4개 창 병렬`);
         await runBatch(newBatchId, newBatchItems, true);
       }
 
@@ -753,11 +753,11 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
         </div>
       </div>
     )}
-    <p className="mt-2 text-[11px] leading-4 text-slate-400">전송창 종료와 각 쇼핑몰의 최종 반영 확인은 다릅니다. 전송 종료 항목은 ‘마켓 확인 대기’로 남습니다. 창을 닫으면 자동 진행이 멈추며, 다시 클릭하면 저장된 단계부터 확인합니다.</p>
+    <p className="mt-2 text-[11px] leading-4 text-slate-400">{draftId ? "판매중 전송 접수 후 저장된 가격을 확인하고, 상품별로 판매가와 옵션의 샵플링 송신 완료를 기록합니다." : "전송창 종료와 각 쇼핑몰의 최종 반영 확인은 다릅니다. 전송 종료 항목은 ‘마켓 확인 대기’로 남습니다."} 창을 닫으면 자동 진행이 멈추며, 다시 클릭하면 저장된 단계부터 확인합니다.</p>
     {error && <div role="alert" className="mt-3 rounded-lg border border-amber-700 bg-amber-950 p-2 text-xs text-amber-100">{describe(error)}<code className="mt-1 block break-all text-[10px]">{error}</code></div>}
     <a href="/api/shopling-a21-price-option-resend/download" className="mt-3 inline-block text-xs text-cyan-200 underline">A21 확장프로그램 {MONTHLY_PRICE_EXTENSION_VERSION} 받기</a>
     {snapshot.run?.warnings?.length ? <details className="mt-2 text-xs text-amber-200"><summary>원가 근거 확인 필요 ({snapshot.run.warnings.length})</summary>{snapshot.run.warnings.map((warning) => <p className="mt-1 break-all" key={warning}>{warning}</p>)}</details> : null}
-    {snapshot.items.length > 0 && <details className="mt-3 text-xs"><summary className="cursor-pointer font-bold text-slate-200">상품별 결과·제외 사유</summary><div className="mt-2 max-h-80 space-y-2 overflow-auto">{snapshot.items.map((item) => <div key={item.id} className="rounded border border-slate-700 p-2"><b>{item.goodsKey} · {item.candidate.productName}</b><p>{item.transmission?.result === "LEGACY_RELIST_RETIRED_AFTER_DELETION" ? "구형 중복 종료 · Shopling 삭제 확인" : STATE[item.state] || item.state}</p>{item.errorCode && <><p className="text-amber-200">{describe(item.errorCode)}</p><code className="break-all text-[10px] text-slate-400">{item.errorCode}</code></>}{item.errorCode === "MONTHLY_PRICE_RELIST_REQUIRED" && (retireConfirmId === item.id ? <div className="mt-2 rounded border border-amber-600 bg-amber-950/70 p-2 text-amber-100"><p>이 상품은 다시 등록하지 않습니다. Shopling API 조회 0건 또는 삭제상태 Z가 확인될 때만 구형 중복상품으로 종료됩니다.</p><div className="mt-2 flex gap-2"><button type="button" onClick={() => void retireDeletedRelist(item)} disabled={busy} className="rounded bg-amber-300 px-2 py-1 font-black text-slate-950 disabled:opacity-40">삭제 확인 · 재등록 안 함</button><button type="button" onClick={() => setRetireConfirmId("")} disabled={busy} className="rounded border border-slate-500 px-2 py-1 text-slate-200 disabled:opacity-40">취소</button></div></div> : <button type="button" onClick={() => setRetireConfirmId(item.id)} disabled={busy} className="mt-2 rounded border border-amber-500 px-2 py-1 font-bold text-amber-200 disabled:opacity-40">구형 중복 종료 검토</button>)}{item.plan && <p className="text-slate-400">가격 변경 {item.plan.writes.length}행 · 옵션 변경 {item.plan.optionChangeCount}개{item.plan.protectedDecreaseCount > 0 && " · 인하 보호 " + item.plan.protectedDecreaseCount + "행"}</p>}</div>)}</div></details>}
+    {snapshot.items.length > 0 && <details className="mt-3 text-xs"><summary className="cursor-pointer font-bold text-slate-200">상품별 결과·제외 사유</summary><div className="mt-2 max-h-80 space-y-2 overflow-auto">{snapshot.items.map((item) => <div key={item.id} className="rounded border border-slate-700 p-2"><b>{item.goodsKey} · {item.candidate.productName}</b><p>{item.transmission?.result === "LEGACY_RELIST_RETIRED_AFTER_DELETION" ? "구형 중복 종료 · Shopling 삭제 확인" : item.transmission?.result === "SHOPLING_PRICE_OPTION_SUBMITTED" ? "샵플링 가격·옵션 송신 완료" : STATE[item.state] || item.state}</p>{item.errorCode && <><p className="text-amber-200">{describe(item.errorCode)}</p><code className="break-all text-[10px] text-slate-400">{item.errorCode}</code></>}{item.errorCode === "MONTHLY_PRICE_RELIST_REQUIRED" && (retireConfirmId === item.id ? <div className="mt-2 rounded border border-amber-600 bg-amber-950/70 p-2 text-amber-100"><p>이 상품은 다시 등록하지 않습니다. Shopling API 조회 0건 또는 삭제상태 Z가 확인될 때만 구형 중복상품으로 종료됩니다.</p><div className="mt-2 flex gap-2"><button type="button" onClick={() => void retireDeletedRelist(item)} disabled={busy} className="rounded bg-amber-300 px-2 py-1 font-black text-slate-950 disabled:opacity-40">삭제 확인 · 재등록 안 함</button><button type="button" onClick={() => setRetireConfirmId("")} disabled={busy} className="rounded border border-slate-500 px-2 py-1 text-slate-200 disabled:opacity-40">취소</button></div></div> : <button type="button" onClick={() => setRetireConfirmId(item.id)} disabled={busy} className="mt-2 rounded border border-amber-500 px-2 py-1 font-bold text-amber-200 disabled:opacity-40">구형 중복 종료 검토</button>)}{item.plan && <p className="text-slate-400">가격 변경 {item.plan.writes.length}행 · 옵션 변경 {item.plan.optionChangeCount}개{item.plan.protectedDecreaseCount > 0 && " · 인하 보호 " + item.plan.protectedDecreaseCount + "행"}</p>}</div>)}</div></details>}
     {children}
   </section>;
 }

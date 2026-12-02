@@ -6,6 +6,8 @@ This file exists so a fresh Codex session can continue naturally without asking 
 
 ## Source priority
 
+발주차시 가격 전송(v0.5.22)은 이번 차시의 상품·옵션 판매중 접수와 샵플링 판매 상태, 저장된 목표가를 확인한 뒤 진행한다. 각 상품의 판매가 및 옵션 수정 송신은 원본 팝업 응답과 해당 작업의 완료 문구로 확정한다. 마켓 실패 표시는 기록하며 자동 재전송하지 않는다. 이전 월간 작업과 명시적인 과거 전송 검토는 기존 처리 기준을 따른다.
+
 When sources conflict, use this order:
 
 1. The owner's latest explicit instruction in the current session.

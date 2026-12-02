@@ -280,6 +280,10 @@ importScripts("background-v020.js");
           await sleep(150);
           continue;
         }
+        if (job.monthlySubmitOnly) {
+          await completeJob(job.id, "샵플링 송신 완료 확인");
+          return;
+        }
 
         const probe = await inspect(job, startedAt);
         if (Number.isInteger(probe.tabId)) job.resultTabId = probe.tabId;
