@@ -21,6 +21,9 @@ export async function loadFixedRegistrationCosts(item: Record<string, unknown>, 
         const matched = listings.filter(l => previousKeys.includes(String(l.goodsKey)));
         explicit.push(...(matched.length ? matched : listings).map(l => Number(l.unitsPerOrder)));
       }
+      // A newly launched single piece may have no historical Shopling listing yet.
+      if (!explicit.length && !previousKeys.length && options.filter(o => codeOf(o) === code)
+        .every(o => /^(?:단품|낱개|1개|1개입)$/.test(String(o.saleOption ?? "").trim()))) explicit.push(1);
       const distinct = new Set(explicit);
       if (distinct.size !== 1) throw new Error(code + "의 개당 판매원가를 적용할 상품 한 건당 판매 수량을 확인해 주세요.");
       units = explicit[0];
