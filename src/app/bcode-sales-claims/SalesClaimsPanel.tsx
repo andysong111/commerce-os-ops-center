@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { BcodeComparisonChart, skuLabel } from "./BcodeComparisonChart";
+import { TimeSeriesChart, claimColors } from "./TimeSeriesChart";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   analyticsSchema,
@@ -11,12 +12,14 @@ import {
   emptyMetrics,
   periodMonths,
   type AnalyticsMonth,
-  type Metrics,
 } from "@/lib/bcodeSalesClaims";
 import {
   comparisonSkus,
   comparisonPeriods,
   comparisonValue,
+  intervalNames,
+  periodCaption,
+  type TrendInterval,
   identityColumns,
   metricColumns,
   minimumSalesKrw,
@@ -30,13 +33,6 @@ import {
 const fmt = new Intl.NumberFormat("ko-KR");
 const panel = "rounded-xl border border-slate-200 bg-white p-4 sm:p-5";
 const control = "rounded-md border border-slate-300 bg-white px-3 py-2 text-sm";
-const colors = {
-  returns: "#d97706",
-  cancellations: "#be123c",
-  exchanges: "#7c3aed",
-  other: "#64748b",
-};
-type Point = { label: string; metrics: Metrics; noRecords: boolean };
 type Load = {
   key: string;
   reports?: AnalyticsMonth[];
@@ -72,91 +68,14 @@ function saveData(reports: AnalyticsMonth[]) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function Trend({ points, claims }: { points: Point[]; claims?: boolean }) {
-  const value = (row: Metrics) => (claims ? claimCount(row) : row.grossKrw);
-  const max = Math.max(...points.map((p) => value(p.metrics)), 0);
-  const unit = claims ? "건" : "원";
-  const title = claims ? "클레임 접수" : "상품 주문매출";
-  return (
-    <div className="min-w-0">
-      <div className="mb-2 flex items-baseline justify-between">
-        <h3 className="text-sm font-bold">{title}</h3>
-        <span className="text-xs text-slate-500">
-          최대 {fmt.format(max)}
-          {unit}
-        </span>
-      </div>
-      <div
-        className="flex h-32 items-end gap-px border-b border-slate-300 bg-slate-50 px-1"
-        role="img"
-        aria-label={title + " 추이"}
-      >
-        {points.map((p) => (
-          <div
-            key={p.label}
-            className="flex h-full min-w-0 flex-1 flex-col justify-end"
-            style={
-              p.noRecords
-                ? {
-                    background:
-                      "repeating-linear-gradient(135deg,transparent,transparent 4px,#e2e8f0 5px,#e2e8f0 6px)",
-                  }
-                : undefined
-            }
-            title={
-              p.label +
-              " · " +
-              (p.noRecords
-                ? "API 기록 없음"
-                : fmt.format(value(p.metrics)) + unit)
-            }
-          >
-            {claims ? (
-              claimKinds.map((kind) => (
-                <div
-                  key={kind}
-                  style={{
-                    backgroundColor: colors[kind],
-                    height: (max ? (p.metrics[kind] / max) * 100 : 0) + "%",
-                  }}
-                />
-              ))
-            ) : (
-              <div
-                className="rounded-t-sm bg-teal-700"
-                style={{
-                  height: (max ? (p.metrics.grossKrw / max) * 100 : 0) + "%",
-                }}
-              />
-            )}
-          </div>
-        ))}
-      </div>
-      <div
-        className="mt-1 flex gap-px px-1 text-center text-[10px] text-slate-500"
-        aria-hidden="true"
-      >
-        {points.map((p, index) => {
-          const unit = p.label.length === 7 ? "월" : "일";
-          const dayOrMonth = Number(p.label.slice(-2));
-          const show = unit === "월" || index === 0 || dayOrMonth % 5 === 0;
-          return (
-            <span key={p.label} className="min-w-0 flex-1 whitespace-nowrap">
-              {show ? dayOrMonth + unit : ""}
-            </span>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
 function SkuDetail({
   sku,
   periods,
+  interval,
 }: {
   sku: ComparisonSku;
   periods: ReturnType<typeof comparisonPeriods>;
+  interval: TrendInterval;
 }) {
   const points = periods.map((period) => ({
     ...period,
@@ -190,15 +109,29 @@ function SkuDetail({
         </p>
       )}
       <div className="grid gap-6 md:grid-cols-2">
-        <Trend points={points} />
-        <Trend points={points} claims />
+        <TimeSeriesChart
+          title="상품 주문매출"
+          periods={periods}
+          values={points.map((p) => p.metrics.grossKrw)}
+          interval={interval}
+          unit="원"
+        />
+        <TimeSeriesChart
+          title="클레임 접수"
+          periods={periods}
+          values={points.map((p) => claimCount(p.metrics))}
+          claims={points.map((p) => p.metrics)}
+          interval={interval}
+          unit="건"
+          color="#9f1239"
+        />
       </div>
       <div className="mt-3 flex flex-wrap justify-end gap-3 text-xs">
         {claimKinds.map((k) => (
           <span key={k}>
             <i
               className="mr-1 inline-block size-2 rounded-full"
-              style={{ backgroundColor: colors[k] }}
+              style={{ backgroundColor: claimColors[k] }}
             />
             {claimLabels[k]} {fmt.format(m[k])}건
           </span>
@@ -228,7 +161,10 @@ function SkuDetail({
             <tbody>
               {points.map((p) => (
                 <tr className="border-t border-slate-100" key={p.label}>
-                  <th className="p-2">{p.label}</th>
+                  <th className="p-2">
+                    {periodCaption(p)}
+                    {p.partialRecords && " · 일부 자료 없음"}
+                  </th>
                   {[
                     p.metrics.grossKrw,
                     p.metrics.orderUnits,
@@ -252,9 +188,11 @@ function SkuDetail({
 function Results({
   reports,
   minimumKrw,
+  interval,
 }: {
   reports: AnalyticsMonth[];
   minimumKrw: number | null;
+  interval: TrendInterval;
 }) {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<ComparisonSort>({
@@ -263,8 +201,14 @@ function Results({
   });
   const [choice, setChoice] = useState("");
   const [limit, setLimit] = useState(15);
-  const skus = useMemo(() => comparisonSkus(reports), [reports]);
-  const periods = useMemo(() => comparisonPeriods(reports), [reports]);
+  const skus = useMemo(
+    () => comparisonSkus(reports, interval),
+    [reports, interval],
+  );
+  const periods = useMemo(
+    () => comparisonPeriods(reports, interval),
+    [reports, interval],
+  );
   const rows = useMemo(
     () =>
       minimumKrw === null
@@ -376,7 +320,7 @@ function Results({
         rows={rows}
         total={skus.length}
         periods={periods}
-        daily={reports.length === 1}
+        interval={interval}
         selected={selected?.bcode}
         onSelect={setChoice}
         emptyText={
@@ -389,7 +333,14 @@ function Results({
                 : "월매출 기준을 충족한 B코드가 없습니다."
         }
       />
-      {selected && <SkuDetail sku={selected} periods={periods} />}
+      {selected && (
+        <SkuDetail
+          key={selected.bcode + interval}
+          sku={selected}
+          periods={periods}
+          interval={interval}
+        />
+      )}
       {!!rows.length && (
         <section className={panel}>
           <h2 className="mb-3 font-bold">
@@ -483,6 +434,7 @@ function Results({
 export function SalesClaimsPanel({ today }: { today: string }) {
   const [last, setLast] = useState(today.slice(0, 7));
   const [length, setLength] = useState(1);
+  const [interval, setIntervalUnit] = useState<TrendInterval>("week");
   const [minimumInput, setMinimumInput] = useState("");
   const minimumKrw = minimumSalesKrw(minimumInput);
   const [retry, setRetry] = useState(0);
@@ -581,6 +533,31 @@ export function SalesClaimsPanel({ today }: { today: string }) {
             </button>
           ))}
         </div>
+        <div
+          role="group"
+          aria-label="추이 단위"
+          className="flex items-center gap-1 rounded-lg bg-slate-100 p-1"
+        >
+          <span className="px-2 text-xs font-semibold text-slate-600">
+            추이 단위
+          </span>
+          {(Object.keys(intervalNames) as TrendInterval[]).map((unit) => (
+            <button
+              key={unit}
+              type="button"
+              aria-pressed={interval === unit}
+              onClick={() => setIntervalUnit(unit)}
+              className={
+                "rounded-md px-3 py-1.5 text-sm font-semibold " +
+                (interval === unit
+                  ? "bg-white text-teal-800 shadow-sm"
+                  : "text-slate-600 hover:text-slate-900")
+              }
+            >
+              {intervalNames[unit]}
+            </button>
+          ))}
+        </div>
         <button
           className="ml-auto text-sm font-semibold text-teal-800 underline"
           onClick={() => {
@@ -626,7 +603,11 @@ export function SalesClaimsPanel({ today }: { today: string }) {
         </div>
       </div>
       {state?.reports ? (
-        <Results reports={state.reports} minimumKrw={minimumKrw} />
+        <Results
+          reports={state.reports}
+          minimumKrw={minimumKrw}
+          interval={interval}
+        />
       ) : state?.error ? (
         <div role="alert" className={panel + " text-rose-800"}>
           {state.error}{" "}
