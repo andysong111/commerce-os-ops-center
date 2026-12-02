@@ -45,7 +45,7 @@ test("single listing skips stock option submission, and unverified prices stay o
   assert.deepEqual(waiting.prices.held,["10002"]);
 });
 test("a historical operator confirmation is scoped to exactly the selected receipt",()=>{
-  const confirmed=[{scope,type:"externalComplete",fingerprint:scope}];
+  const confirmed=[{scope,type:"externalComplete",fingerprint:view([]).externalHash}];
   assert.equal(view(confirmed).done,true);
   assert.equal(view(confirmed,items,"other").done,false);
 });

@@ -89,7 +89,11 @@ export function ManualReceiptPanel({draftId,month,ready,children}:{draftId:strin
         };
         let item=initial;
         if(item.state==="QUEUED")item=await step("prepare");
-        while(mounted.current && item.state==="PREPARED")item=await step("write");
+        while(mounted.current && item.state==="PREPARED"){
+          const cursor=item.writeIndex;
+          item=await step("write");
+          if(item.state==="PREPARED" && item.writeIndex===cursor)throw new Error(initial.goodsKey+" 가격 저장 단계가 변경되지 않았습니다. 원장 확인이 필요합니다.");
+        }
         if(mounted.current && (unchanged || ["WRITING","VERIFY_PENDING","UNCERTAIN"].includes(item.state)))item=await step("verify");
         if(item.state==="UNCERTAIN")issues.push(item.goodsKey || initial.goodsKey);
       }
@@ -98,7 +102,7 @@ export function ManualReceiptPanel({draftId,month,ready,children}:{draftId:strin
   }
   async function record(action:string) {
     if(!state)return;
-    const fingerprint=action==="externalComplete"?state.scope:state.nextHash;
+    const fingerprint=action==="externalComplete"?state.externalHash:state.nextHash;
     await request(path,{...ctx,action,fingerprint,reviewed:checked});
     setChecked(false);
     if(["complete","externalComplete"].includes(action))router.refresh();

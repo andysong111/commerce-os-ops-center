@@ -88,7 +88,7 @@ export async function manualStockStep(draftId: string, scope: string, barcode: s
 export async function recordManualStage(draftId: string, month: string, action: string, fingerprint: string, reviewed: boolean) {
   const p = await readManualRun(draftId,month);
   if (action==="externalComplete") {
-    if (!reviewed || !p.priorTransmission || !p.codes.length || fingerprint!==p.scope) throw new Error("기존 작업표와 이 차시의 입고 대상을 확인하세요.");
+    if (!reviewed || !p.priorTransmission || !p.codes.length || fingerprint!==p.externalHash) throw new Error("기존 작업표와 이 차시의 입고 대상을 확인하세요.");
   } else {
     const hash = p.nextHash;
     if (action==="complete" && p.prices.held.length && !reviewed) throw new Error("가격 보류 대상의 처리 결과를 확인하세요.");

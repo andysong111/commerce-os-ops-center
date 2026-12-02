@@ -60,9 +60,10 @@ export function manualProgress(scope: string, codes: string[], events: ManualEve
   const price = !prices.groups.length || seen("price",priceHash);
   const pricedOptions = !prices.groups.length || seen("pricedOptions",priceHash);
   const normalDone = saleReady && hasRun && !prices.waiting.length && price && pricedOptions && seen("complete",priceHash);
-  const externalDone = logs.some(e=>e.type === "externalComplete" && e.fingerprint === scope);
+  const externalHash=manualHash([scope,prices.fingerprint,"operator-worksheet"]);
+  const externalDone = logs.some(e=>e.type === "externalComplete" && e.fingerprint === externalHash);
   const next: ManualStage | null = !codes.length || normalDone || externalDone || stock.pending.length ? null
     : !parent ? "parent" : !options ? "options" : !hasRun || prices.waiting.length ? null : !price ? "price" : !pricedOptions ? "pricedOptions" : "complete";
   const nextHash=next==="parent"?stockHash:next==="options"?optionsHash:priceHash;
-  return { scope,stock,prices,nextHash,parent,options,saleReady,price,pricedOptions,done:normalDone || externalDone, externalDone, next, stockHash,priceHash,hasRun };
+  return { scope,stock,prices,externalHash,nextHash,parent,options,saleReady,price,pricedOptions,done:normalDone || externalDone, externalDone, next, stockHash,priceHash,hasRun };
 }

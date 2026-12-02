@@ -884,7 +884,7 @@ export default async function ChinaOrderManagerPage({
               detail={
                 fundingDone
                   ? "WorldFirst·한국계좌 마감 완료"
-                  : !transmissionConfirmed ? "6단계 전송 완료 확인 후 진행" : forwarderDone ? "월 자금 마감 입력으로 이동" : "송신 확인 완료 · 자금 마감에 필요한 실제 총지출을 확인하세요."
+                  : !transmissionConfirmed ? "6단계 전송 완료 확인 후 진행" : forwarderDone ? "월 자금 마감 입력으로 이동" : "송신 확인 완료 · 실제 원가 마감 후 월 자금 마감을 진행하세요."
               }
             />
           </div>
