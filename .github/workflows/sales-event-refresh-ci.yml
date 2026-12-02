@@ -2,6 +2,12 @@ name: Sales Event Refresh CI
 on:
   pull_request:
     paths:
+      - 'src/lib/bcodeSalesClaims*.ts'
+      - 'src/lib/shopling/shoplingReadClient.ts'
+      - 'src/app/**/bcode-sales-claims/**'
+      - 'src/app/bcode-sales-claims/**'
+      - 'tests/bcodeSalesClaims*'
+      - 'supabase/migrations/20261203090000_bcode_sales_claims_archive.sql'
       - 'src/lib/salesEvent*'
       - 'src/lib/productMasterShoplingSalesEvent*'
       - 'src/lib/shopling/shoplingDirectPackEvidence.ts'
@@ -26,6 +32,12 @@ on:
   push:
     branches: [main]
     paths:
+      - 'src/lib/bcodeSalesClaims*.ts'
+      - 'src/lib/shopling/shoplingReadClient.ts'
+      - 'src/app/**/bcode-sales-claims/**'
+      - 'src/app/bcode-sales-claims/**'
+      - 'tests/bcodeSalesClaims*'
+      - 'supabase/migrations/20261203090000_bcode_sales_claims_archive.sql'
       - 'src/lib/salesEvent*'
       - 'src/lib/productMasterShoplingSalesEvent*'
       - 'src/lib/shopling/shoplingDirectPackEvidence.ts'
@@ -72,6 +84,8 @@ jobs:
           node-version: 22.13.0
           cache: npm
       - run: npm ci
+      - name: B-code analytics collection and archive regressions
+        run: node --experimental-strip-types --test tests/bcodeSalesClaims.test.mjs tests/shoplingReadClient.test.mjs
       - name: Real creator, route, guards, recovery and promotion regressions
         run: node --experimental-strip-types --test tests/salesEventRefresh.test.mjs tests/productMasterSalesPlanFingerprint.test.mjs tests/productMasterShoplingSalesEventSync.test.mjs tests/productMasterShoplingSalesEventRecovery.test.mjs tests/stage8CandidatePromotionGate.test.mjs tests/productMasterShoplingSalesEventEngine.test.mjs tests/stage8CandidateDemandParity.test.mjs tests/salesEventInventoryCoverage.test.mjs tests/inventoryStockControlCanonicalCoverage.test.mjs tests/shoplingStockStateRouteGuard.test.mjs tests/inventoryStockProductMasterBridge.test.mjs tests/inventoryStockControlReentry.test.mjs tests/inventoryStockSalesTail.test.mjs tests/shoplingOptionStatusUnmanagedQuantity.test.mjs tests/inventoryStockExecutionRevalidation.test.mjs
       - name: Changed runtime lint
@@ -80,6 +94,16 @@ jobs:
         env:
           SALES_EVENT_TEST_DATABASE_URL: postgresql://postgres:isolated-test-only@127.0.0.1:5432/postgres
         run: node tests/salesEventMutationLock.database.mjs
+      - name: Verify private analytics archive in an isolated database
+        env:
+          PGDATABASE: postgres
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: isolated-test-only
+        run: |
+          createdb bcode_analytics_test
+          psql -v ON_ERROR_STOP=1 -c "alter role service_role bypassrls"
+          psql -v ON_ERROR_STOP=1 -d bcode_analytics_test -f supabase/migrations/20261203090000_bcode_sales_claims_archive.sql -f tests/bcodeSalesClaimsArchive.sql
       - name: Install isolated browser tools
         run: npm install --prefix "$RUNNER_TEMP/sales-event-browser" --no-package-lock --no-audit --no-fund esbuild@0.25.9 playwright@1.55.1
       - run: '"$RUNNER_TEMP/sales-event-browser/node_modules/.bin/playwright" install --with-deps chromium'

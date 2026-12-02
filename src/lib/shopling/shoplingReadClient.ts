@@ -16,6 +16,7 @@ export type ShoplingProductSearchType =
 export type ShoplingProductKeySearchType = "상품코드" | "자사코드";
 
 export type ShoplingReadOptions = {
+  analytics?: boolean;
   productSearchType?: ShoplingProductSearchType;
   productKeySearchType?: ShoplingProductKeySearchType;
   productIds?: string[];
@@ -110,6 +111,9 @@ const CLAIM_FIELDS = [
   "i_dt",
   "claim_status",
 ].join(",");
+
+const ANALYTICS_ORDER_FIELDS = "ord_no,prod_id,opt_id,mall_ptn_opt_cd,mall_opt_cd,t_prod_nm,t_opt_valu,mall_unit_price,mall_ord_cnt,ord_tp,i_dt";
+const ANALYTICS_CLAIM_FIELDS = "claim_key,ord_no,prod_id,mall_claim_tp,ord_status,claim_status,i_dt";
 
 function required(value: string | undefined, name: string) {
   const normalized = value?.trim() ?? "";
@@ -225,7 +229,7 @@ export function buildShoplingReadRequestXml(
       ...auth,
       `<start_dt>${start}</start_dt>`,
       `<end_dt>${end}</end_dt>`,
-      `<ord_fields>${cdata(ORDER_FIELDS)}</ord_fields>`,
+      `<ord_fields>${cdata(options.analytics ? ANALYTICS_ORDER_FIELDS : ORDER_FIELDS)}</ord_fields>`,
       "</apiOrdGather></reqst>",
     ]);
   }
@@ -235,7 +239,7 @@ export function buildShoplingReadRequestXml(
     ...auth,
     `<start_dt>${start}</start_dt>`,
     `<end_dt>${end}</end_dt>`,
-    `<claim_fields>${cdata(CLAIM_FIELDS)}</claim_fields>`,
+    `<claim_fields>${cdata(options.analytics ? ANALYTICS_CLAIM_FIELDS : CLAIM_FIELDS)}</claim_fields>`,
     "</apiClaimGather></reqst>",
   ]);
 }
@@ -354,6 +358,7 @@ function responseMessage(parsed: unknown) {
 export function parseShoplingReadResponse(
   resource: ShoplingReadResource,
   body: string,
+  verifyCount = false,
 ) {
   let parsed: unknown;
   try {
@@ -385,7 +390,7 @@ export function parseShoplingReadResponse(
         `SHOPLING_ORDERS_RESPONSE_ERROR${message ? `:${message}` : ""}`,
       );
     }
-    return asObjects(container.ordListRst);
+    return countedRows(container, "ordListRst", verifyCount);
   }
   const container = asObject(rspns?.apiClaimGatherRst);
   if (!container) {
@@ -394,7 +399,16 @@ export function parseShoplingReadResponse(
       `SHOPLING_CLAIMS_RESPONSE_ERROR${message ? `:${message}` : ""}`,
     );
   }
-  return asObjects(container.claimListRst);
+  return countedRows(container, "claimListRst", verifyCount);
+}
+
+function countedRows(container: RawObject, key: string, verifyCount: boolean) {
+  const rows = asObjects(container[key]);
+  const count = scalar(container.cnt);
+  if (verifyCount && (!/^\d+$/.test(count) || Number(count) !== rows.length)) {
+    throw new Error("SHOPLING_ANALYTICS_COUNT_MISMATCH");
+  }
+  return rows;
 }
 
 function toUtcDate(value: string) {
@@ -467,7 +481,7 @@ export class ShoplingReadClient {
         `SHOPLING_${resource.toUpperCase()}_HTTP_${response.status}`,
       );
     }
-    return parseShoplingReadResponse(resource, body);
+    return parseShoplingReadResponse(resource, body, options.analytics);
   }
 
   async readRanges(
