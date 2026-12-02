@@ -14,16 +14,18 @@ import { readMonthlyLiveProduct } from "./monthlyPriceShopling";
 
 const preflightType = "RECEIPT_ONSALE_PREFLIGHT";
 const receiptType = "CHINA_ORDER_COMMITMENT_EVENT";
-export async function readReceiptJournal(draftId: string | undefined, receipts: boolean) {
+export async function readReceiptJournal(draftId: string | undefined, receipts: boolean, jobId?: string) {
   const db = await createSupabaseAdminClient();
   if (!db) throw new Error("입고 원장 연결을 확인하세요.");
   const all: Record<string, unknown>[] = [];
   for (let offset = 0; ; offset += 400) {
-    const q = db.from("commerce_operation_runs").select("input_snapshot,result_snapshot,started_at").eq("status", "SUCCEEDED");
+    // Stock writes mirror the complete input in result_snapshot. Consumers only use the input.
+    const q = db.from("commerce_operation_runs").select(receipts ? "input_snapshot,result_snapshot,started_at" : "input_snapshot").eq("status", "SUCCEEDED");
     if (!receipts && !draftId) throw new Error("판매중 전송 차시가 필요합니다.");
     const query = receipts ? q.eq("operation_type", receiptType).eq("source", "ops-center-internal-china-receipt")
       : q.eq("correlation_id", "receipt-onsale:" + draftId).in("operation_type", [SHOPLING_STOCK_STATUS_SYNC_OPERATION_TYPE, preflightType]);
     if (receipts && draftId) query.eq("result_snapshot->>draftId", draftId);
+    if (jobId) query.eq("input_snapshot->>jobId", jobId);
     const { data, error } = await query.order("source_event_id").range(offset, offset + 399);
     if (error || !Array.isArray(data)) throw new Error("이번 차시의 입고·전송 원장을 읽지 못했습니다.");
     all.push(...data);
@@ -158,7 +160,7 @@ export async function claimReceiptOnSale(input: unknown, jobId: unknown, reviewO
       snapshot: { jobId, barcode: target.barcode, outcome: "PREFLIGHT_READY", occurredAt: new Date().toISOString(), message: "상품 연결 확인 완료" } });
     return { job: null, message: "상품 연결 확인 완료 · 전송 대기" };
   }
-  const dispatchJob = { ...job, stockBatchPlan: prepared.items[0].stockBatchPlan };
+  const dispatchJob = { ...job, receiptDraftId: draftId, stockBatchPlan: prepared.items[0].stockBatchPlan };
   const snapshot = normalizeShoplingStockSyncInput({ ...job, eventId: job.jobId + ":start", outcome: "STARTED", occurredAt: new Date().toISOString(),
     message: "입고 판매중 전송 시작", evidence: { expected, receiptId: target.receiptId, stockBasis: target.stockBasis, draftId,
       ...(attemptHash ? { attemptHash, dispatchJob } : {}) } });
@@ -179,7 +181,9 @@ export async function claimReceiptOnSale(input: unknown, jobId: unknown, reviewO
 
 export async function finishReceiptOnSale(input: unknown, raw: Record<string, unknown>, originalOccurredAt?: string) {
   const draftId = purchaseRunDraftId(input);
-  const events = (await readReceiptJournal(draftId, false)).map(r => receiptRecord(r.input_snapshot));
+  if (typeof raw.jobId !== "string" || !raw.jobId) throw new Error("원래 전송 작업번호를 확인하세요.");
+  const receivedAt = Date.now();
+  const events = (await readReceiptJournal(draftId, false, raw.jobId)).map(r => receiptRecord(r.input_snapshot));
   const start = events.find(e => e.outcome === "STARTED" && e.jobId === raw.jobId);
   if (!start || start.barcode !== raw.barcode || !["SUCCEEDED","UNCERTAIN","FAILED"].includes(String(raw.outcome))) throw new Error("원래 전송과 결과가 일치하지 않습니다.");
   if (raw.holdDetached && !(Date.now() - Date.parse(String(start.occurredAt)) >= 31 * 60_000)) throw new Error("진행 중인 전송의 결과를 기다려 주세요.");
@@ -188,10 +192,12 @@ export async function finishReceiptOnSale(input: unknown, raw: Record<string, un
   const accepted = raw.outcome === "SUCCEEDED" && Array.isArray(expected) && receiptOnSaleProof(proof, expected, String(start.jobId));
   const prior = events.find(e => e.jobId === raw.jobId && e.outcome === "SUCCEEDED");
   if (prior) return { outcome: "SUCCEEDED", message: "Shopling 전송 접수 확인" };
+  if (raw.receiptDelivery === true && !accepted) throw new Error("계획 전체의 원본 접수 영수증 확인 필요");
   const outcome = accepted ? "SUCCEEDED" : raw.outcome === "FAILED" ? "FAILED" : "UNCERTAIN";
   const message = accepted ? "Shopling 전송 접수 확인" : raw.outcome === "SUCCEEDED" ? "계획 전체의 원본 접수 영수증 확인 필요" : String(raw.message || "원래 전송 결과 확인 필요");
   const event = normalizeShoplingStockSyncInput({ ...start, outcome, message, occurredAt: originalOccurredAt ?? new Date().toISOString(),
-    eventId: start.jobId + ":" + outcome, evidence: { ...proof, stockPlanComplete: accepted } });
+    eventId: start.jobId + ":" + outcome, evidence: { ...proof, stockPlanComplete: accepted,
+      ...(accepted && Number.isSafeInteger(raw.finishedAt) ? { workerFinishedAt: raw.finishedAt, opsReceivedAt: receivedAt } : {}) } });
   const operation = { operationType: SHOPLING_STOCK_STATUS_SYNC_OPERATION_TYPE,
     correlationId: "receipt-onsale:" + draftId, sourceEventId: event.eventId, snapshot: event };
   const stored = await storeInventoryOperation(operation);

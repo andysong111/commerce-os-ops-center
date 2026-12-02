@@ -30,7 +30,12 @@ on:
       - 'supabase/migrations/*receipt_seo*'
       - 'src/lib/inboundReceiptOnSaleSync.ts'
       - 'tests/receipt-on-sale.test.mjs'
+      - 'tests/inbound-receipt-delivery.test.mjs'
+      - 'public/shopling-stock-state-sync/*receipt-delivery.js'
+      - 'public/shopling-stock-state-sync/result-observation.js'
+      - 'src/app/api/shopling-stock-state-sync/download-hf106/**'
       - 'scripts/receipt-on-sale-browser-check.mjs'
+      - 'scripts/inbound-receipt-extension-check.mjs'
       - 'src/lib/internalChinaMonthlyPurchaseSummary.ts'
       - 'src/components/china-order-manager/**'
       - 'src/app/china-order-manager/**'
@@ -67,7 +72,9 @@ jobs:
         run: npx eslint src/app/restock-alerts src/app/api/restock-alerts src/lib/restockAlert*.ts src/lib/restockMarket*.ts src/components/china-order-manager/ReceiptRestockAlerts.tsx local-agent/mobile-work-center/restock-*.mjs
       - name: Lint changed application surfaces
         run: npx eslint src/lib/monthlyPrice*.ts src/lib/receiptOnSale*.ts src/lib/inboundReceiptOnSaleSync.ts src/app/api/china-order-manager/receipt-on-sale/route.ts src/components/china-order-manager/ReceiptOnSalePanel.tsx src/components/china-order-manager/MonthlyPricePanel.tsx src/app/api/china-order-manager/monthly-price/route.ts src/app/api/china-order-manager/price-review/group-aware-execute/route.ts src/lib/internalChinaMonthlyPurchaseSummary.ts
-      - name: Extension syntax
+      - name: Inbound receipt delivery and popup timing regression
+        run: node --test tests/inbound-receipt-delivery.test.mjs
+      - name: Price extension syntax
         run: for f in public/shopling-a21-price-option-resend/*.js; do node --check "$f"; done
       - name: Production build with isolated credentials
         run: npm run build
@@ -89,6 +96,7 @@ jobs:
           node scripts/shopling-card-queue-browser-check.mjs
           node scripts/monthly-price-browser-check.mjs
           node scripts/receipt-on-sale-browser-check.mjs
+          node scripts/inbound-receipt-extension-check.mjs
           node scripts/receipt-seo-browser-check.mjs
           node scripts/restock-alerts-browser-check.mjs
       - name: Checkpoint source and validation evidence

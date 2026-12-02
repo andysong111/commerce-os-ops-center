@@ -64,6 +64,7 @@ try {
   await page.addInitScript(() => {
     const base='COMMERCE_OS_SHOPLING_STOCK_SYNC_';
     window.posted=[];
+    let lostReceipt;
     window.addEventListener('message',event=>{
       const d=event.data;
       const post=msg=>window.postMessage({...msg,extensionVersion:window.stockVersion || '0.6.63'},location.origin);
@@ -74,7 +75,15 @@ try {
       if(d?.type===base+'SESSION_PREFLIGHT_REQUEST')post({type:base+'SESSION_PREFLIGHT_RESULT',requestId:d.requestId,ok:true,authenticated:true});
       if(d?.type===base+'START_HF27'){
         window.posted.push(d.job.barcode);
-        post({type:base+'RESULT_HF27',jobId:d.job.jobId,job:d.job,finishedAt:Date.now(),outcome:'SUCCEEDED',evidence:{stockPlanComplete:true}});
+        const result={type:base+'RESULT_HF27',jobId:d.job.jobId,job:d.job,finishedAt:Date.now(),outcome:'SUCCEEDED',evidence:{stockPlanComplete:true}};
+        if (d.job.barcode==='BBB2-2') lostReceipt=result;
+        else post(result);
+      }
+      if(d?.type==='COMMERCE_OS_READ_INBOUND_RECEIPT' && lostReceipt && d.jobId===lostReceipt.jobId &&
+        d.barcode===lostReceipt.job.barcode && d.draftId==='fast-purchase-draft:0123456789abcdef0123'){
+        window.recoveredReceipt=true;
+        post(lostReceipt);
+        lostReceipt=null;
       }
     });
   });
@@ -90,6 +99,7 @@ try {
   await page.getByText('접수 완료 2건 · 보류 1건',{exact:false}).first().waitFor();
   assert.deepEqual(claims,['BBB2-2','BBA2-1']);assert.deepEqual(finished,claims);
   assert.deepEqual(await page.evaluate(()=>window.posted),claims);
+  assert.equal(await page.evaluate(()=>window.recoveredReceipt),true);
   await page.reload();await page.getByText('접수 완료 2건 · 보류 1건',{exact:false}).first().waitFor();
   assert.equal(await page.getByRole('button',{name:'판매중 전송 이어가기'}).isDisabled(),true);
   await page.getByRole('button',{name:/보류 상품 연결 재확인/}).click();

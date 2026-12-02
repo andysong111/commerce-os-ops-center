@@ -1,5 +1,7 @@
 # Codex Start Here — Commerce OS persistent context
 
+2026-12-03 입고 판매중 접수 지연. BBC4-3에서 마지막 샵플링 접수와 업무센터 기록 사이에 약 11분이 걸렸다. v0.6.66은 완결된 작업의 영수증을 확장 저장소에 보관하고, 같은 출처의 업무센터에서 서버 확인까지 전달한다. 창을 다시 열면 미확인 영수증부터 전달한다. 각 기록은 차시·작업·B코드와 원래 팝업 증빙으로 검증한다. 서버는 해당 작업의 원장만 읽는다. 옵션 결과표 경로에서는 각 단계의 `tableSampleAt`, `workerFirstSampleAt`, `workerConfirmedAt`, `acceptedAt`와 최종 `workerFinishedAt`, `opsReceivedAt`를 비교할 수 있다. 관측값이 없는 단계는 집계에서 제외한다. 다음 20건에서 옵션·상품상태를 나누어 확인한다. 진행 중인 전송을 끝낸 뒤 확장을 교체한다.
+
 This repository is used for a long-running Commerce OS project that has been developed across ChatGPT conversations, Codex sessions, browser tests, production incidents, and GitHub work.
 
 This file exists so a fresh Codex session can continue naturally without asking the owner to repeat the whole history.

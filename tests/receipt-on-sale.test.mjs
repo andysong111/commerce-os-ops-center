@@ -127,7 +127,7 @@ test('each approved goods key and lane must have a distinct original popup recei
 function harness({receiptRow=receipt(id,barcode,4),stockReport=report,estimates=new Map(),prepare,identity,indexed,live}={}){
   const dbRows=[{...receiptRow,status:'SUCCEEDED',operation_type:'CHINA_ORDER_COMMITMENT_EVENT',source:'ops-center-internal-china-receipt'}], ids=new Set();
   const db={from(){const predicates=[];
-    const get=(r,k)=>k==='result_snapshot->>draftId'?r.result_snapshot.draftId:r[k];
+    const get=(r,k)=>k==='result_snapshot->>draftId'?r.result_snapshot.draftId:k==='input_snapshot->>jobId'?r.input_snapshot.jobId:r[k];
     const q={select(){return q},eq(k,v){predicates.push(r=>get(r,k)===v);return q},in(k,v){predicates.push(r=>v.includes(r[k]));return q},order(){return q},
       range:async()=>({data:structuredClone(dbRows.filter(r=>predicates.every(fn=>fn(r)))),error:null})};return q;}};
   const store=loadModule('../src/lib/receiptOnSaleStore.ts',{
@@ -208,6 +208,22 @@ function hf102Evidence(job) {
   });
   return original;
 }
+test('BBC4-3 receipt delivery reads only this job, rejects partial proof, and accepts duplicate delivery once',async()=>{
+  const {store,dbRows}=harness();
+  const claim=await store.claimReceiptOnSale(draftId,jobId);
+  assert.equal(claim.job.receiptDraftId,draftId);
+  dbRows.push({...dbRows.at(-1),input_snapshot:{...dbRows.at(-1).input_snapshot,jobId:'another'}});
+  assert.equal((await store.readReceiptJournal(draftId,false,jobId)).length,1);
+  const body={jobId,barcode,outcome:'SUCCEEDED',finishedAt:Date.now(),receiptDelivery:true,evidence:hf102Evidence(jobId)};
+  await assert.rejects(store.finishReceiptOnSale(draftId,{...body,evidence:{}}));
+  await assert.rejects(store.finishReceiptOnSale(draftId,{...body,barcode:'BBC4-4'}));
+  assert.ok(dbRows.every(r=>r.input_snapshot.outcome!=='UNCERTAIN'));
+  const results=await Promise.all([store.finishReceiptOnSale(draftId,body),store.finishReceiptOnSale(draftId,body)]);
+  assert.ok(results.every(r=>r.outcome==='SUCCEEDED'));
+  const saved=dbRows.filter(r=>r.input_snapshot.outcome==='SUCCEEDED');
+  assert.equal(saved.length,1); assert.equal(saved[0].input_snapshot.evidence.workerFinishedAt,body.finishedAt);
+  assert.ok(saved[0].input_snapshot.evidence.opsReceivedAt>=body.finishedAt);
+});
 test('HF102 child plan accepts exact ordered popup receipts and repairs only the old rejected success once',async()=>{
   const expected=['OPTION_SEND:10001','PRODUCT_SALE_STATUS_SEND:10001'];
   assert.equal(core.receiptOnSaleProof(hf102Evidence(jobId),expected,jobId),true);
