@@ -101,6 +101,7 @@ export const OPS_WORKSPACE_GROUPS: readonly OpsWorkspaceGroup[] = [
     iconLabel: "가",
     description: "판매가 정책, 인상·인하, 마진 방어와 채널 반영 작업을 실행합니다.",
     moduleIds: [
+      "bcode-sales-claims",
       "internal-china-cost-price-review",
       "shopling-price-adjustment-runner",
       "shopling-price-modify-runner",
@@ -109,6 +110,7 @@ export const OPS_WORKSPACE_GROUPS: readonly OpsWorkspaceGroup[] = [
       "shopling-api-automation",
     ],
     searchTerms: [
+      "매출", "클레임", "반품", "취소", "교환",
       "판매",
       "가격",
       "판매가",
