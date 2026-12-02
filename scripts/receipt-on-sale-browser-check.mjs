@@ -82,10 +82,10 @@ try {
   await page.getByText('B코드별 결과와 보류 사유').click();
   await page.getByText('샵플링 상품 연결 확인 필요',{exact:false}).waitFor();
   await page.getByRole('button',{name:'판매중 전송 이어가기'}).click();
-  await page.getByText(/v0\.6\.64 이상으로 업데이트/).waitFor();
+  await page.getByText(/v0\.6\.65 이상으로 업데이트/).waitFor();
   assert.deepEqual(claims,[]);
   assert.deepEqual(await page.evaluate(()=>window.posted),[]);
-  await page.evaluate(()=>{window.stockVersion='0.6.64';});
+  await page.evaluate(()=>{window.stockVersion='0.6.65';});
   await page.getByRole('button',{name:'판매중 전송 이어가기'}).click();
   await page.getByText('접수 완료 2건 · 보류 1건',{exact:false}).first().waitFor();
   assert.deepEqual(claims,['BBB2-2','BBA2-1']);assert.deepEqual(finished,claims);
@@ -97,7 +97,7 @@ try {
   assert.deepEqual(claims,['BBB2-2','BBA2-1']);
   assert.deepEqual(await page.evaluate(()=>window.posted),[]);assert.deepEqual(errors,[]);
   console.log('PASS · old extension blocked, BBB2-2 lost HTTP 504 claim recovered with exactly one extension START, serial dispatch and reload without resend · zero production writes');
-  for (const scenario of ['continue', 'uncertain', 'login-lost', 'worker-unavailable']) {
+  for (const scenario of ['continue', 'archived', 'uncertain', 'login-lost', 'worker-unavailable']) {
     await verifyAfterFailure(browser, scenario);
   }
 } finally { await browser?.close();server.close(); }
@@ -111,6 +111,9 @@ async function verifyAfterFailure(browser, scenario) {
   const claims = [], finishes = [];
   const scenarioQueue = cardQueueFixture();
   await page.route("**/api/shopling-card-queue", route => route.fulfill({json:scenarioQueue(route.request().postDataJSON())}));
+  await page.route("**/api/shopling-card-queue?inspect=receipt", route => route.fulfill({json:{popup: scenario === "archived" ? {
+    jobId: rows[0].jobId, barcode: codes[0], tabId: 301, frameId: 0, invokedAt: Date.now(),
+  } : null}}));
   await page.route('**/api/china-order-manager/receipt-on-sale*', async route => {
     const request = route.request();
     const input = request.method() === 'POST' ? request.postDataJSON() : {};
@@ -121,7 +124,7 @@ async function verifyAfterFailure(browser, scenario) {
       assert.ok(rows.every(r => r.state !== 'STARTED'));
       claims.push(row.barcode);
       row.canStart = false;
-      if (scenario === 'continue' && row.barcode === codes[1]) {
+      if (['continue', 'archived'].includes(scenario) && row.barcode === codes[1]) {
         row.state = 'HELD';
         body = { ok: true, job: null, message: '같은 샵플링 상품의 이전 전송 접수 확인 필요' };
       } else {
@@ -132,7 +135,7 @@ async function verifyAfterFailure(browser, scenario) {
       assert.equal(row.state, 'STARTED');
       finishes.push(row.barcode);
       row.state = input.outcome === 'SUCCEEDED' ? 'ACCEPTED' : 'HELD';
-      body = { ok: true, outcome: input.outcome, message: input.message };
+      body = { ok: true, outcome: input.outcome, workerArchived: scenario === 'archived' && row.barcode === codes[0], message: input.message };
     }
     await route.fulfill({ json: body });
   });
@@ -141,7 +144,10 @@ async function verifyAfterFailure(browser, scenario) {
     let sessions = 0;
     window.sent = [];
     window.addEventListener('message', ({ data }) => {
-      const reply = (type, fields = {}) => window.postMessage({ type: prefix + type, extensionVersion: '0.6.64', ...fields }, location.origin);
+      if (data.type === "COMMERCE_OS_INSPECT_ARCHIVED_STOCK_POPUP") {
+        window.postMessage({ ...data, type: "COMMERCE_OS_ARCHIVED_STOCK_POPUP_STATUS", ended: true }, location.origin);
+      }
+      const reply = (type, fields = {}) => window.postMessage({ type: prefix + type, extensionVersion: '0.6.65', ...fields }, location.origin);
       if (data.type === prefix + 'EXTENSION_PING_HF27') {
         reply('EXTENSION_READY_HF27'); reply('STATUS_HF27', { statusProbeOk: true, idleConfirmed: true, active: null });
       }
@@ -153,7 +159,7 @@ async function verifyAfterFailure(browser, scenario) {
         const job = data.job;
         window.sent.push(job.barcode);
         const finish = (outcome, message) => reply('RESULT_HF27', { jobId: job.jobId, job, outcome, message, finishedAt: Date.now() });
-        if (scenario === 'uncertain') finish('UNCERTAIN', '원래 송신 결과 확인 필요');
+        if (scenario === 'uncertain' || (scenario === 'archived' && job.barcode === first)) finish('UNCERTAIN', '원래 송신 결과 확인 필요');
         else if (job.barcode === first || scenario === 'worker-unavailable') finish('FAILED', 'HF76_FRESH_A21_WORKER_NOT_READY');
         else window.finishIndependent = () => finish('SUCCEEDED', 'Shopling 전송 접수 확인');
       }
@@ -163,7 +169,7 @@ async function verifyAfterFailure(browser, scenario) {
     await page.goto('http://127.0.0.1:' + server.address().port);
     const run = page.getByRole('button', { name: '판매중 전송 이어가기' });
     await run.click();
-    if (scenario === 'continue') {
+    if (['continue', 'archived'].includes(scenario)) {
       await page.getByText('접수 완료 0건 · 보류 2건 · 결과 대기 1건 · 전송 대기 0건').waitFor();
       assert.equal(await run.isDisabled(), true);
       await page.waitForFunction(() => typeof window.finishIndependent === 'function');

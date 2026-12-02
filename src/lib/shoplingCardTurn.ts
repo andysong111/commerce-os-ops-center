@@ -35,6 +35,29 @@ function stockReceipt(p: StockProof) {
     window.postMessage({ type: "COMMERCE_OS_SHOPLING_STOCK_SYNC_EXTENSION_PING" }, location.origin);
   });
 }
+async function archivedWorkerEnded(ticket: CardTicket, proof: StockProof) {
+  if (ticket.kind !== "receipt" || ticket.key !== proof.jobId || proof.desiredStatus !== "ON_SALE") return false;
+  const response = await fetch("/api/shopling-card-queue?inspect=receipt", { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ...ticket, action: "arm" }), cache: "no-store", signal: AbortSignal.timeout(10000) });
+  if (!response.ok) return false;
+  const { popup } = await response.json();
+  if (!popup || popup.jobId !== proof.jobId || popup.barcode !== proof.barcode || !Number.isFinite(popup.invokedAt) ||
+      popup.invokedAt < proof.since) return false;
+  if (popup.completed === true) return true;
+  if (!Number.isSafeInteger(popup.tabId) || popup.tabId <= 0 || !Number.isSafeInteger(popup.frameId) || popup.frameId < 0) return false;
+  const requestId = crypto.randomUUID();
+  return new Promise<boolean>(resolve => {
+    const end = (value: boolean) => { clearTimeout(timer); window.removeEventListener("message", listen); resolve(value); };
+    const listen = (event: MessageEvent) => {
+      const r = event.data;
+      if (event.source === window && event.origin === location.origin && r?.type === "COMMERCE_OS_ARCHIVED_STOCK_POPUP_STATUS" &&
+          r.requestId === requestId && r.popupTabId === popup.tabId && r.popupFrameId === popup.frameId) end(r.ended === true);
+    };
+    const timer = window.setTimeout(() => end(false), 3500);
+    window.addEventListener("message", listen);
+    window.postMessage({ type: "COMMERCE_OS_INSPECT_ARCHIVED_STOCK_POPUP", requestId, popupTabId: popup.tabId, popupFrameId: popup.frameId }, location.origin);
+  });
+}
 function terminalPrice(p: PriceProof, report?: Record<string, unknown>) {
   if (!report || !["SUCCEEDED","PARTIAL_FAILURE","STOPPED","RELIST_REQUIRED","FAILED"].includes(String(report.state))) return false;
   return p.type === "batch" ? report.batchId === p.payload.batchId :
@@ -54,7 +77,7 @@ async function reconcile(id: string) {
     if ((entry.settleAfter ?? 0) > Date.now()) return;
     const p = entry.proof;
     if (p?.type === "stock") {
-      if (!await stockReceipt(p)) return;
+      if (!await stockReceipt(p) && !await archivedWorkerEnded(entry.ticket, p)) return;
       await waitForShoplingStockIdle();
     } else if (p) {
       const { report } = await monthlyPriceBridge(p.type === "batch" ? "BATCH_STATUS" : "STATUS", p.payload, 5000);
@@ -130,6 +153,15 @@ export async function acquireShoplingTurn(kind: CardKind, key: string, label: st
       };
       window.addEventListener("message", listen);
       stopListening = () => window.removeEventListener("message", listen);
+    },
+    async parkReceipt() {
+      const proof = entry.proof;
+      if (proof?.type !== "stock" || !await archivedWorkerEnded(ticket, proof)) return false;
+      await waitForShoplingStockIdle();
+      stopListening?.(); stopListening = undefined;
+      entry.stockFinished = true;
+      delete entry.proof; save(entry);
+      return true;
     },
     async price(command: string, payload: Record<string, unknown> = {}, timeoutMs?: number) {
       await arm();

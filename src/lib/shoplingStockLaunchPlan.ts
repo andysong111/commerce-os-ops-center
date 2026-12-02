@@ -18,6 +18,11 @@ export function supportsStockParentFinalization(extensionVersion: string | null 
   return major > 0 || minor > 6 || (minor === 6 && patch >= 62);
 }
 
+export function supportsStockPopupRecovery(extensionVersion: string | null | undefined) {
+  const [major, minor, patch] = versionParts(extensionVersion);
+  return major > 0 || minor > 6 || (minor === 6 && patch >= 65);
+}
+
 export function supportsMallPriceDropdown(extensionVersion: string | null | undefined) {
   const [major, minor, patch] = versionParts(extensionVersion);
   return major > 0 || minor > 6 || (minor === 6 && patch >= 64);

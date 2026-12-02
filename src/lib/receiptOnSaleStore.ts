@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { receiptRecord } from "./internalChinaReceiptFollowupCore";
 import { purchaseRunDraftId } from "./monthlyPriceCore";
-import { receiptOnSaleProof, receiptOnSaleState, receiptOnSaleTargets } from "./receiptOnSaleCore";
+import { archivedReceiptPopup, receiptOnSaleProof, receiptOnSaleState, receiptOnSaleTargets } from "./receiptOnSaleCore";
 import { loadAuthoritativeInventoryStockReport } from "./inventoryStockAuthoritativeReport";
 import { loadLatestInventoryStockEstimates } from "./inventoryStockEstimateBaselines";
 import { requireProductMasterInventoryIdentity } from "./productMasterInventoryIdentity";
@@ -192,9 +192,15 @@ export async function finishReceiptOnSale(input: unknown, raw: Record<string, un
   const message = accepted ? "Shopling 전송 접수 확인" : raw.outcome === "SUCCEEDED" ? "계획 전체의 원본 접수 영수증 확인 필요" : String(raw.message || "원래 전송 결과 확인 필요");
   const event = normalizeShoplingStockSyncInput({ ...start, outcome, message, occurredAt: originalOccurredAt ?? new Date().toISOString(),
     eventId: start.jobId + ":" + outcome, evidence: { ...proof, stockPlanComplete: accepted } });
-  await storeInventoryOperation({ operationType: SHOPLING_STOCK_STATUS_SYNC_OPERATION_TYPE,
-    correlationId: "receipt-onsale:" + draftId, sourceEventId: event.eventId, snapshot: event });
-  return { outcome, message };
+  const operation = { operationType: SHOPLING_STOCK_STATUS_SYNC_OPERATION_TYPE,
+    correlationId: "receipt-onsale:" + draftId, sourceEventId: event.eventId, snapshot: event };
+  const stored = await storeInventoryOperation(operation);
+  const workerArchived = outcome === "UNCERTAIN" && !!archivedReceiptPopup(start, event);
+  // A browser timeout can have occupied the original UNCERTAIN row before the native worker ended.
+  if (stored.duplicate && workerArchived && !events.some(row => row.jobId === event.jobId && archivedReceiptPopup(start, row))) {
+    await storeInventoryOperation({ ...operation, sourceEventId: event.jobId + ":archived-popup" });
+  }
+  return { outcome, message, workerArchived };
 }
 
 // Old validators discarded the completion flag but retained the extension's original

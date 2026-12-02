@@ -4,6 +4,8 @@ This repository is used for a long-running Commerce OS project that has been dev
 
 This file exists so a fresh Codex session can continue naturally without asking the owner to repeat the whole history.
 
+2026-12-02 입고 전송 복구. 옵션 원본 송신 뒤 늦게 도착한 A21 목록의 팝업 시간 초과가 정상 작업을 종료시켰다. 재고 확장 v0.6.65는 해당 배정의 탭·프레임·옵션·상품번호와 원본 송신을 대조해 기존 결과 조회를 계속한다. 이전 버전에서 중단한 차시는 원래 브라우저에서 저장된 시작 계획과 종료 기록을 대조한다. 해당 팝업의 종료 및 확장 유휴 확인 후 대기열을 진행하며 보류 상품과 겹치는 상품번호는 재전송하지 않는다. 판매중 접수와 가격·옵션까지 완료한 B코드의 수를 각각 표시한다.
+
 ## Source priority
 
 2026-12-02 입고 판매중 계획 조회가 60초를 넘기면서 BBB2-2가 대기로 남았다. 운영 API는 같은 브라우저 요청의 계획과 접수 기록을 구분한다. 게이트웨이 응답이 유실되면 같은 요청 키로 저장된 계획을 먼저 확인하고, 확장 송신은 한 번만 시작한다. 품절·판매중 새 전송은 v0.6.64 이상에서 실행한다. A21 가격 확장 v0.5.26은 복구 시에도 드롭다운의 선택 값 E와 원래 팝업 값을 확인한다.

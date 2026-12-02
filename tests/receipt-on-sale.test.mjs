@@ -20,6 +20,57 @@ function evidence(job=jobId) {
       submitDispatchMethod:'ORIGINAL_SHOPLING_FUNCTION',shoplingSubmitInvoked:true,submitConfirmSeen:true,submitControlVerified:true}}
   })) };
 }
+test('archived option worker is recoverable only for its signed group and original native popup; it remains held', () => {
+  const keys = ['71','72','73','74','75','76','77'];
+  const original = jobId + '/a21/0/0';
+  const binding = original + ':' + original + ':OPTION:' + keys.join(',');
+  const proof = { ...evidence().stockStateGroupReceipts[0].evidence.originalSubmitReceipt,
+    goodsKeyQuery: keys.join(','), receiptKey: binding, assignmentOwnerKey: binding, popupTabId: 301, popupFrameId: 4, invokedAt: 1001 };
+  const start = {jobId, barcode, outcome:'STARTED', desiredStatus:'ON_SALE',
+    evidence:{expected:keys.flatMap(key=>['OPTION_SEND:'+key,'PRODUCT_SALE_STATUS_SEND:'+key])}};
+  const end = {jobId, barcode, eventId:jobId+':UNCERTAIN',outcome:'UNCERTAIN',desiredStatus:'ON_SALE',
+    evidence:{code:'SHOPLING_HF102_PARTIAL_OR_UNCERTAIN',failureCode:'HF86_TRUSTED_CLICK_POPUP_TIMEOUT',
+      stockPlanComplete:false,browserMutationStarted:true,retrySafe:false,coalescedTransmission:false,
+      continueRemainingBcodesAfterFailure:true,coalescedJobIds:[jobId],stoppedGroup:0,goodsKeyIndex:0,
+      sharedA21OwnerJobId:original,history:[{lastMileReceipt:proof}]}};
+  assert.deepEqual({...core.archivedReceiptPopup(start,end)},{tabId:301,frameId:4,invokedAt:1001});
+  assert.equal(core.receiptOnSaleProof(end.evidence,start.evidence.expected, jobId),false);
+  for (const patch of [{goodsKeyIndex:1}, {failureCode:'UNKNOWN'}, {coalescedJobIds:[jobId,'another']}, {history:[]},
+    {history:[{lastMileReceipt:{...proof,submitConfirmSeen:false}}]}, {history:[{lastMileReceipt:{...proof,popupFrameId:-1}}]},
+    {history:[{lastMileReceipt:{...proof,goodsKeyQuery:'74,77'}}]}, {history:[{lastMileReceipt:proof},{lastMileReceipt:{...proof,popupTabId:302}}]}]) {
+    assert.equal(core.archivedReceiptPopup(start,{...end,evidence:{...end.evidence,...patch}}),null);
+  }
+  assert.equal(core.archivedReceiptPopup(start,{...end,barcode:'other'}),null);
+});
+
+test('an aged receipt releases only its armed owner after every planned native submit is verified', async () => {
+  const expected = ['OPTION_SEND:10001','PRODUCT_SALE_STATUS_SEND:10001'];
+  const start = {jobId,barcode,outcome:'STARTED',desiredStatus:'ON_SALE', evidence:{expected}};
+  const terminal = {jobId,barcode,eventId:jobId+':SUCCEEDED',outcome:'SUCCEEDED',evidence:evidence()};
+  for (const leg of terminal.evidence.stockStateGroupReceipts) leg.evidence.originalSubmitReceipt.invokedAt = 1001;
+  const ticket = {kind:'receipt', key:jobId,id:'test-ticket',secret:'owner'};
+  let armed = true;
+  const db = {from() {
+    const filters={};
+    return {select(){return this;}, eq(k,v){filters[k]=v;return this;},
+      async in(k,ids){assert.ok(ids.includes(jobId+':SUCCEEDED'));assert.equal(filters.source,'COMMERCE_OS_INVENTORY_STOCK_CONTROL');
+        return {data:[{correlation_id:draftId,input_snapshot:terminal}]};},
+      async maybeSingle(){
+        if (filters.source_event_id) return {data:{result_snapshot:{active:{...ticket,armed}}}};
+        assert.equal(filters['input_snapshot->>eventId'],jobId+':start');
+        assert.equal(filters.correlation_id,draftId);return {data:{input_snapshot:start}};
+      }};
+  }};
+  const store=loadModule('../src/lib/shoplingCardQueueStore.ts',{
+    './supabase/admin.ts':{createSupabaseAdminClient:async()=>db},'./shoplingCardQueue.ts':{},
+    './receiptOnSaleCore':core,'./internalChinaReceiptFollowupCore':followup,'./inventoryStockControl':{SHOPLING_STOCK_STATUS_SYNC_OPERATION_TYPE:'stock'}
+  });
+  assert.deepEqual({...await store.inspectReceiptTurn(ticket)},{jobId,barcode,completed:true,invokedAt:1001});
+  assert.equal(await store.inspectReceiptTurn({...ticket,secret:'other'}),null);
+  armed=false;assert.equal(await store.inspectReceiptTurn(ticket),null);armed=true;
+  terminal.evidence.stockStateGroupReceipts.pop();assert.equal(await store.inspectReceiptTurn(ticket),null);
+});
+
 function physicalReceipt() {
   const event = receipt(id, barcode, 4);
   const hash = 'a'.repeat(64);

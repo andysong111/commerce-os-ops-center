@@ -60,7 +60,7 @@ export function receiptOnSaleState(target: ReceiptTarget, report: InventoryStock
       return { ...target, state: "ACCEPTED", expectedGoodsKeys, message: failures > 0 ?
         `Shopling 접수 완료 · 마켓 실패 표시 ${failures}건` : "Shopling 전송 접수 확인", canStart: false };
     }
-    return held(String(end.message || "전송 결과 확인 필요"));
+    return held(archivedReceiptPopup(start, end) ? "원본 송신 기록 확인 · 남은 판매중 전송 확인 필요" : String(end.message || "전송 결과 확인 필요"));
   }
   if (start) return { ...target, state: "STARTED", canHold: Date.now() - Date.parse(String(start.occurredAt)) >= 31 * 60_000, message: "시작 기록 있음 · 원래 전송의 접수 결과 확인 대기", canStart: false };
   const older = events.filter(e => e.barcode === target.barcode && e.jobId !== target.jobId);
@@ -94,42 +94,83 @@ export function receiptOnSaleState(target: ReceiptTarget, report: InventoryStock
     row?.syncNeeded ? "판매중 전송 대기" : "판매중 덮어쓰기 전송 대기" };
 }
 
-// Every active listing in the signed single-B-code plan needs its original
-// A21 submit receipt. An ended-only plan or a per-popup success is not a send.
-export function receiptOnSaleProof(evidence: unknown, expected: string[], jobId: string) {
-  const e = receiptRecord(evidence);
-  if (e.stockPlanComplete !== true || !expected.length || !Array.isArray(e.stockStateGroupReceipts)) return false;
+function receiptGroups(expected: string[]) {
   const groups: { lane: string; keys: string[] }[] = [];
   for (const lane of ["OPTION_SEND", "PRODUCT_SALE_STATUS_SEND"]) {
     const keys = expected.filter(entry => entry.startsWith(lane + ":")).map(entry => entry.slice(lane.length + 1));
     for (let i = 0; i < keys.length; i += 200) groups.push({ lane, keys: keys.slice(i, i + 200) });
   }
+  return groups;
+}
+
+function originalStockSubmit(proof: Record<string, unknown>, kind: string, query: string) {
+  return proof.productKind === kind && proof.goodsKeyQuery === query && proof.desiredStatus === "ON_SALE" &&
+    Number.isSafeInteger(proof.popupTabId) && Number(proof.popupTabId) > 0 &&
+    Number.isSafeInteger(proof.popupFrameId) && Number(proof.popupFrameId) >= 0 &&
+    proof.submitDispatchMethod === "ORIGINAL_SHOPLING_FUNCTION" && proof.shoplingSubmitInvoked === true &&
+    proof.submitConfirmSeen === true && proof.submitControlVerified === true && proof.targetChecked === true && proof.topChecked === true &&
+    typeof proof.receiptKey === "string" && proof.receiptKey === proof.assignmentOwnerKey && proof.receiptKey.endsWith(":" + kind + ":" + query);
+}
+
+function boundToStockChild(key: string, kind: string, query: string, child: string) {
+  const binding = key.slice(0, -(":" + kind + ":" + query).length);
+  const execution = binding.slice(child.length + 1);
+  return binding.startsWith(child + ":") && (execution === child || /^\d{13}-[a-z0-9]+$/.test(execution));
+}
+
+// The B-code stays held. This identifies the exact archived popup to inspect
+// before giving an unrelated job the browser. It does not authorize a replay.
+export function archivedReceiptPopup(startValue: unknown, terminalValue: unknown) {
+  const start = receiptRecord(startValue), end = receiptRecord(terminalValue);
+  if (typeof start.jobId !== "string" || !start.jobId.startsWith("receipt-onsale:") || start.jobId !== end.jobId ||
+      start.outcome !== "STARTED" || end.outcome !== "UNCERTAIN" || end.eventId !== start.jobId + ":UNCERTAIN" ||
+      start.barcode !== end.barcode || end.desiredStatus !== "ON_SALE" || start.desiredStatus !== "ON_SALE") return null;
+  const e = receiptRecord(end.evidence), expected = receiptRecord(start.evidence).expected;
+  if (e.code !== "SHOPLING_HF102_PARTIAL_OR_UNCERTAIN" || e.failureCode !== "HF86_TRUSTED_CLICK_POPUP_TIMEOUT" ||
+      e.retrySafe !== false || e.stockPlanComplete !== false || e.browserMutationStarted !== true ||
+      e.continueRemainingBcodesAfterFailure !== true || !Array.isArray(e.coalescedJobIds) ||
+      e.coalescedJobIds.length !== 1 || e.coalescedJobIds[0] !== start.jobId || e.coalescedTransmission !== false ||
+      !Number.isSafeInteger(e.stoppedGroup) || Number(e.stoppedGroup) < 0 || !Number.isSafeInteger(e.goodsKeyIndex) ||
+      Number(e.goodsKeyIndex) < 0 || !Array.isArray(expected) || !expected.every(key => typeof key === "string") || !Array.isArray(e.history)) return null;
+  const child = start.jobId + "/a21/" + e.stoppedGroup + "/" + e.goodsKeyIndex;
+  const group = receiptGroups(expected)[Number(e.stoppedGroup)];
+  if (!group || e.sharedA21OwnerJobId !== child) return null;
+  const kind = group.lane === "OPTION_SEND" ? "OPTION" : "SINGLE";
+  let popup: { tabId: number; frameId: number; invokedAt: number } | null = null;
+  for (const row of e.history) {
+    const r = receiptRecord(receiptRecord(row).lastMileReceipt);
+    if (!r.shoplingSubmitInvoked || typeof r.receiptKey !== "string" || !r.receiptKey.startsWith(child + ":")) continue;
+    const keys = typeof r.goodsKeyQuery === "string" ? r.goodsKeyQuery.split(",") : [];
+    const query = group.keys.slice(Number(e.goodsKeyIndex), Number(e.goodsKeyIndex) + keys.length).join(",");
+    if (!query || !originalStockSubmit(r, kind, query) || !boundToStockChild(r.receiptKey, kind, query, child) ||
+        !Number.isSafeInteger(r.invokedAt) || Number(r.invokedAt) <= 0) return null;
+    if (popup && (popup.tabId !== r.popupTabId || popup.frameId !== r.popupFrameId || popup.invokedAt !== r.invokedAt)) return null;
+    popup = { tabId: Number(r.popupTabId), frameId: Number(r.popupFrameId), invokedAt: Number(r.invokedAt) };
+  }
+  return popup;
+}
+
+// Every listing in the signed single-B-code plan needs its original A21 submit receipt.
+export function receiptOnSaleProof(evidence: unknown, expected: string[], jobId: string) {
+  const e = receiptRecord(evidence);
+  if (e.stockPlanComplete !== true || !expected.length || !Array.isArray(e.stockStateGroupReceipts)) return false;
+  const groups = receiptGroups(expected);
   let groupIndex = 0, offset = 0;
   let format: "child" | "legacy" | undefined;
   const seen = new Set<string>(), popups = new Set<number>();
   for (const raw of e.stockStateGroupReceipts) {
     const leg = receiptRecord(raw), proof = receiptRecord(receiptRecord(leg.evidence).originalSubmitReceipt);
     const keys = leg.goodsKeys;
-    if (!Array.isArray(keys) || !keys.length || proof.goodsKeyQuery !== keys.join(",") ||
-      proof.desiredStatus !== "ON_SALE" || !Number.isInteger(proof.popupTabId) || Number(proof.popupTabId) <= 0 ||
-      leg.acceptedPopupTabId !== proof.popupTabId || popups.has(Number(proof.popupTabId)) ||
-      proof.submitDispatchMethod !== "ORIGINAL_SHOPLING_FUNCTION" || proof.shoplingSubmitInvoked !== true ||
-      proof.submitConfirmSeen !== true || proof.submitControlVerified !== true ||
-      !Number.isInteger(proof.popupFrameId) || Number(proof.popupFrameId) < 0 ||
-      proof.targetChecked !== true || proof.topChecked !== true ||
-      proof.productKind !== (leg.transmissionKind === "OPTION_SEND" ? "OPTION" : "SINGLE") ||
-      typeof proof.receiptKey !== "string" || proof.receiptKey !== proof.assignmentOwnerKey ||
-      !proof.receiptKey.endsWith(":" + proof.productKind + ":" + proof.goodsKeyQuery)) return false;
+    const kind = leg.transmissionKind === "OPTION_SEND" ? "OPTION" : "SINGLE";
+    if (!Array.isArray(keys) || !keys.length || typeof proof.receiptKey !== "string" ||
+        !originalStockSubmit(proof, kind, keys.join(",")) || leg.acceptedPopupTabId !== proof.popupTabId || popups.has(Number(proof.popupTabId))) return false;
     const child = jobId + "/a21/" + groupIndex + "/" + offset;
     const group = groups[groupIndex];
     const childFormat = proof.receiptKey.startsWith(jobId + "/a21/");
     if (format && format !== (childFormat ? "child" : "legacy")) return false;
     format = childFormat ? "child" : "legacy";
     if (childFormat) {
-      const suffix = ":" + proof.productKind + ":" + proof.goodsKeyQuery;
-      const binding = proof.receiptKey.slice(0, -suffix.length);
-      const execution = binding.slice(child.length + 1);
-      if (!binding.startsWith(child + ":") || (execution !== child && !/^\d{13}-[a-z0-9]+$/.test(execution)) ||
+      if (!boundToStockChild(proof.receiptKey, kind, keys.join(","), child) ||
           !group || group.lane !== leg.transmissionKind || group.keys.slice(offset, offset + keys.length).join(",") !== proof.goodsKeyQuery) return false;
       offset += keys.length;
       if (offset === group.keys.length) { groupIndex++; offset = 0; }

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
+import { addArchivedPopupProbe, protectSubmittedStockPopup } from "../src/lib/shoplingStockHf105Patch.ts";
 import { strFromU8, unzipSync } from "fflate";
 import { patchMarketPlanGrouping, patchMarketPlanOps, patchMarketResultWatcher } from "../src/lib/shoplingStockHf102Patch.ts";
 import { patchHf99EndedProductSkip } from "../src/lib/shoplingStockHf99Patch.ts";
@@ -9,7 +10,7 @@ import { patchHf99EndedProductSkip } from "../src/lib/shoplingStockHf99Patch.ts"
 const base = "public/shopling-stock-state-sync/";
 const fixture = unzipSync(await readFile(base + "fixtures/commerce-os-shopling-stock-state-v0.6.48-hf85.zip"));
 const grouped = patchMarketPlanGrouping(strFromU8(fixture["background-v092.js"]), await readFile(base + "market-plan-hf102.js", "utf8"));
-const terminal = await readFile(base + "market-receipts-hf102.js", "utf8");
+const terminal = protectSubmittedStockPopup(await readFile(base + "market-receipts-hf102.js", "utf8"));
 const bridge = patchMarketPlanOps(patchHf99EndedProductSkip(await readFile(base + "content-ops-v025.js", "utf8")));
 const option = (key, desiredStatus = "ON_SALE") => ({
   goodsKey: key, optionCount: 2, effectiveProductKind: "OPTION", transmissionKind: "OPTION_SEND", desiredStatus,
@@ -107,6 +108,35 @@ test("BCD8 revival keeps every channel key, waits for the exact option receipt, 
   assert.deepEqual(Array.from(h.results[0].evidence.stockStateGroupReceipts, r => r.acceptedPopupTabId), [91, 92]);
 });
 
+test("late list timeout after a signed seven-key option submit waits for its original result and dispatches each leg once", async () => {
+  const keys = ["71","72","73","74","75","76","77"];
+  const h = harness();
+  await h.ctx.start(job(keys.flatMap(key => [option(key), parent(key)])));
+  const list = await h.ctx.loadActive();
+  const original = await h.submitted(301);
+  const timeout = { code: "HF86_TRUSTED_CLICK_POPUP_TIMEOUT" };
+  const late = await h.ctx.finish(list, "FAILED", "popup timeout", timeout);
+  assert.equal(late.outcome, "PENDING");
+  assert.equal(h.results.length, 0);
+  assert.equal(h.dispatches.length, 1);
+  await h.ctx.finish(original, "SUCCEEDED", "processing", { resultTabId: 301 });
+  await h.ctx.finish(list, "FAILED", "late duplicate", timeout);
+  const product = await h.submitted(302);
+  await h.ctx.finish(product, "SUCCEEDED", "processing", { resultTabId: 302 });
+  assert.deepEqual(h.dispatches.map(r => r[0]), ["OPTION","SINGLE"]);
+  assert.equal(h.results.length, 1);
+  assert.equal(h.results[0].evidence.stockPlanComplete, true);
+});
+
+test("a list timeout with an unbound frame remains uncertain", async () => {
+  const h = harness();
+  await h.ctx.start(job([option("71"), parent("71")]));
+  const active = await h.submitted(301, r => { r.popupFrameId = 9; });
+  await h.ctx.finish(active, "FAILED", "popup timeout", { code: "HF86_TRUSTED_CLICK_POPUP_TIMEOUT" });
+  assert.equal(h.results[0].outcome, "UNCERTAIN");
+  assert.equal(h.dispatches.length, 1);
+});
+
 test("sold-out and on-sale parent directions stay in separate popups after options; malformed proof and foreign popup do not advance", async () => {
   const h = harness();
   const spec = job([option("1","SOLD_OUT"), option("2","SOLD_OUT"), parent("1","SOLD_OUT"), parent("2")], "SOLD_OUT");
@@ -136,6 +166,47 @@ test("one-option-only plan, conflicting duplicate, missing key and 201-key plan 
   assert.throws(() => p.groups({ ...job([option("1")]), goodsKeys: ["1","2"] }), /MISSING_GOODS_KEY/);
   const rows = Array.from({length:201}, (_, i) => parent(String(i + 1)));
   assert.deepEqual(Array.from(p.groups(job(rows)), r => r.goodsKeys.length), [200,1]);
+});
+
+test("archived popup probe is read-only and checks the exact owner, frame, stable result and worker state", async () => {
+  let listener, active, tabs = [], frames = [], terminal = false, revision = 0, change = false;
+  const ctx = vm.createContext({
+    URL, setTimeout: fn => fn(), loadActive: async () => active, shoplingUrlHf87: url => url === "https://kt.shopling.co.kr",
+    chrome: { runtime: { id:"stock", getManifest: () => ({content_scripts:[{js:["content-ops-v025.js"],matches:["https://ops.test/*"]}]}),
+      onMessage:{addListener:fn => { listener=fn; }} }, tabs:{query:async()=>tabs},
+      scripting:{executeScript:async ({target}) => { frames.push(target);return [{frameId:4,result:{terminal,signature:change?String(++revision):"same"}}]; }} },
+  });
+  vm.runInContext(addArchivedPopupProbe("function probeResultDocumentHf87(){}\n  async function watchResultHf87(trigger){}"),ctx);
+  const msg = {type:"SHOPLING_INSPECT_ARCHIVED_POPUP",popupTabId:301,popupFrameId:4};
+  const origin = {id:"stock",url:"https://ops.test/jobs",frameId:0};
+  const inspect = () => new Promise(resolve => listener(msg,origin,result => resolve(result.ended)));
+  assert.equal(listener(msg,{...origin,url:"https://other.test"},()=>assert.fail()),undefined);
+  active = {status:"RUNNING"}; assert.equal(await inspect(),false);
+  active = null; tabs = [{id:111,url:"https://kt.shopling.co.kr"}]; assert.equal(await inspect(),true);
+  assert.equal(frames.length,0);
+  tabs.push({id:301,url:"https://kt.shopling.co.kr"});
+  assert.equal(await inspect(),false);
+  terminal = true; change = true; assert.equal(await inspect(),false);
+  change = false; assert.equal(await inspect(),true);
+  assert.ok(frames.every(target=>target.tabId===301 && target.frameIds.join(",")==="4"));
+});
+
+test("250 serial option B-codes have one option and one parent submission each despite late list timeouts", async () => {
+  const h = harness();
+  for (let i=0;i<250;i++) {
+    const key = String(10000+i), barcode = "BBA"+(i+1)+"-1";
+    const id = "receipt-onsale:test:"+barcode, spec=job([option(key),parent(key)]);
+    assert.equal((await h.ctx.start({...spec,jobId:id,stockPlanOwnerId:id,barcode})).ok,true);
+    const list = await h.ctx.loadActive();
+    const first = await h.submitted(1000+i*2);
+    await h.ctx.finish(list,"FAILED","late",{code:"HF86_TRUSTED_CLICK_POPUP_TIMEOUT"});
+    await h.ctx.finish(first,"SUCCEEDED","processing",{resultTabId:1000+i*2});
+    const second = await h.submitted(1001+i*2);
+    await h.ctx.finish(second,"SUCCEEDED","processing",{resultTabId:1001+i*2});
+  }
+  assert.equal(h.results.length,250);
+  assert.equal(h.dispatches.length,500);
+  assert.ok(h.results.every(result=>result.evidence.stockPlanComplete));
 });
 
 function bridgeHarness({ lock = true, idle = true, ended = false, unsigned = false, outdated = false } = {}) {
