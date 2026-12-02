@@ -33,6 +33,7 @@ on:
       - 'supabase/migrations/*receipt_seo*'
       - 'src/lib/inboundReceiptOnSaleSync.ts'
       - 'tests/receipt-on-sale.test.mjs'
+      - 'tests/fixtures/receipt-onsale-bcd8-1-popup.json'
       - 'tests/inbound-receipt-delivery.test.mjs'
       - 'public/shopling-stock-state-sync/*receipt-delivery.js'
       - 'public/shopling-stock-state-sync/result-observation.js'

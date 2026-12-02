@@ -1,0 +1,131 @@
+{
+  "start": {
+    "jobId": "receipt-onsale:33333333-3333-4333-8333-333333333333:BCD8-1",
+    "barcode": "BCD8-1",
+    "outcome": "STARTED",
+    "evidence": {
+      "expected": [
+        "OPTION_SEND:120867",
+        "PRODUCT_SALE_STATUS_SEND:120867",
+        "OPTION_SEND:120868",
+        "PRODUCT_SALE_STATUS_SEND:120868",
+        "OPTION_SEND:120869",
+        "PRODUCT_SALE_STATUS_SEND:120869",
+        "OPTION_SEND:120870",
+        "PRODUCT_SALE_STATUS_SEND:120870",
+        "OPTION_SEND:120871",
+        "PRODUCT_SALE_STATUS_SEND:120871",
+        "OPTION_SEND:120872",
+        "PRODUCT_SALE_STATUS_SEND:120872"
+      ]
+    },
+    "desiredStatus": "ON_SALE"
+  },
+  "terminal": {
+    "jobId": "receipt-onsale:33333333-3333-4333-8333-333333333333:BCD8-1",
+    "barcode": "BCD8-1",
+    "eventId": "receipt-onsale:33333333-3333-4333-8333-333333333333:BCD8-1:UNCERTAIN",
+    "outcome": "UNCERTAIN",
+    "evidence": {
+      "code": "SHOPLING_HF102_PARTIAL_OR_UNCERTAIN",
+      "stage": "A21_LIST",
+      "failureCode": "A21_POPUP_NOT_OPENED_HF53",
+      "retrySafe": false,
+      "stockPlanComplete": false,
+      "browserMutationStarted": true,
+      "continueRemainingBcodesAfterFailure": true,
+      "coalescedJobIds": [
+        "receipt-onsale:33333333-3333-4333-8333-333333333333:BCD8-1"
+      ],
+      "coalescedTransmission": false,
+      "stoppedGroup": 1,
+      "goodsKeyIndex": 0,
+      "sharedA21OwnerJobId": "receipt-onsale:33333333-3333-4333-8333-333333333333:BCD8-1/a21/1/0",
+      "priorA21TransmissionSubmitted": false,
+      "retryAllowedAutomatically": true,
+      "history": [
+        {
+          "preparedAck": true,
+          "preparedOwnerKey": "receipt-onsale:33333333-3333-4333-8333-333333333333:BCD8-1/a21/0/0:receipt-onsale:33333333-3333-4333-8333-333333333333:BCD8-1/a21/0/0:OPTION:120867,120868,120869,120870,120871,120872",
+          "preparedGoodsKeyQuery": "120867,120868,120869,120870,120871,120872",
+          "transmissionKind": "OPTION_SEND"
+        },
+        {
+          "preparedAck": true,
+          "preparedOwnerKey": "receipt-onsale:33333333-3333-4333-8333-333333333333:BCD8-1/a21/0/0:receipt-onsale:33333333-3333-4333-8333-333333333333:BCD8-1/a21/0/0:OPTION:120867,120868,120869,120870,120871,120872",
+          "preparedGoodsKeyQuery": "120867,120868,120869,120870,120871,120872",
+          "transmissionKind": "OPTION_SEND"
+        },
+        {
+          "preparedAck": true,
+          "preparedOwnerKey": "receipt-onsale:33333333-3333-4333-8333-333333333333:BCD8-1/a21/1/0:receipt-onsale:33333333-3333-4333-8333-333333333333:BCD8-1/a21/1/0:SINGLE:120867,120868,120869,120870,120871,120872",
+          "preparedGoodsKeyQuery": "120867,120868,120869,120870,120871,120872",
+          "transmissionKind": "PRODUCT_SALE_STATUS_SEND"
+        },
+        {
+          "canonicalStage": "POPUP_OPENING"
+        },
+        {
+          "preparedAck": true,
+          "preparedOwnerKey": "receipt-onsale:33333333-3333-4333-8333-333333333333:BCD8-1/a21/1/0:receipt-onsale:33333333-3333-4333-8333-333333333333:BCD8-1/a21/1/0:SINGLE:120867,120868,120869,120870,120871,120872",
+          "preparedGoodsKeyQuery": "120867,120868,120869,120870,120871,120872",
+          "transmissionKind": "PRODUCT_SALE_STATUS_SEND"
+        }
+      ],
+      "completedStockPlanLegs": [
+        {
+          "transmissionKind": "OPTION_SEND",
+          "goodsKeys": [
+            "120867",
+            "120868",
+            "120869",
+            "120870",
+            "120871",
+            "120872"
+          ],
+          "acceptedPopupTabId": 338633882,
+          "evidence": {
+            "terminal": true,
+            "rowsBalanced": true,
+            "processingOverlayPresent": false,
+            "totalCount": 34,
+            "successCount": 27,
+            "failureCount": 7,
+            "originalSubmitReceipt": {
+              "productKind": "OPTION",
+              "goodsKeyQuery": "120867,120868,120869,120870,120871,120872",
+              "desiredStatus": "ON_SALE",
+              "popupTabId": 338633882,
+              "popupFrameId": 0,
+              "submitDispatchMethod": "ORIGINAL_SHOPLING_FUNCTION",
+              "shoplingSubmitInvoked": true,
+              "submitConfirmSeen": true,
+              "submitControlVerified": true,
+              "targetChecked": true,
+              "topChecked": true,
+              "receiptKey": "receipt-onsale:33333333-3333-4333-8333-333333333333:BCD8-1/a21/0/0:receipt-onsale:33333333-3333-4333-8333-333333333333:BCD8-1/a21/0/0:OPTION:120867,120868,120869,120870,120871,120872",
+              "assignmentOwnerKey": "receipt-onsale:33333333-3333-4333-8333-333333333333:BCD8-1/a21/0/0:receipt-onsale:33333333-3333-4333-8333-333333333333:BCD8-1/a21/0/0:OPTION:120867,120868,120869,120870,120871,120872",
+              "invokedAt": 1796226204131,
+              "payloadCount": 34
+            }
+          }
+        }
+      ],
+      "remainingTransmissionGroups": [
+        {
+          "transmissionKind": "PRODUCT_SALE_STATUS_SEND",
+          "goodsKeys": [
+            "120867",
+            "120868",
+            "120869",
+            "120870",
+            "120871",
+            "120872"
+          ],
+          "desiredStatus": "ON_SALE"
+        }
+      ]
+    },
+    "desiredStatus": "ON_SALE"
+  }
+}
