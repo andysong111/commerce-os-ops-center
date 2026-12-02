@@ -44,6 +44,33 @@ test('actual production action happy path: prepare -> durable price+option inten
   assert.equal(h.item.state,'TRANSMITTED');assert.equal(h.item.transmission.result,'RESULT_WINDOW_FINISHED_MARKET_CONFIRMATION_PENDING');
   assert.equal(h.log.filter(x=>x==='write').length,2);
 });
+test('receipt draft checks selling again at dispatch and requires both original transmit receipts', async () => {
+  const h = harness();
+  h.run.source_snapshot.draftId = 'fast-purchase-draft:' + 'a'.repeat(20);
+  h.state.accepted = true;
+  await h.call('prepare');
+  while (h.item.state === 'PREPARED') await h.call('write');
+  await h.call('verify');
+  h.state.accepted = false;
+  await assert.rejects(h.call('resendClaim'), /ONSALE_REQUIRED/);
+  h.state.accepted = true;
+  const live = h.state.raw;
+  h.state.raw = live.map(row => ({ ...row, sale_status: 'C' }));
+  await assert.rejects(h.call('resendClaim'), /ONSALE_REQUIRED/);
+  h.state.raw = live;
+  const batchId = '55555555-5555-4555-8555-555555555555';
+  const { transmission } = await h.call('resendClaim', { batchId });
+  assert.equal(transmission.completionBasis, 'SHOPLING_SUBMIT');
+  const report = { state: 'SUCCEEDED', token: transmission.token, fingerprint: transmission.fingerprint, goodsKey, batchId, priceAndOption: true };
+  const receipts = ['PRICE','OPTION'].map((mode, i) => ({ mode, goodsKey, popupTabId: i+1, frameId: 0, submitInvoked: true, footerConfirmed: true, marketFailureCount: 1 }));
+  for (const bad of [[], [receipts[0]], [receipts[0], { ...receipts[1], goodsKey: '999999' }], [receipts[0], { ...receipts[1], footerConfirmed: false }]]) {
+    await assert.rejects(h.call('resendReport', { report: { ...report, submitReceipts: bad } }), /SUBMIT_RECEIPT_REQUIRED/);
+    assert.equal(h.item.state,'RESENDING');
+  }
+  await h.call('resendReport', { report: { ...report, submitReceipts: receipts } });
+  assert.equal(h.item.state,'TRANSMITTED');
+  assert.equal(h.item.transmission.result, 'SHOPLING_PRICE_OPTION_SUBMITTED');
+});
 test('resend claim persists a validated batch id for refresh-safe grouped transmission',async()=>{
   const h=harness();await h.call('prepare');while(h.item.state==='PREPARED')await h.call('write');await h.call('verify');
   const batchId='55555555-5555-4555-8555-555555555555';

@@ -110,6 +110,7 @@ importScripts("background-v044.js", "monthly-price-dom.js");
       failureCodes,
       priceOutcome,
       optionOutcome,
+      ...(state.monthlySubmitOnly ? { submitReceipts: scoped.filter(job => job.status === "SUCCEEDED" && job.submitReceipt?.footerConfirmed).map(job => job.submitReceipt) } : {}),
       updatedAt: state.updatedAt,
     };
   }
@@ -124,7 +125,7 @@ importScripts("background-v044.js", "monthly-price-dom.js");
     return {
       batchId: state.monthlyBatchId,
       state: terminal ? (items.every((row) => row.state === "SUCCEEDED") ? "SUCCEEDED" : "PARTIAL_FAILURE") : state.state,
-      phase,
+      phase: (state.monthlySubmitOnly && scoped.find(job => job.status === "RUNNING")?.mode) || phase,
       activeWindows: scoped.filter((job) => job.status === "RUNNING").length,
       retryingCount: scoped.filter((job) => ["PRICE", "OPTION"].includes(job.mode) && Number(job.monthlyAttempt || 1) > 1 && ["QUEUED", "RUNNING"].includes(job.status)).length,
       relistRequiredCount: items.filter((row) => row.relistRequired === true).length,
@@ -189,6 +190,7 @@ importScripts("background-v044.js", "monthly-price-dom.js");
       message: extra.message || "대기 중",
       error: "",
       monthlyScope: true,
+      monthlySubmitOnly: state.monthlySubmitOnly === true && ["PRICE", "OPTION"].includes(mode),
       monthlyAttempt: Number(extra.monthlyAttempt || batch.monthlyAttempt || 1),
       monthlyRetrySource: extra.monthlyRetrySource || batch.monthlyRetrySource || null,
       monthlySucceededGoodsKeys: [],
@@ -215,7 +217,7 @@ importScripts("background-v044.js", "monthly-price-dom.js");
     }
     const before = state.jobs.length;
     legacyAddJobs(state, batch);
-    const added = state.jobs.splice(before).map((job) => ({ ...job, monthlyScope: true }));
+    const added = state.jobs.splice(before).map((job) => ({ ...job, monthlyScope: true, monthlySubmitOnly: state.monthlySubmitOnly === true }));
     const price = added.find((job) => job.mode === "PRICE");
     const option = added.find((job) => job.mode === "OPTION");
     const statusBatch = { ...batch };
@@ -292,7 +294,8 @@ importScripts("background-v044.js", "monthly-price-dom.js");
     state.monthlyRollbackScheduledKeys = [...scheduled];
   }
   async function launchQueued(state, jobs) {
-    let slots = Math.max(0, MAX_MONTHLY_PARALLEL - activeMonthlyJobs(state).filter((job) => job.status === "RUNNING").length);
+    const capacity = state.monthlySubmitOnly ? 1 : MAX_MONTHLY_PARALLEL;
+    let slots = Math.max(0, capacity - activeMonthlyJobs(state).filter((job) => job.status === "RUNNING").length);
     for (const job of jobs.filter((row) => row.status === "QUEUED")) {
       if (slots <= 0) break;
       try { await launchJob(state, job); slots -= 1; }
@@ -344,6 +347,14 @@ importScripts("background-v044.js", "monthly-price-dom.js");
       phaseJobs(state, "OPTION"),
       phaseJobs(state, "STATUS_SOLD_OUT", (job) => job.monthlyFailureRollback !== true),
     ].filter((rows) => rows.length);
+    if (state.monthlySubmitOnly) {
+      const next = state.jobs.find(job => job.status === "QUEUED" || job.status === "RUNNING");
+      if (next) {
+        const sameProduct = phases.map(rows => rows.filter(job => job.goodsKeys[0] === next.goodsKeys[0]))
+          .find(rows => rows.some(job => job.status === "QUEUED" || job.status === "RUNNING"));
+        if (sameProduct) { await launchQueued(state, sameProduct); return; }
+      }
+    }
     for (const phase of phases) {
       const mode = phase[0]?.mode;
       if (phase.every((job) => terminalPhaseStatus(job.status))) {
@@ -427,6 +438,19 @@ importScripts("background-v044.js", "monthly-price-dom.js");
     const state = await loadState();
     const job = state?.jobs?.find((row) => row.id === jobId);
     if (!state || !job?.monthlyScope || !["PRICE", "OPTION"].includes(job.mode) || job.status !== "RUNNING") return false;
+    if (state.monthlySubmitOnly) {
+      const receipt = job.submitReceipt;
+      if (!receipt?.submitInvoked || receipt.popupTabId !== job.popupTabId || receipt.frameId !== job.popupFrameId ||
+          receipt.mode !== job.mode || job.goodsKeys.length !== 1 || receipt.goodsKey !== job.goodsKeys[0] ||
+          job.stage !== "RESULT_WAIT" || !evidence.footerConfirmed || !Number.isInteger(evidence.resultTabId)) {
+        await failJob(jobId, "MONTHLY_PRICE_SUBMIT_RECEIPT_REQUIRED", "원래 송신창의 접수와 완료 기록을 확인하세요.");
+        return true;
+      }
+      job.submitReceipt = { ...receipt, footerConfirmed: true, resultTabId: evidence.resultTabId,
+        marketFailureCount: Number.isInteger(evidence.failureCount) ? evidence.failureCount : null };
+      await saveState(state);
+      return false; // The original completion handler closes this popup and advances the serial queue.
+    }
 
     const rows = Array.isArray(evidence.resultRows) ? evidence.resultRows : [];
     const outcomes = new Map(job.goodsKeys.map((key) => [key, rowOutcomeForGoods(key, rows)]));
@@ -780,6 +804,7 @@ importScripts("background-v044.js", "monthly-price-dom.js");
       if (ids.has(item.id) || tokens.has(requested.token) || goodsKeys.has(item.goodsKey)) throw new Error("MONTHLY_PRICE_BATCH_DUPLICATE_SCOPE");
       ids.add(item.id); tokens.add(requested.token); goodsKeys.add(item.goodsKey);
       verified.push({
+        submitOnly: item.transmission.completionBasis === "SHOPLING_SUBMIT",
         itemId: item.id,
         token: requested.token,
         fingerprint: requested.fingerprint,
@@ -800,16 +825,19 @@ importScripts("background-v044.js", "monthly-price-dom.js");
       if (history[payload.batchId]) return history[payload.batchId];
       if (current?.state === "RUNNING") throw new Error("MONTHLY_PRICE_EXTENSION_BUSY");
       const items = await canonicalBatch(payload);
+      const submitOnly = items[0].submitOnly;
+      if (items.some(item => item.submitOnly !== submitOnly)) throw new Error("MONTHLY_PRICE_BATCH_MIXED_SCOPE");
       if (payload.newClaim !== true) throw new Error("MONTHLY_PRICE_BATCH_HISTORY_MISSING");
       const tabs = await chrome.tabs.query(shoplingTabFilter);
       const source = tabs.find((tab) => /shopling\.co\.kr\//.test(tab.url || "") && !/(?:goods_mallMdfy_trsmt|prodShopInfo|\/login\.phtml)/i.test(tab.url || ""));
       const sourceUrl = source?.url || SHOPLING_SOURCE_URL;
       if (current?.monthlyToken || current?.monthlyBatchId) await remember(current);
       const state = {
-        version: "0.5.21",
+        version: "0.5.22",
         runId: `monthly-batch-${payload.batchId}`,
         monthlyBatchId: payload.batchId,
         monthlyItems: items,
+        monthlySubmitOnly: submitOnly,
         state: "RUNNING",
         testMode: false,
         fingerprint: payload.batchId,
@@ -824,19 +852,22 @@ importScripts("background-v044.js", "monthly-price-dom.js");
         startedAt: Date.now(),
         updatedAt: Date.now(),
       };
-      for (const batch of buildBatches(items)) {
+      const batchesFor = (rows) => submitOnly
+        ? rows.map((item, index) => ({ id: item.itemId, index: index + 1, goodsKeys: [item.goodsKey] }))
+        : buildBatches(rows);
+      for (const batch of batchesFor(items)) {
         const scoped = { ...batch, monthlyModes: ["PRICE", "OPTION"], monthlyAttempt: 1 };
         state.batches.push(scoped); addJobs(state, scoped);
       }
       const soldOut = items.filter((item) => item.needsSellingStatus);
-      for (const batch of buildBatches(soldOut)) {
-        const selling = { ...batch, monthlyModes: ["STATUS_SELLING"] };
+      for (const batch of batchesFor(soldOut)) {
+        const selling = { ...batch, id: `selling-${batch.id}`, monthlyModes: ["STATUS_SELLING"] };
         state.batches.push(selling); addJobs(state, selling);
         const rollback = { ...batch, id: `rollback-${batch.id}`, monthlyModes: ["STATUS_SOLD_OUT"], monthlyFailureRollback: true };
         state.batches.push(rollback); addJobs(state, rollback);
       }
       const normalRestore = items.filter((item) => item.restoreSoldOut);
-      for (const batch of buildBatches(normalRestore)) {
+      for (const batch of batchesFor(normalRestore)) {
         const restore = { ...batch, id: `restore-${batch.id}`, monthlyModes: ["STATUS_SOLD_OUT"] };
         state.batches.push(restore); addJobs(state, restore);
       }
@@ -847,6 +878,12 @@ importScripts("background-v044.js", "monthly-price-dom.js");
   async function batchStatus(payload) {
     await globalThis.commerceOsWakeA21MonthlyResult?.();
     const current = await loadState();
+    const unacknowledged = current?.monthlyBatchId === payload.batchId && current.monthlySubmitOnly &&
+      current.jobs.find(job => job.status === "RUNNING" && job.stage === "SUBMIT_CLICKED" && Date.now() - job.submitStartedAt >= 30_000);
+    if (unacknowledged) {
+      await monitorResult(unacknowledged.id);
+      return batchReport(await loadState());
+    }
     if (current?.monthlyBatchId === payload.batchId) { await remember(current); return batchReport(current); }
     return (await chrome.storage.local.get(BATCH_HISTORY))[BATCH_HISTORY]?.[payload.batchId] || { batchId: payload.batchId, state: "MISSING", items: [] };
   }
@@ -867,7 +904,8 @@ importScripts("background-v044.js", "monthly-price-dom.js");
       const sourceUrl = source?.url || SHOPLING_SOURCE_URL;
       if (current?.monthlyToken) await remember(current);
       const batches = buildBatches([{ goodsKey: item.goodsKey }]);
-      const state = { version: "0.5.21", runId: `monthly-${payload.token}`, monthlyToken: payload.token, monthlyGoodsKey: item.goodsKey,
+      const state = { version: "0.5.22", runId: `monthly-${payload.token}`, monthlyToken: payload.token, monthlyGoodsKey: item.goodsKey,
+        monthlySubmitOnly: item.transmission.completionBasis === "SHOPLING_SUBMIT",
         monthlyNeedsSellingStatus: item.plan.saleStatusTransition?.target === "B",
         monthlyRestoreSoldOut: item.plan.saleStatusTransition?.restoreAfterTransmission === true,
         state: "RUNNING", testMode: false, fingerprint: payload.fingerprint, goodsKeyCount: 1, fullGoodsKeyCount: 1,
@@ -892,7 +930,7 @@ importScripts("background-v044.js", "monthly-price-dom.js");
     void (async () => {
       try {
         const payload = message.payload || {};
-        if (message.type === "MONTHLY_PRICE_PING") return sendResponse({ ok: true, version: "0.5.21" });
+        if (message.type === "MONTHLY_PRICE_PING") return sendResponse({ ok: true, version: "0.5.22" });
         if (message.type === "MONTHLY_PRICE_LOGIN_OPEN" || message.type === "MONTHLY_PRICE_LOGIN_STATUS") {
           return sendResponse({ ok: true, loginState: await loginWindow(sender, message.type === "MONTHLY_PRICE_LOGIN_OPEN", payload.expired === true) });
         }

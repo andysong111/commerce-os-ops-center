@@ -167,10 +167,15 @@ export async function monthlyPriceItemAction(payload: Record<string, unknown>) {
       // issuing a narrowly scoped market transmission capability.
       const observed = monthlyValidateObservation(payload.observation, item.goods_key);
       const live = await readMonthlyLiveProduct(item.goods_key);
+      const draftId = run.source_snapshot.draftId;
+      if (draftId) {
+        await assertReceivedOptionsTransmitted(draftId, item.candidate.options.map(option => option.barcode));
+        if (monthlyLiveProduct(item.candidate, live).saleStatus !== "B") throw new Error("MONTHLY_PRICE_ONSALE_REQUIRED");
+      }
       monthlyValidateObservation(payload.observation, item.goods_key);
       verifyMonthlyPricePlan(item.plan, item.candidate, live, observed);
       const batchId = payload.batchId === undefined || payload.batchId === null || payload.batchId === "" ? undefined : validId(payload.batchId);
-      item.transmission = { token: randomUUID(), fingerprint: item.plan.fingerprint, claimedAt: new Date().toISOString(), ...(batchId ? { batchId } : {}) };
+      item.transmission = { token: randomUUID(), fingerprint: item.plan.fingerprint, claimedAt: new Date().toISOString(), ...(batchId ? { batchId } : {}), ...(draftId ? { completionBasis: "SHOPLING_SUBMIT" as const } : {}) };
       item.state = "RESENDING";
       await auditMonthlyPrice(item, "MARKET_TRANSMISSION_INTENT", item.transmission);
       return { ...response(item), duplicate: false };
@@ -178,6 +183,15 @@ export async function monthlyPriceItemAction(payload: Record<string, unknown>) {
       const report = monthlyRecord(payload.report);
       if (item.state === "TRANSMITTED") return response(item);
       if (item.state !== "RESENDING" || !item.plan || !item.transmission || report.token !== item.transmission.token || report.fingerprint !== item.transmission.fingerprint || report.goodsKey !== item.goods_key) throw new Error("MONTHLY_PRICE_TRANSMISSION_SCOPE_INVALID");
+      const receiptBased = item.transmission.completionBasis === "SHOPLING_SUBMIT";
+      if (receiptBased && report.state === "SUCCEEDED") {
+        const receipts = Array.isArray(report.submitReceipts) ? report.submitReceipts.map(monthlyRecord) : [];
+        if (receipts.length !== 2 || item.transmission.batchId && report.batchId !== item.transmission.batchId ||
+          !["PRICE", "OPTION"].every(mode => receipts.some(r => r.mode === mode && r.goodsKey === item.goods_key &&
+            Number.isSafeInteger(r.popupTabId) && Number(r.popupTabId) > 0 && Number.isSafeInteger(r.frameId) && Number(r.frameId) >= 0 &&
+            r.submitInvoked === true && r.footerConfirmed === true)) ||
+          receipts[0].popupTabId === receipts[1].popupTabId) throw new Error("MONTHLY_PRICE_SUBMIT_RECEIPT_REQUIRED");
+      }
       if (report.relistRequired === true || report.state === "RELIST_REQUIRED") {
         if (item.plan.saleStatusTransition && report.saleStatusRolledBack === true) {
           const restored = await ensureMonthlyShoplingSaleStatus(item.goods_key, item.plan.saleStatusTransition.before);
@@ -210,9 +224,9 @@ export async function monthlyPriceItemAction(payload: Record<string, unknown>) {
           });
         }
         item.state = "TRANSMITTED";
-        item.transmission = { ...item.transmission, finishedAt: new Date().toISOString(), result: "RESULT_WINDOW_FINISHED_MARKET_CONFIRMATION_PENDING" };
+        item.transmission = { ...item.transmission, finishedAt: new Date().toISOString(), result: receiptBased ? "SHOPLING_PRICE_OPTION_SUBMITTED" : "RESULT_WINDOW_FINISHED_MARKET_CONFIRMATION_PENDING" };
         item.error_code = null;
-        await auditMonthlyPrice(item, "TRANSMISSION_WINDOW_FINISHED", { ...item.transmission, marketVerified: false });
+        await auditMonthlyPrice(item, "TRANSMISSION_WINDOW_FINISHED", { ...item.transmission, marketVerified: false, ...(receiptBased ? { submitReceipts: report.submitReceipts } : {}) });
       } else if (
         ["PARTIAL_FAILURE", "STOPPED", "MISSING"].includes(String(report.state)) ||
         (

@@ -195,6 +195,10 @@ importScripts("background-v041.js");
     const title = String(tab.title || "");
     const known = [job?.resultTabId, job?.popupTabId].includes(tab.id)
       || [job?.workerTabId, job?.popupTabId].includes(tab.openerTabId);
+    if (job?.monthlySubmitOnly) {
+      return tab.id === job.popupTabId || tab.openerTabId === job.popupTabId ||
+        createdTabsV044.some(row => row.tabId === tab.id && row.openerTabId === job.popupTabId && row.createdAt >= job.createdAt);
+    }
     if (known) return true;
     const created = createdTabsV044.find((row) => row.tabId === tab.id && row.createdAt >= Number(job?.createdAt || 0) - 5000);
     if (created && [job?.workerTabId, job?.popupTabId].includes(created.openerTabId)) return true;
@@ -301,6 +305,7 @@ importScripts("background-v041.js");
 
     const startedAt = Date.now();
     let stableSince = 0;
+    let stableTabId = null;
 
     while (Date.now() - startedAt < WAIT_LIMIT_MS) {
       const state = await loadStateV044();
@@ -338,7 +343,8 @@ importScripts("background-v041.js");
         continue;
       }
 
-      if (!stableSince) stableSince = Date.now();
+      if (!stableSince || stableTabId !== probe.tabId) stableSince = Date.now();
+      stableTabId = probe.tabId;
       const stableMs = Date.now() - stableSince;
       const source = probe.expectedInRuntime ? "frame DOM" : "Accessibility";
       job.message = `${job.mode === "PRICE" ? "판매가" : "옵션"} 최종완료 확정 중 · ${source} 완료 footer + document complete · ${Math.min(stableMs, STABLE_MS)}/${STABLE_MS}ms v${VERSION}`;
@@ -352,7 +358,7 @@ importScripts("background-v041.js");
             failureCount: probe.failureCount,
             outcomeSummaryFound: probe.outcomeSummaryFound === true,
             resultRows: probe.resultRows || [],
-            evidenceSource: source,
+            evidenceSource: source, footerConfirmed: true, resultTabId: probe.tabId,
           });
           if (handled) return;
         }

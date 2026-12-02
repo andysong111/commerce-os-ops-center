@@ -158,6 +158,70 @@ function batchWorker(count=450) {
   return {send,payload,batchId,items,log,context,get current(){return current;}};
 }
 
+test('purchase receipt sends one product at a time and a market rejection after Shopling submit never queues a retry',async()=>{
+  const w = batchWorker(2);
+  for (const item of w.items) item.transmission.completionBasis = 'SHOPLING_SUBMIT';
+  await w.send('MONTHLY_PRICE_BATCH_START');
+  for (const [index, item] of w.items.entries()) {
+    for (const [phase, mode] of ['PRICE','OPTION'].entries()) {
+      const running = w.current.jobs.filter(job => job.status === 'RUNNING');
+      assert.equal(running.length,1);
+      const [job] = running;
+      assert.deepEqual(Array.from(job.goodsKeys),[item.goodsKey]);
+      assert.equal(job.mode,mode);
+      job.popupTabId = 100 + index*2 + phase;
+      job.popupFrameId = 0;
+      job.stage = 'RESULT_WAIT';
+      job.submitReceipt = { mode, goodsKey: item.goodsKey, popupTabId: job.popupTabId, frameId: 0, submitInvoked: true };
+      const handled = await w.context.commerceOsMonthlyHandleDefinitiveResult(job.id, { footerConfirmed: true, resultTabId: job.popupTabId, failureCount: 1, resultRows: [item.goodsKey + ' 해당 상품이 쇼핑몰에서 검색되지 않습니다. 실패'] });
+      assert.equal(handled,false);
+      assert.equal(job.submitReceipt.footerConfirmed,true);
+      job.status = 'SUCCEEDED'; // base completeJob after the verified footer
+      await w.context.pump();
+    }
+  }
+  const {report} = await w.send('MONTHLY_PRICE_BATCH_STATUS', { batchId: w.batchId });
+  assert.equal(report.state,'SUCCEEDED');
+  assert.ok(report.items.every(row => row.submitReceipts.length === 2 && !row.relistRequired));
+  assert.equal(w.current.jobs.length,4);
+  await w.send('MONTHLY_PRICE_BATCH_START');
+  assert.equal(w.log.filter(line => line.startsWith('launch:')).length,4);
+});
+test('the native submit permit and acknowledgment belong to one popup and frame, including simultaneous clicks', async () => {
+  const key = 'commerceOsShoplingA21PriceOptionResendV020';
+  const job = { id:'purchase-price-1', goodsKeys:[goodsKey], mode:'PRICE', monthlySubmitOnly:true, status:'RUNNING',
+    stage:'POPUP_CONFIG', selectedRowCount:2, popupTabId:13, popupFrameId:0 };
+  let storage = { [key]:{ state:'RUNNING', jobs:[job] } }, listener;
+  const noop = { addListener(){} };
+  const context = { URL, setTimeout(){}, chrome:{ tabs:{ onUpdated:noop }, runtime:{ onInstalled:noop, onMessage:{addListener(fn){listener=fn;}} },
+    storage:{local:{get:async()=>structuredClone(storage),set:async update=>{storage=structuredClone(update);}}} } };
+  vm.createContext(context);
+  vm.runInContext(file('background-v020.js'),context);
+  const sender={tab:{id:13},frameId:0,url:'https://kt.shopling.co.kr/prodlinkage/goods_mallMdfy_trsmt.phtml'};
+  const send=(stage,source=sender,extra={})=>new Promise(resolve=>listener({type:'A21_STAGE',jobId:job.id,stage,submitMode:'PRICE',payloadCount:2,...extra},source,resolve));
+  assert.equal((await send('SUBMIT_CLICKED',{...sender,frameId:1})).ok,false);
+  assert.equal((await send('SUBMIT_CLICKED',{...sender,tab:{id:99}})).ok,false);
+  const permits=await Promise.all([send('SUBMIT_CLICKED'),send('SUBMIT_CLICKED')]);
+  assert.equal(permits.filter(row=>row.ok).length,1);
+  assert.equal((await send('SUBMIT_CLICKED')).ok,false);
+  assert.equal((await send('RESULT_WAIT')).ok,false);
+  assert.equal((await send('RESULT_WAIT',sender,{submitInvoked:true})).ok,true);
+  assert.equal(storage[key].jobs[0].submitReceipt.goodsKey,goodsKey);
+  assert.equal(storage[key].jobs[0].submitReceipt.popupTabId,13);
+});
+test('monthly purchase result without original submit or completed footer cannot advance',async()=>{
+  const w = batchWorker(1);
+  w.items[0].transmission.completionBasis = 'SHOPLING_SUBMIT';
+  const failures=[];
+  w.context.failJob=async (id,code)=>failures.push([id,code]);
+  await w.send('MONTHLY_PRICE_BATCH_START');
+  const job=w.current.jobs[0];
+  for (const footerConfirmed of [false,true]) {
+    assert.equal(await w.context.commerceOsMonthlyHandleDefinitiveResult(job.id, { footerConfirmed, resultTabId: 23, successCount: 1 }),true);
+  }
+  assert.equal(failures.length,2);
+  assert.equal(w.current.jobs[1].status,'QUEUED');
+});
 test('v0.5.15 batch mode chunks GOODSKEY by 200, opens same-phase windows in parallel, and gates OPTION until every PRICE batch succeeds',async()=>{
   const w=batchWorker(450);
   const started=await w.send('MONTHLY_PRICE_BATCH_START');
