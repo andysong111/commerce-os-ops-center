@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { MONTHLY_PRICE_BRIDGE, MONTHLY_PRICE_POLICY, MONTHLY_PRICE_EXTENSION_VERSION } from "@/lib/monthlyPriceContract";
+import { MONTHLY_PRICE_POLICY, MONTHLY_PRICE_EXTENSION_VERSION } from "@/lib/monthlyPriceContract";
 import type { MonthlyPriceCandidate, MonthlyPricePlan } from "@/lib/monthlyPriceCore";
+import { monthlyPriceBridge, type BridgeReply } from "@/lib/monthlyPriceBridge";
+import { acquireShoplingTurn, ShoplingWriteResponseError, type ShoplingTurn } from "@/lib/shoplingCardTurn";
 import { receiptPriceCoverage } from "@/lib/receiptPriceCoverage";
 import type { ReceiptOnSaleRow } from "@/lib/receiptOnSaleCore";
 import { readInboundOnSale, reviewInboundOnSale, runInboundReceiptOnSaleSync } from "@/lib/inboundReceiptOnSaleSync";
@@ -12,7 +14,6 @@ import { INTERNAL_PRICE_GROUP_MALLS } from "@/lib/internalChinaPriceGroupPolicy"
 type Transmission = { token: string; fingerprint: string; claimedAt: string; batchId?: string; result?: string; completionBasis?: "SHOPLING_SUBMIT" };
 type Item = { id: string; goodsKey: string; state: string; candidate: MonthlyPriceCandidate; plan: MonthlyPricePlan | null; writeIndex: number; errorCode: string | null; transmission: Transmission | null };
 type Snapshot = { run: { id: string; month: string; policy: string; warnings: string[] } | null; items: Item[] };
-type BridgeReply = { ok: boolean; error?: string; version?: string; observation?: unknown; report?: Record<string, unknown>; loginState?: "READY" | "WAITING" | "CLOSED" };
 const endpoint = "/api/china-order-manager/monthly-price";
 const mallNames = new Map(Object.values(INTERNAL_PRICE_GROUP_MALLS).flat().map(mall => [mall.mallKey, mall.mallName]));
 function deferredMarketResult(item: Item) {
@@ -46,24 +47,10 @@ function collectFailureCodes(report: Record<string, unknown>) {
   const values = [report, ...rows].flatMap((row) => Array.isArray(row.failureCodes) ? row.failureCodes : []);
   return [...new Set(values.map(String).filter((code) => /^[A-Z][A-Z0-9_:-]{2,80}$/.test(code)))];
 }
-export function monthlyPriceBridge(command: string, payload: Record<string, unknown> = {}, timeoutMs = 40000): Promise<BridgeReply> {
-  const requestId = crypto.randomUUID();
-  return new Promise((resolve, reject) => {
-    const cleanup = () => { window.removeEventListener("message", receive); window.clearTimeout(timer); };
-    const receive = (event: MessageEvent) => {
-      if (event.source !== window || event.origin !== location.origin || event.data?.channel !== MONTHLY_PRICE_BRIDGE || event.data.direction !== "response" || event.data.requestId !== requestId) return;
-      cleanup();
-      const response = event.data.response as BridgeReply;
-      if (!response?.ok) reject(new Error(response?.error || "MONTHLY_PRICE_EXTENSION_FAILED")); else resolve(response);
-    };
-    const timer = window.setTimeout(() => { cleanup(); reject(new Error("MONTHLY_PRICE_EXTENSION_NOT_CONNECTED")); }, timeoutMs);
-    window.addEventListener("message", receive);
-    window.postMessage({ channel: MONTHLY_PRICE_BRIDGE, direction: "request", requestId, command, payload }, location.origin);
-  });
-}
 async function postMonthlyPrice(payload: Record<string, unknown>) {
   const result = await fetch(endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...payload, policy: MONTHLY_PRICE_POLICY }), signal: AbortSignal.timeout(65000), cache: "no-store" });
   const data = await result.json();
+  if (!data.ok && typeof data.code === "string" && data.code.startsWith("MONTHLY_PRICE_")) throw new ShoplingWriteResponseError(data.code);
   if (!result.ok || !data.ok) throw new Error(data.code || "MONTHLY_PRICE_REQUEST_FAILED");
   return data;
 }
@@ -156,7 +143,10 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
       if (active()) throw new Error("MONTHLY_PRICE_LOGIN_WAIT_TIMEOUT");
       return false;
     }
+    let turn: ShoplingTurn | undefined;
     try {
+      turn = await acquireShoplingTurn("preview", "preview:" + (draftId || month), "예상 가격 조회", setProgress, active);
+      if (!active()) return;
       await bridgeReady();
       if (!active() || !await waitForLogin() || !active()) return;
       setProgress("입고 원장·실제 원가·현재 판매가를 읽어 예상 변경안을 계산합니다. 아직 가격은 변경하지 않습니다.");
@@ -178,7 +168,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
         let item = initial;
         setProgress(`예상가 계산 · ${item.candidate.productName} · ${item.goodsKey}`);
         try {
-          const read = () => monthlyPriceBridge("READ", { goodsKey: item.goodsKey });
+          const read = () => turn!.price("READ", { goodsKey: item.goodsKey });
           let reply: BridgeReply;
           try { reply = await read(); } catch (cause) {
             if (!(cause instanceof Error) || cause.message !== "MONTHLY_PRICE_SHOPLING_LOGIN_REQUIRED") throw cause;
@@ -212,6 +202,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
     } catch (cause) {
       if (generation.current === current) setError(cause instanceof Error ? cause.message : "MONTHLY_PRICE_FAILED");
     } finally {
+      await turn?.close().catch(() => setProgress("샵플링 대기열 종료 기록을 다시 확인합니다."));
       if (generation.current === current) { running.current = false; setBusy(false); }
     }
   }
@@ -220,10 +211,13 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
     running.current = true; setBusy(true); setError(""); setProgress("");
     const current = generation.current;
     const active = () => running.current && generation.current === current;
+    let turn: ShoplingTurn | undefined;
     try {
+      turn = await acquireShoplingTurn("price", "price:" + (draftId || month), "가격·옵션 전송", setProgress, active);
+      if (!active()) return;
       await bridgeReady();
       if (!active()) return;
-      let data = batch?.data ?? (resumeExistingRun && snapshot.run
+      let data = (turn.waited && batch?.data.run ? await refreshRun(batch.data.run.id) : batch?.data) ?? (resumeExistingRun && snapshot.run
         ? await api({ action: "resumePreflight", month, runId: snapshot.run.id }) as Snapshot
         : await refreshRun(snapshot.run?.id));
       if (resumeExistingRun && generation.current === current) setSnapshot(data);
@@ -253,9 +247,10 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
         if (!active()) break;
         let item = initial;
         const step = async (action: string, extra: Record<string, unknown> = {}, read = true) => {
-          const observation = read ? (await monthlyPriceBridge("READ", { goodsKey: item.goodsKey })).observation : undefined;
+          const observation = read ? (await turn!.price("READ", { goodsKey: item.goodsKey })).observation : undefined;
           if (!active()) return { ...item, duplicate: undefined as boolean | undefined };
-          const result = await api({ action, itemId: item.id, runId, observation, ...extra });
+          const execute = () => api({ action, itemId: item.id, runId, observation, ...extra });
+          const result = action === "write" ? await turn!.write(execute) : await execute();
           item = updateFromApi(result, item);
           return { ...item, duplicate: result.item?.duplicate as boolean | undefined };
         };
@@ -347,7 +342,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
       const runBatch = async (batchId: string, batchItems: Item[], startNew: boolean) => {
         const pending = new Map(batchItems.map(item => [item.id, item]));
         let reply = startNew
-          ? await monthlyPriceBridge("BATCH_START", {
+          ? await turn!.price("BATCH_START", {
               month,
               runId,
               batchId,
@@ -359,7 +354,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
                 goodsKey: item.goodsKey,
               })),
             }, 65000)
-          : await monthlyPriceBridge("BATCH_STATUS", { batchId }, 10000);
+          : await turn!.price("BATCH_STATUS", { batchId }, 10000);
 
         for (let polls = 0; active() && polls < 1200; polls += 1) {
           const report = reply.report;
@@ -389,7 +384,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
           setProgress(draftId ? `샵플링 송신 완료 ${total - pending.size}/${total}상품 · ${phaseText} 단계` : `마켓 일괄전송 ${total}개 · ${phaseText} 단계 · 작업창 ${activeWindows}개 병렬 · 판매가 전체 완료 후 옵션 진행`);
           await new Promise((resolve) => setTimeout(resolve, 2000));
           if (!active()) return;
-          reply = await monthlyPriceBridge("BATCH_STATUS", { batchId }, 10000);
+          reply = await turn!.price("BATCH_STATUS", { batchId }, 10000);
         }
         throw new Error("MONTHLY_PRICE_BATCH_STATUS_TIMEOUT");
       };
@@ -413,7 +408,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
         if (!active() || !item.transmission) break;
         const transmission = item.transmission;
         try {
-          let reply = await monthlyPriceBridge("START", {
+          let reply = await turn!.price("START", {
             month, runId, itemId: item.id, token: transmission.token,
             fingerprint: transmission.fingerprint, newClaim: false,
           });
@@ -427,7 +422,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
             }
             await new Promise((resolve) => setTimeout(resolve, 2000));
             if (!active()) break;
-            reply = await monthlyPriceBridge("STATUS", {
+            reply = await turn!.price("STATUS", {
               token: transmission.token, fingerprint: transmission.fingerprint, goodsKey: item.goodsKey,
             });
           }
@@ -462,6 +457,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
       if (generation.current === current) setError(cause instanceof Error ? cause.message : "MONTHLY_PRICE_FAILED");
       if (batch) throw cause;
     } finally {
+      await turn?.close().catch(() => setProgress("샵플링 대기열 종료 기록을 다시 확인합니다."));
       if (generation.current === current) { running.current = false; setBusy(false); }
     }
   }
@@ -553,7 +549,10 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
     running.current = true; setBusy(true); setError(""); setProgress("");
     const current = generation.current;
     const active = () => running.current && generation.current === current;
+    let turn: ShoplingTurn | undefined;
     try {
+      turn = await acquireShoplingTurn("price", "price:" + (draftId || month), "가격 송신 재확인", setProgress, active);
+      if (!active()) return;
       await bridgeReady();
       if (!active()) return;
       let data = await refreshRun(snapshot.run?.id);
@@ -591,7 +590,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
             if (!originalBatchId) continue;
             setProgress(`송신 기록 확인 ${index + 1}/${targets.length} · ${initial.candidate.productName}`);
             if (!batchReports.has(originalBatchId)) {
-              const { report } = await monthlyPriceBridge("BATCH_STATUS", { batchId: originalBatchId }, 10000);
+              const { report } = await turn!.price("BATCH_STATUS", { batchId: originalBatchId }, 10000);
               const rows = report?.batchId === originalBatchId && report.state === "PARTIAL_FAILURE" && Array.isArray(report.items) ? report.items : [];
               batchReports.set(originalBatchId, rows);
             }
@@ -604,7 +603,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
             }
             continue;
           }
-          const observation = (await monthlyPriceBridge("MARKET_READ", { goodsKey: initial.goodsKey }, 65000)).observation;
+          const observation = (await turn!.price("MARKET_READ", { goodsKey: initial.goodsKey }, 65000)).observation;
           if (!active()) break;
           const result = await api({
             action: "reviewLegacyTransmission",
@@ -625,7 +624,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
 
       if (active() && retryItems.length) {
         setProgress(`실제 미반영 ${retryItems.length}개 GOODSKEY만 재전송 · 200 → 20 → 개별 3단계 안전 재시도`);
-        let reply = await monthlyPriceBridge("BATCH_START", {
+        let reply = await turn!.price("BATCH_START", {
           month,
           runId,
           batchId,
@@ -684,7 +683,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
           setProgress(`미반영 ${retryItems.length}개 재전송 · ${phaseText} 단계 · 작업창 ${activeWindows}개 · 재시도 작업 ${retryingCount}개`);
           await new Promise((resolve) => setTimeout(resolve, 2000));
           if (!active()) return;
-          reply = await monthlyPriceBridge("BATCH_STATUS", { batchId }, 10000);
+          reply = await turn!.price("BATCH_STATUS", { batchId }, 10000);
         }
       }
 
@@ -698,6 +697,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
     } catch (cause) {
       if (generation.current === current) setError(cause instanceof Error ? cause.message : "MONTHLY_PRICE_FAILED");
     } finally {
+      await turn?.close().catch(() => setProgress("샵플링 대기열 종료 기록을 다시 확인합니다."));
       if (generation.current === current) { running.current = false; setBusy(false); }
     }
   }

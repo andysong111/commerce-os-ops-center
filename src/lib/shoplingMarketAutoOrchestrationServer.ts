@@ -1,3 +1,4 @@
+import { updateCardQueue } from "./shoplingCardQueueStore";
 import type { ReceiptSeoBudget } from "./receiptSeoPortfolio";
 import { createHash, randomBytes } from "node:crypto";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
@@ -983,6 +984,12 @@ export async function reconnectMarketAutoOrchestration(
   };
 }
 
+// Browser cards may not create or release this server-owned type or ID through the public endpoint.
+function marketCardTurn(orchestrationId: string, action: "take" | "leave") {
+  const id = "market:" + orchestrationId;
+  return updateCardQueue({ id, key: id, secret: id, label: "SEO 마켓 전송", kind: "market", action });
+}
+
 export async function pollMarketAutoAgent(token: string, agentId: string) {
   const found = await readByToken(token);
   if (!found.row) throw new Error("market_auto_token_not_found");
@@ -990,6 +997,7 @@ export async function pollMarketAutoAgent(token: string, agentId: string) {
   const orchestrationId = text(row.id);
   const state = text(row.state);
   if (TERMINAL_STATES.has(state)) {
+    await marketCardTurn(orchestrationId, "leave");
     return { terminal: true, ready: false, state, orchestrationId, result: record(row.result) };
   }
   const ownerId = text(row.owner_id);
@@ -1032,6 +1040,10 @@ export async function pollMarketAutoAgent(token: string, agentId: string) {
     };
   }
 
+  const turn = await marketCardTurn(orchestrationId, "take");
+  if (turn.state !== "active") {
+    return { ready: false, terminal: false, busy: true, state, orchestrationId, queuePosition: turn.position };
+  }
   const summary = await computeMarketSummary(found.supabase, ownerId, seoRows);
   const completed = await completeIfTerminal(
     found.supabase,
@@ -1048,6 +1060,7 @@ export async function pollMarketAutoAgent(token: string, agentId: string) {
         ...completed,
       };
     }
+    await marketCardTurn(orchestrationId, "leave");
     return { ready: false, orchestrationId, ...completed };
   }
   if (!successfulJobIds.length) {
@@ -1057,6 +1070,7 @@ export async function pollMarketAutoAgent(token: string, agentId: string) {
       error_message: "마켓전송 가능한 Shopling 업로드 성공 건이 없습니다.",
       result: { ...record(row.result), ...summary },
     });
+    await marketCardTurn(orchestrationId, "leave");
     return { terminal: true, ready: false, state: "exception", orchestrationId, result: summary };
   }
 
@@ -1146,6 +1160,7 @@ export async function reportMarketAutoAgent(
     currentResult,
   );
   if (completed) {
+    if (completed.terminal) await marketCardTurn(text(row.id), "leave");
     return { orchestrationId: text(row.id), ...completed };
   }
   await patchOrchestration(found.supabase, text(row.id), {

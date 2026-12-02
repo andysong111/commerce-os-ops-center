@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { INVENTORY_QUEUE_PATH, inventoryStockReadClient, startInventoryPolling } from "@/lib/inventoryStockConnection";
 import { planShoplingStockLaunch, supportsAllDateStockSync, supportsStockParentFinalization } from "@/lib/shoplingStockLaunchPlan";
 import { requireShoplingAuthenticatedSession } from "@/lib/shoplingStockSessionPreflight";
+import { acquireShoplingTurn } from "@/lib/shoplingCardTurn";
 import { waitForShoplingStockIdle } from "@/lib/shoplingStockReadyBarrier";
 import { selectExactShoplingStockQueueJob, type ShoplingStockQueueSelection } from "@/lib/shoplingStockQueueSelection";
 
@@ -256,52 +257,68 @@ export function StockSyncOperationalQueuePanel({ initialPayload }: { initialPayl
         : "운영 재고상태 큐 처리 완료 · 현재 실행 가능한 Shopling 품절·판매중 대기건이 없습니다."));
       return;
     }
-    setNotice("Shopling 확장의 다음 작업 가능 상태를 확인하고 있습니다.");
-    await waitForShoplingStockIdle();
-    const plan = planShoplingStockLaunch(launchable, extensionVersionRef.current);
-    const batchId = randomId("stock-sync-ops-batch");
-    // Keep the operational queue on the same proven boundary as direct input:
-    // exactly one B-code per extension START, including same-model options.
-    const assignedJobs = plan.jobs.slice(0, 1);
-    const prepared = assignedJobs.map((job, index) => ({
-      ...operationalJob(job, batchId, index + 1),
-    }));
-    await requireShoplingAuthenticatedSession();
-    if (!continueAfterBatch.current || generation !== runGeneration.current) return;
-    jobsById.current.clear(); prepared.forEach((job) => jobsById.current.set(job.jobId, job));
-    setRunningBarcodes(prepared.map((job) => job.barcode));
-    setPhase(plan.mode === "PARALLEL" ? "STARTING_2_LANE" : "STARTING_SINGLE");
-    const startRecordPromises = new Map<string, Promise<void>>();
-    for (const job of prepared) {
-      const startRecord = recordSync(job, "STARTED",
-        job.manualStatusOnly
-          ? `운영 큐 시작 · 재고수량 미확정 수동 Shopling ${statusLabel(job.desiredStatus)} 1건 반영`
-          : `운영 큐 시작 · 현재 정확재고 ${job.exactInventoryQuantity}개 기준 Shopling ${statusLabel(job.desiredStatus)} 1건 반영`,
-        { operationalQueue: true, operationalBatchId: batchId, operationalLane: 1, maxConcurrentLanes: 1, strictSingleBcodeDispatch: true, desiredSince: job.desiredSince, manualStatusOnly: job.manualStatusOnly === true });
-      startRecordPromises.set(job.jobId, startRecord);
-      await startRecord;
-    }
-    activeBatch.current = {
-      mode: plan.mode,
-      batchId,
-      jobs: prepared,
-      startedJobIds: new Set(prepared.map((job) => job.jobId)),
-      startRecordPromises,
-      terminalJobIds: new Set<string>(),
-      dispatchedAt: Date.now(),
-    };
-    if (plan.mode === "PARALLEL") {
-      window.postMessage({ type: PARALLEL_START, batchId, jobs: prepared }, window.location.origin);
-      setNotice(`${prepared[0].barcode} + ${prepared[1].barcode} 운영 큐 2-Lane 시작 · 품절 우선순위로 최대 2건을 겹쳐 처리합니다.`);
-    } else {
-      window.postMessage({
-        type: SINGLE_START,
-        job: prepared[0],
-      }, window.location.origin);
-      setNotice(plan.compatibilitySerial
-        ? `${prepared[0].barcode} · Shopling 동시작업 충돌을 막기 위해 B코드를 1건씩 순차 전송합니다.`
-        : `${prepared[0].barcode} 운영 큐 1건을 단독 실행합니다.`);
-    }
+    const target = launchable[0];
+    const active = () => continueAfterBatch.current && generation === runGeneration.current;
+    const turn = await acquireShoplingTurn("stock", target.jobId, target.barcode + " " + statusLabel(target.desiredStatus), setNotice, active);
+    try {
+      if (turn.waited) {
+        const fresh = selectExactShoplingStockQueueJob((await loadQueue()).jobs, target);
+        if (Boolean(fresh.stockBatchPlan) !== savedPlanIds.current.has(target.jobId) ||
+          (fresh.stockBatchPlan && fresh.stockBatchPlan !== target.stockBatchPlan) ||
+          fresh.retransmissionRequestId !== target.retransmissionRequestId) {
+          throw new Error("대기 중 해당 B코드의 전송 지시가 변경되었습니다.");
+        }
+      }
+      setNotice("Shopling 확장의 다음 작업 가능 상태를 확인하고 있습니다.");
+      await waitForShoplingStockIdle();
+      const plan = planShoplingStockLaunch(launchable, extensionVersionRef.current);
+      const batchId = randomId("stock-sync-ops-batch");
+      // Keep the operational queue on the same proven boundary as direct input:
+      // exactly one B-code per extension START, including same-model options.
+      const assignedJobs = plan.jobs.slice(0, 1);
+      const prepared = assignedJobs.map((job, index) => ({
+        ...operationalJob(job, batchId, index + 1),
+      }));
+      await requireShoplingAuthenticatedSession();
+      await turn.begin();
+      if (!continueAfterBatch.current || generation !== runGeneration.current) return;
+      jobsById.current.clear(); prepared.forEach((job) => jobsById.current.set(job.jobId, job));
+      setRunningBarcodes(prepared.map((job) => job.barcode));
+      setPhase(plan.mode === "PARALLEL" ? "STARTING_2_LANE" : "STARTING_SINGLE");
+      const startRecordPromises = new Map<string, Promise<void>>();
+      for (const job of prepared) {
+        const startRecord = recordSync(job, "STARTED",
+          job.manualStatusOnly
+            ? `운영 큐 시작 · 재고수량 미확정 수동 Shopling ${statusLabel(job.desiredStatus)} 1건 반영`
+            : `운영 큐 시작 · 현재 정확재고 ${job.exactInventoryQuantity}개 기준 Shopling ${statusLabel(job.desiredStatus)} 1건 반영`,
+          { operationalQueue: true, operationalBatchId: batchId, operationalLane: 1, maxConcurrentLanes: 1, strictSingleBcodeDispatch: true, desiredSince: job.desiredSince, manualStatusOnly: job.manualStatusOnly === true });
+        startRecordPromises.set(job.jobId, startRecord);
+        await startRecord;
+      }
+      activeBatch.current = {
+        mode: plan.mode,
+        batchId,
+        jobs: prepared,
+        startedJobIds: new Set(prepared.map((job) => job.jobId)),
+        startRecordPromises,
+        terminalJobIds: new Set<string>(),
+        dispatchedAt: Date.now(),
+      };
+      if (generation !== runGeneration.current || !continueAfterBatch.current) return;
+      turn.observeStock(prepared[0]);
+      if (plan.mode === "PARALLEL") {
+        window.postMessage({ type: PARALLEL_START, batchId, jobs: prepared }, window.location.origin);
+        setNotice(`${prepared[0].barcode} + ${prepared[1].barcode} 운영 큐 2-Lane 시작 · 품절 우선순위로 최대 2건을 겹쳐 처리합니다.`);
+      } else {
+        window.postMessage({
+          type: SINGLE_START,
+          job: prepared[0],
+        }, window.location.origin);
+        setNotice(plan.compatibilitySerial
+          ? `${prepared[0].barcode} · Shopling 동시작업 충돌을 막기 위해 B코드를 1건씩 순차 전송합니다.`
+          : `${prepared[0].barcode} 운영 큐 1건을 단독 실행합니다.`);
+      }
+    } finally { await turn.close(); }
   }, [blockedRows.length, loadQueue, localExceptions.length, recordSync]);
 
   useEffect(() => {
@@ -317,6 +334,7 @@ export function StockSyncOperationalQueuePanel({ initialPayload }: { initialPayl
     document.addEventListener("visibilitychange", wake);
     window.addEventListener("online", wake);
     return () => {
+      continueAfterBatch.current = false; runGeneration.current++;
       polling.stop(); details?.removeEventListener("toggle", wake);
       document.removeEventListener("visibilitychange", wake); window.removeEventListener("online", wake);
     };

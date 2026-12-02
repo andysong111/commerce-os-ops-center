@@ -13,6 +13,7 @@ import {
   supportsStockParentFinalization,
 } from "@/lib/shoplingStockLaunchPlan";
 import { requireShoplingAuthenticatedSession } from "@/lib/shoplingStockSessionPreflight";
+import { acquireShoplingTurn, type ShoplingTurn } from "@/lib/shoplingCardTurn";
 import { waitForShoplingStockIdle } from "@/lib/shoplingStockReadyBarrier";
 import { isSafeShoplingStockRetry, MAX_SHOPLING_STOCK_ATTEMPTS } from "@/lib/shoplingStockRetryPolicy.mjs";
 import {
@@ -660,142 +661,149 @@ function InventoryStockoutGenericPanel() {
     }
 
     launchingNext.current = true;
+    const selected = plan.jobs[0];
+    const active = () => mounted.current && directQueue.current[0]?.jobId === selected.jobId;
+    let turn: ShoplingTurn | undefined;
     try {
-      setSyncNotice(
-        `${plan.jobs[0].barcode} · Shopling 다음 작업 가능 상태를 확인하고 있습니다.`,
-      );
-      await waitForShoplingStockIdle();
-    } catch (error) {
-      launchingNext.current = false;
-      setSyncing(false);
-      stopDirectRunProgress();
-      setSyncNotice(
-        `${
+      try {
+        turn = await acquireShoplingTurn("stock", selected.jobId, selected.barcode + (selected.desiredStatus === "ON_SALE" ? " 판매중" : " 품절"), setSyncNotice, active);
+        setSyncNotice(
+          `${plan.jobs[0].barcode} · Shopling 다음 작업 가능 상태를 확인하고 있습니다.`,
+        );
+        await waitForShoplingStockIdle();
+      } catch (error) {
+        launchingNext.current = false;
+        setSyncing(false);
+        stopDirectRunProgress();
+        setSyncNotice(
+          `${
+            error instanceof Error
+              ? error.message
+              : "Shopling 다음 작업 가능 상태를 확인하지 못했습니다."
+          } · 남은 B코드는 전송하지 않고 운영 큐에 그대로 남겼습니다.`,
+        );
+        window.dispatchEvent(new Event(REFRESH_EVENT));
+        return;
+      }
+
+      try {
+        if (!mounted.current) return;
+        await requireShoplingAuthenticatedSession();
+        await turn.begin();
+        if (turn.waited || selected.retransmissionRequestId?.startsWith("unified-command:picking-")) {
+          const response = await fetch("/api/inventory-stock-control/sync?mode=execute", {cache:"no-store"});
+          const queue = await response.json();
+          if (!response.ok || !queue.ok || !Array.isArray(queue.jobs)) throw new Error("운영 큐에서 현재 품절 지시를 확인하지 못했습니다.");
+          const latest = selectExactShoplingStockQueueJob<DirectInventoryJob>(queue.jobs,selected);
+          if (latest.stockBatchPlan !== selected.stockBatchPlan || latest.retransmissionRequestId !== selected.retransmissionRequestId)
+            throw new Error("대기 중 해당 B코드의 전송 지시가 변경되었습니다.");
+        }
+      } catch (error) {
+        launchingNext.current = false;
+        setSyncing(false);
+        stopDirectRunProgress();
+        setSyncNotice(
           error instanceof Error
             ? error.message
-            : "Shopling 다음 작업 가능 상태를 확인하지 못했습니다."
-        } · 남은 B코드는 전송하지 않고 운영 큐에 그대로 남겼습니다.`,
-      );
-      window.dispatchEvent(new Event(REFRESH_EVENT));
-      return;
-    }
+            : "Shopling 로그인 상태를 확인하지 못해 전송을 시작하지 않았습니다.",
+        );
+        window.dispatchEvent(new Event(REFRESH_EVENT));
+        return;
+      }
 
-    try {
       if (!mounted.current) return;
-      await requireShoplingAuthenticatedSession();
-      const selected = plan.jobs[0];
-      if (selected.retransmissionRequestId?.startsWith("unified-command:picking-")) {
-        const response = await fetch("/api/inventory-stock-control/sync?mode=execute", {cache:"no-store"});
-        const queue = await response.json();
-        if (!response.ok || !queue.ok || !Array.isArray(queue.jobs)) throw new Error("운영 큐에서 현재 품절 지시를 확인하지 못했습니다.");
-        const latest = selectExactShoplingStockQueueJob<DirectInventoryJob>(queue.jobs,selected);
-        if (latest.stockBatchPlan !== selected.stockBatchPlan || latest.retransmissionRequestId !== selected.retransmissionRequestId)
-          throw new Error("피킹 이후 해당 B코드의 품절 지시가 변경되었습니다.");
-      }
-    } catch (error) {
+      const batchId = randomId("stockout-direct-batch");
+      // A proven one-B-code run is the only safe transport boundary. Even when
+      // several option B-codes share a model number, never merge them back into
+      // one extension START. The next B-code is assigned only after this job has
+      // a terminal receipt and the extension explicitly reports idle.
+      const assignedJobs = plan.jobs.slice(0, 1);
+      const prepared = assignedJobs.map((job, index) => ({
+        ...job,
+        operationalQueue: true as const,
+        parallelBatchId: batchId,
+        parallelLane: index + 1,
+        ignoreWindowClose: true as const,
+      }));
+      const dispatchIds = new Map(prepared.map((job) => [job.jobId, randomId(job.jobId)]));
+
+      const batch: ActiveBatch = {
+        mode: plan.mode,
+        batchId,
+        jobs: prepared,
+        dispatchIds,
+        dispatchedAt: 0,
+        startedJobIds: new Set<string>(),
+        startRecordPromises: new Map<string, Promise<void>>(),
+        retainedJobIds: new Set<string>(),
+        terminalJobIds: new Set<string>(),
+      };
+      activeBatch.current = batch;
       launchingNext.current = false;
-      setSyncing(false);
-      stopDirectRunProgress();
       setSyncNotice(
-        error instanceof Error
-          ? error.message
-          : "Shopling 로그인 상태를 확인하지 못해 전송을 시작하지 않았습니다.",
+        plan.mode === "PARALLEL"
+          ? `${prepared[0].barcode} + ${prepared[1].barcode} · Shopling 재고상태 2-Lane 전송 시작`
+          : plan.compatibilitySerial
+            ? `${prepared[0].barcode} · Shopling 동시작업 충돌을 막기 위해 B코드를 1건씩 순차 전송합니다.`
+            : `${prepared[0].barcode} · Shopling 재고상태 전송 시작`,
       );
-      window.dispatchEvent(new Event(REFRESH_EVENT));
-      return;
-    }
 
-    if (!mounted.current) return;
-    const batchId = randomId("stockout-direct-batch");
-    // A proven one-B-code run is the only safe transport boundary. Even when
-    // several option B-codes share a model number, never merge them back into
-    // one extension START. The next B-code is assigned only after this job has
-    // a terminal receipt and the extension explicitly reports idle.
-    const assignedJobs = plan.jobs.slice(0, 1);
-    const prepared = assignedJobs.map((job, index) => ({
-      ...job,
-      operationalQueue: true as const,
-      parallelBatchId: batchId,
-      parallelLane: index + 1,
-      ignoreWindowClose: true as const,
-    }));
-    const dispatchIds = new Map(prepared.map((job) => [job.jobId, randomId(job.jobId)]));
+      try {
+        for (const job of prepared) {
+          const attempt = (attemptsByJob.current.get(job.jobId) || 0) + 1;
+          if (attempt > MAX_SHOPLING_STOCK_ATTEMPTS) throw new Error("Shopling 자동 시도 한도에 도달했습니다.");
+          attemptsByJob.current.set(job.jobId, attempt);
+          safeRetryWaiting.current.delete(job.jobId);
+          const startRecord = recordSync(
+            job,
+            "STARTED",
+            `Shopling ${job.desiredStatus === "SOLD_OUT" ? "품절" : "판매중"} 전송 ${attempt}차 시도`,
+            {
+              directOperatorCommand: true,
+              unifiedInventoryBatch: true,
+              operationalBatchId: batchId,
+              operationalLane: 1,
+              maxConcurrentLanes: 1,
+              strictSingleBcodeDispatch: true,
+              desiredSince: job.desiredSince,
+              attempt,
+              dispatchJobId: dispatchIds.get(job.jobId),
+            },
+          );
+          batch.startRecordPromises.set(job.jobId, startRecord);
+          await startRecord;
+          if (!mounted.current || activeBatch.current !== batch) return;
+          batch.startedJobIds.add(job.jobId);
+        }
 
-    const batch: ActiveBatch = {
-      mode: plan.mode,
-      batchId,
-      jobs: prepared,
-      dispatchIds,
-      dispatchedAt: 0,
-      startedJobIds: new Set<string>(),
-      startRecordPromises: new Map<string, Promise<void>>(),
-      retainedJobIds: new Set<string>(),
-      terminalJobIds: new Set<string>(),
-    };
-    activeBatch.current = batch;
-    launchingNext.current = false;
-    setSyncNotice(
-      plan.mode === "PARALLEL"
-        ? `${prepared[0].barcode} + ${prepared[1].barcode} · Shopling 재고상태 2-Lane 전송 시작`
-        : plan.compatibilitySerial
-          ? `${prepared[0].barcode} · Shopling 동시작업 충돌을 막기 위해 B코드를 1건씩 순차 전송합니다.`
-          : `${prepared[0].barcode} · Shopling 재고상태 전송 시작`,
-    );
-
-    try {
-      for (const job of prepared) {
-        const attempt = (attemptsByJob.current.get(job.jobId) || 0) + 1;
-        if (attempt > MAX_SHOPLING_STOCK_ATTEMPTS) throw new Error("Shopling 자동 시도 한도에 도달했습니다.");
-        attemptsByJob.current.set(job.jobId, attempt);
-        safeRetryWaiting.current.delete(job.jobId);
-        const startRecord = recordSync(
-          job,
-          "STARTED",
-          `Shopling ${job.desiredStatus === "SOLD_OUT" ? "품절" : "판매중"} 전송 ${attempt}차 시도`,
-          {
-            directOperatorCommand: true,
-            unifiedInventoryBatch: true,
-            operationalBatchId: batchId,
-            operationalLane: 1,
-            maxConcurrentLanes: 1,
-            strictSingleBcodeDispatch: true,
-            desiredSince: job.desiredSince,
-            attempt,
-            dispatchJobId: dispatchIds.get(job.jobId),
-          },
+        const dispatchedJobs = prepared.map((job) => ({ ...job, jobId: dispatchIds.get(job.jobId)! }));
+        batch.dispatchedAt = Date.now();
+        turn.observeStock(dispatchedJobs[0]);
+        if (plan.mode === "PARALLEL") {
+          window.postMessage(
+            { type: PARALLEL_START, batchId, jobs: dispatchedJobs },
+            window.location.origin,
+          );
+        } else {
+          window.postMessage(
+            {
+              type: SINGLE_START,
+              job: dispatchedJobs[0],
+            },
+            window.location.origin,
+          );
+        }
+      } catch (error) {
+        activeBatch.current = null;
+        directQueue.current = [];
+        setSyncing(false);
+        stopDirectRunProgress();
+        setSyncNotice(
+          `${error instanceof Error ? error.message : "Shopling 즉시 전송 시작 실패"} · 입력 내용은 저장되어 있으므로 일반 운영 큐에서 다시 처리할 수 있습니다.`,
         );
-        batch.startRecordPromises.set(job.jobId, startRecord);
-        await startRecord;
-        if (!mounted.current || activeBatch.current !== batch) return;
-        batch.startedJobIds.add(job.jobId);
+        window.dispatchEvent(new Event(REFRESH_EVENT));
       }
-
-      const dispatchedJobs = prepared.map((job) => ({ ...job, jobId: dispatchIds.get(job.jobId)! }));
-      batch.dispatchedAt = Date.now();
-      if (plan.mode === "PARALLEL") {
-        window.postMessage(
-          { type: PARALLEL_START, batchId, jobs: dispatchedJobs },
-          window.location.origin,
-        );
-      } else {
-        window.postMessage(
-          {
-            type: SINGLE_START,
-            job: dispatchedJobs[0],
-          },
-          window.location.origin,
-        );
-      }
-    } catch (error) {
-      activeBatch.current = null;
-      directQueue.current = [];
-      setSyncing(false);
-      stopDirectRunProgress();
-      setSyncNotice(
-        `${error instanceof Error ? error.message : "Shopling 즉시 전송 시작 실패"} · 입력 내용은 저장되어 있으므로 일반 운영 큐에서 다시 처리할 수 있습니다.`,
-      );
-      window.dispatchEvent(new Event(REFRESH_EVENT));
-    }
+    } finally { await turn?.close(); }
   }, [publishDirectRunProgress, recordSync, rememberDirectJobs, stopDirectRunProgress, upsertDirectRunResultDetail]);
 
   useEffect(() => {

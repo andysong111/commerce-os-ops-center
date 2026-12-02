@@ -208,3 +208,7 @@ At minimum record:
 - any owner decision still required
 
 The goal is that a new Codex session can start from repository context and continue without a separate ChatGPT reconstruction.
+
+### 샵플링 카드 동시 전송
+
+재고 직접 입력·피킹 품절, 운영 재전송, 입고 판매중, 월 가격·옵션 전송과 SEO 마켓전송은 같은 서버 대기열을 사용한다. 실행 순서는 `shoplingCardQueue`의 FIFO와 원장 버전 비교로 정한다. 재고는 B코드 하나씩 원래 실행 ID·옵션 상태·종료 영수증과 확장 유휴 상태를 확인한다. 탭을 닫아도 이미 시작한 건의 전송권을 시간 경과만으로 해제하지 않는다. 두 브라우저 프로필·세 카드·탭 종료·다른 작업 영수증을 함께 검증하는 명령은 `node scripts/shopling-card-queue-browser-check.mjs`이다.

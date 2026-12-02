@@ -1,3 +1,4 @@
+import { cardQueueFixture, serveCardQueue } from "./fixtures/shopling-card-queue.mjs";
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
@@ -15,7 +16,9 @@ function Workspace() {
 }
 createRoot(document.querySelector('main')).render(<Workspace/>);
 `,resolveDir:root,loader:'tsx'},bundle:true,write:false,platform:'browser',format:'iife',jsx:'automatic',alias:{'@':path.join(root,'src')}});
-const server = createServer((req,res) => {
+const updateQueue = cardQueueFixture();
+const server = createServer(async (req,res) => {
+  if (req.url === "/api/shopling-card-queue") return serveCardQueue(req,res,updateQueue);
   if (req.url === '/ui.js') { res.setHeader('content-type','application/javascript');res.end(bundle.outputFiles[0].text); }
   else { res.setHeader('content-type','text/html; charset=utf-8');res.end('<!doctype html><meta charset="utf-8"><main></main><script src="/ui.js"></script>'); }
 });
@@ -89,6 +92,8 @@ async function verifyAfterFailure(browser, scenario) {
   const rows = codes.map(barcode => ({ barcode, quantity: 30, jobId: 'receipt-onsale:test:' + barcode,
     state: 'PENDING', canStart: true, message: '판매중 전송 대기' }));
   const claims = [], finishes = [];
+  const scenarioQueue = cardQueueFixture();
+  await page.route("**/api/shopling-card-queue", route => route.fulfill({json:scenarioQueue(route.request().postDataJSON())}));
   await page.route('**/api/china-order-manager/receipt-on-sale*', async route => {
     const request = route.request();
     const input = request.method() === 'POST' ? request.postDataJSON() : {};

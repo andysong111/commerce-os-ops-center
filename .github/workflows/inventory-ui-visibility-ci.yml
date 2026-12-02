@@ -65,8 +65,7 @@ jobs:
           INVENTORY_UI_BASE_URL: http://127.0.0.1:3210
       - name: Check repeat B-code commands after success or failure, full input coverage and phased receipts
         run: |
-          cp scripts/shopling-stock-batch-browser-check.mjs /tmp/inventory-ui-tools/batch-browser-check.mjs
-          node /tmp/inventory-ui-tools/batch-browser-check.mjs
+          node --experimental-strip-types scripts/shopling-stock-batch-browser-check.mjs
       - name: Rollback extension worker must return the explicit idle receipt
         run: |
           cp scripts/shopling-idle-live-channel-check.mjs /tmp/inventory-ui-tools/idle-channel-check.mjs
