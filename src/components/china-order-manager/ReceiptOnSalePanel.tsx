@@ -30,8 +30,12 @@ export function ReceiptOnSalePanel({ draftId, rows, setRows }: {
     }
   }, [draftId, setRows]);
   useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && !running.current) void refresh();
+    };
     const timer = window.setTimeout(refresh, 0);
-    return () => window.clearTimeout(timer);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { window.clearTimeout(timer); document.removeEventListener("visibilitychange", onVisible); };
   }, [refresh]);
   useEffect(() => {
     if (!rows || busy) return;
@@ -47,12 +51,14 @@ export function ReceiptOnSalePanel({ draftId, rows, setRows }: {
   }
   async function run() {
     if (running.current) return;
-    running.current = true; setBusy(true);
+    running.current = true; setBusy(true); generation.current++;
+    const signal = controller.current?.signal;
     try {
-      const result = await runInboundReceiptOnSaleSync(draftId, setNotice, undefined, controller.current?.signal);
-      setRows(result.rows); setNotice(result.message);
-    } catch (e) { setNotice(e instanceof Error ? e.message : "전송 확인 필요"); }
-    finally { await refresh(); running.current = false; setBusy(false); window.dispatchEvent(new Event("commerce-receipt-step-changed")); }
+      const result = await runInboundReceiptOnSaleSync(draftId, message => { if (!signal?.aborted) setNotice(message); }, undefined, signal, setRows);
+      if (!signal?.aborted) { setRows(result.rows); setNotice(result.message); }
+    } catch (e) {
+      if (!signal?.aborted) { await refresh(); setNotice(e instanceof Error ? e.message : "전송 확인 필요"); }
+    } finally { running.current = false; setBusy(false); window.dispatchEvent(new Event("commerce-receipt-step-changed")); }
   }
   async function review() {
     if (running.current || !rows) return;
