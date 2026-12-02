@@ -161,7 +161,7 @@ test("HF74 captures one result-tab baseline per grouped batch before dispatch", 
 
 test("HF74 clicks the single red Shopling list action through the MAIN-world bridge", async () => {
   const base = await readFile(
-    "public/shopling-a21-price-option-resend/content-a21.js",
+    "public/shopling-stock-state-sync/fixtures/a21-list-base.js",
     "utf8",
   );
   const source = patchHf74CanonicalListSource(base);
@@ -263,7 +263,7 @@ test("HF74 clicks the single red Shopling list action through the MAIN-world bri
 
 test("HF74 refuses an ambiguous red Shopling list action before requesting a MAIN-world click", async () => {
   const base = await readFile(
-    "public/shopling-a21-price-option-resend/content-a21.js",
+    "public/shopling-stock-state-sync/fixtures/a21-list-base.js",
     "utf8",
   );
   const source = patchHf74CanonicalListSource(base);
