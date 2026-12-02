@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { BcodeComparisonChart, skuLabel } from "./BcodeComparisonChart";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   analyticsSchema,
@@ -9,15 +10,16 @@ import {
   claimLabels,
   emptyMetrics,
   periodMonths,
-  sumMetrics,
   type AnalyticsMonth,
   type Metrics,
 } from "@/lib/bcodeSalesClaims";
 import {
   comparisonSkus,
+  comparisonPeriods,
   comparisonValue,
   identityColumns,
   metricColumns,
+  minimumSalesKrw,
   nextComparisonSort,
   sortedComparisonRows,
   type ComparisonSku,
@@ -149,39 +151,17 @@ function Trend({ points, claims }: { points: Point[]; claims?: boolean }) {
   );
 }
 
-function buildPoints(reports: AnalyticsMonth[], bcode: string) {
-  return reports.flatMap((report) => {
-    const daily = reports.length === 1;
-    const count = daily ? Number(report.through.slice(-2)) : 1;
-    const points = Array.from({ length: count }, (_, i) => ({
-      label: daily
-        ? report.month + "-" + String(i + 1).padStart(2, "0")
-        : report.month,
-      metrics: emptyMetrics(),
-      noRecords: !report.quality.ordersRead && !report.quality.claimsRead,
-    }));
-    for (const day of report.days)
-      if (day.bcode === bcode)
-        sumMetrics(
-          points[daily ? Number(day.day.slice(-2)) - 1 : 0].metrics,
-          day,
-        );
-    return points;
-  });
-}
-function skuLabel(sku: ComparisonSku) {
-  return sku.label
-    ? [sku.label.modelName, sku.label.optionName].join(" · ")
-    : "기준정보 미확인";
-}
 function SkuDetail({
   sku,
-  reports,
+  periods,
 }: {
   sku: ComparisonSku;
-  reports: AnalyticsMonth[];
+  periods: ReturnType<typeof comparisonPeriods>;
 }) {
-  const points = buildPoints(reports, sku.bcode);
+  const points = periods.map((period) => ({
+    ...period,
+    metrics: sku.periods.get(period.label) ?? emptyMetrics(),
+  }));
   const m = sku.metrics;
   return (
     <section className={panel} aria-label="선택한 B코드 분석">
@@ -269,7 +249,13 @@ function SkuDetail({
   );
 }
 
-function Results({ reports }: { reports: AnalyticsMonth[] }) {
+function Results({
+  reports,
+  minimumKrw,
+}: {
+  reports: AnalyticsMonth[];
+  minimumKrw: number | null;
+}) {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<ComparisonSort>({
     key: "grossKrw",
@@ -278,9 +264,13 @@ function Results({ reports }: { reports: AnalyticsMonth[] }) {
   const [choice, setChoice] = useState("");
   const [limit, setLimit] = useState(15);
   const skus = useMemo(() => comparisonSkus(reports), [reports]);
+  const periods = useMemo(() => comparisonPeriods(reports), [reports]);
   const rows = useMemo(
-    () => sortedComparisonRows(skus, query, sort),
-    [skus, query, sort],
+    () =>
+      minimumKrw === null
+        ? []
+        : sortedComparisonRows(skus, query, sort, minimumKrw),
+    [skus, query, sort, minimumKrw],
   );
   const unresolved = skus.filter((row) => !row.label).length;
   const masterAsOf = reports
@@ -382,15 +372,24 @@ function Results({ reports }: { reports: AnalyticsMonth[] }) {
           }}
         />
       </div>
-      {selected ? (
-        <SkuDetail sku={selected} reports={reports} />
-      ) : (
-        <p className={panel}>
-          {query
-            ? "검색 결과가 없습니다."
-            : "이 기간에 B코드와 연결된 기록이 없습니다."}
-        </p>
-      )}
+      <BcodeComparisonChart
+        rows={rows}
+        total={skus.length}
+        periods={periods}
+        daily={reports.length === 1}
+        selected={selected?.bcode}
+        onSelect={setChoice}
+        emptyText={
+          minimumKrw === null
+            ? "월매출 하한을 확인해 주세요."
+            : !skus.length
+              ? "이 기간에 B코드와 연결된 기록이 없습니다."
+              : query
+                ? "검색 결과가 없습니다."
+                : "월매출 기준을 충족한 B코드가 없습니다."
+        }
+      />
+      {selected && <SkuDetail sku={selected} periods={periods} />}
       {!!rows.length && (
         <section className={panel}>
           <h2 className="mb-3 font-bold">
@@ -484,6 +483,8 @@ function Results({ reports }: { reports: AnalyticsMonth[] }) {
 export function SalesClaimsPanel({ today }: { today: string }) {
   const [last, setLast] = useState(today.slice(0, 7));
   const [length, setLength] = useState(1);
+  const [minimumInput, setMinimumInput] = useState("");
+  const minimumKrw = minimumSalesKrw(minimumInput);
   const [retry, setRetry] = useState(0);
   const [load, setLoad] = useState<Load>({ key: "" });
   const saved = useRef(
@@ -589,9 +590,43 @@ export function SalesClaimsPanel({ today }: { today: string }) {
         >
           다시 조회
         </button>
+        <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 border-t border-slate-100 pt-3">
+          <label className="flex items-center gap-2 text-sm font-semibold">
+            월매출 하한
+            <input
+              type="text"
+              inputMode="decimal"
+              placeholder="0"
+              aria-label="월매출 하한 (만원)"
+              aria-invalid={minimumKrw === null}
+              aria-describedby="bcode-minimum-help"
+              className={control + " w-24 text-right tabular-nums"}
+              value={minimumInput}
+              onChange={(e) => setMinimumInput(e.target.value)}
+            />
+            <span className="font-normal">만원 이상</span>
+          </label>
+          <span
+            id="bcode-minimum-help"
+            className={
+              minimumKrw === null
+                ? "text-xs text-rose-700"
+                : "text-xs text-slate-600"
+            }
+          >
+            {minimumKrw === null
+              ? "0 이상의 금액을 원 단위까지 입력하세요."
+              : (minimumKrw
+                  ? fmt.format(minimumKrw) + "원 이상 · "
+                  : "0 또는 빈칸은 전체 · ") +
+                (length === 1
+                  ? "선택한 달의 주문매출 기준"
+                  : "선택 기간 중 한 달이라도 기준을 충족한 상품")}
+          </span>
+        </div>
       </div>
       {state?.reports ? (
-        <Results reports={state.reports} />
+        <Results reports={state.reports} minimumKrw={minimumKrw} />
       ) : state?.error ? (
         <div role="alert" className={panel + " text-rose-800"}>
           {state.error}{" "}

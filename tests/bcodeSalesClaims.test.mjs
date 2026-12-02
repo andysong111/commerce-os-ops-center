@@ -103,6 +103,77 @@ test("all comparison columns toggle both directions, sort numerically across all
     }
   }
 });
+test("portfolio includes every SKU reaching the monthly floor, not the period sum or the first table page", () => {
+  const fact = (bcode, day, grossKrw, returns = 0) => ({
+    ...core.emptyMetrics(),
+    bcode,
+    day,
+    grossKrw,
+    returns,
+  });
+  const month = (value, through, days) => ({
+    month: value,
+    through,
+    days,
+    products: {},
+    quality: { ordersRead: days.length, claimsRead: 0 },
+  });
+  const codes = Array.from({ length: 20 }, (_, i) => "BCA1-" + (i + 1));
+  const oct = month("2026-10", "2026-10-31", [
+    ...codes.map((code) => fact(code, "2026-10-01", 60000)),
+    fact(codes[19], "2026-10-02", 40000),
+  ]);
+  const nov = month("2026-11", "2026-11-30", [
+    ...codes.map((code) => fact(code, "2026-11-01", 60000)),
+    fact("BCA2-1", "2026-11-01", 0, 3),
+  ]);
+  const dec = month("2026-12", "2026-12-03", []);
+  const reports = [oct, nov, dec];
+  const all = compare.comparisonSkus(reports);
+  const sort = { key: "grossKrw", direction: "descending" };
+  const list = (min) => compare.sortedComparisonRows(all, "", sort, min);
+  assert.equal(list(0).length, 21);
+  assert.equal(list(0).at(-1).metrics.returns, 3);
+  assert.equal(list(100000).length, 1);
+  const [qualifies] = list(100000);
+  assert.equal(qualifies.bcode, codes[19]);
+  assert.equal(qualifies.metrics.grossKrw, 160000);
+  assert.equal(qualifies.periods.get("2026-10").grossKrw, 100000);
+  assert.equal(list(100001).length, 0);
+  assert.equal(compare.comparisonPeriods(reports)[2].noRecords, true);
+  assert.equal(compare.comparisonPeriods([dec]).length, 3);
+  const daily = compare
+    .comparisonSkus([oct])
+    .find((row) => row.bcode === codes[19]);
+  assert.equal(daily.periods.get("2026-10-02").grossKrw, 40000);
+  assert.equal(daily.peakMonthlyGrossKrw, 100000);
+});
+
+test("monthly floor accepts exact won precision in ten-thousand won units", () => {
+  for (const [input, expected] of [
+    ["", 0],
+    ["0", 0],
+    ["30", 300000],
+    [".5", 5000],
+    ["1,000.0001", 10000001],
+    ["0.0001", 1],
+    ["12.3", 123000],
+  ]) {
+    assert.equal(compare.minimumSalesKrw(input), expected);
+  }
+  for (const invalid of [
+    "-5",
+    "NaN",
+    "10만원",
+    "1e2",
+    "0.00001",
+    "1,00",
+    "999999999999999999",
+  ]) {
+    assert.equal(compare.minimumSalesKrw(invalid), null);
+  }
+});
+
 const xml = load("src/lib/shopling/shoplingReadClient.ts", {
   "@/lib/shopling/simpleXml": load("src/lib/shopling/simpleXml.ts"),
   "@/lib/shopling/shoplingTlsTransport": {},
