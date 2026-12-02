@@ -101,7 +101,7 @@ export async function monthlyPriceItemAction(payload: Record<string, unknown>) {
       const allowDecrease = Boolean(run.source_snapshot.draftId) && item.candidate.pricingBasis === "RECEIVED_COST" && item.plan.pricingBasis === "RECEIVED_COST";
       if (!write) { item.state = "VERIFY_PENDING"; return response(item); }
       if (run.source_snapshot.draftId) {
-        await assertReceivedOptionsTransmitted(run.source_snapshot.draftId, item.candidate.options.map(o => o.barcode));
+        await assertReceivedOptionsTransmitted(run.source_snapshot.draftId, item.candidate.options.map(o => o.barcode), payload.manualReceipt === true ? item.goods_key : undefined);
       }
       let dispatched = false;
       try {
@@ -136,7 +136,7 @@ export async function monthlyPriceItemAction(payload: Record<string, unknown>) {
           await saveMonthlyPriceItem(item);
           await auditMonthlyPrice(item, "WRITE_INTENT", { writeIndex: item.write_index, fingerprint: item.plan.fingerprint, write });
           dispatched = true;
-          await writeMonthlyShoplingPrice(item.goods_key, write, allowDecrease);
+          await writeMonthlyShoplingPrice(item.goods_key, write, allowDecrease, Boolean(run.source_snapshot.draftId && payload.manualReceipt === true));
           await auditMonthlyPrice(item, "WRITE_ACK", { writeIndex: item.write_index });
         }
         item.write_index += 1;

@@ -302,5 +302,8 @@ test('option-only Shopling write is allowed when final option price rises and ba
   const rows=[{...live(3900,0)[0],optionName:'색상:화이트'},{...live(3900,1000)[0],optId:'12',optPtnOptCd:'ABC1-2',optBarcode:'123456789013',optionName:'색상:블랙'}];
   const plan=core.buildMonthlyPricePlan(c,rows,observation(99999)),w=plan.writes[0];
   assert.equal(w.target.sellPrice,w.before.sellPrice);assert.ok(w.options.some(x=>x.targetAmount!==x.beforeAmount));
+  const manual=shop.buildMonthlyPriceWriteXml(goodsKey,w,{loginId:"TEST",companyId:"TEST",authKey:"TEST"},true,true);
+  assert.match(manual,/<optList>/); assert.match(manual,/<optAmt>/);
+  assert.doesNotMatch(manual,/optBarcode|optPtnOptCd|org_price|list_price|optQty|optStatus/);
   const xml=shop.buildMonthlyPriceWriteXml(goodsKey,w,{loginId:'TEST',companyId:'TEST',authKey:'TEST'});assert.match(xml,/<optAmt><!\[CDATA\[0,2600\]\]><\/optAmt>/);
 });

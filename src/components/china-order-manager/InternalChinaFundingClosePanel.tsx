@@ -83,7 +83,7 @@ export function InternalChinaFundingClosePanel({
   }
 
   return (
-    <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+    <div id="monthly-funding-close" className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">

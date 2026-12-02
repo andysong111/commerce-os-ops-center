@@ -120,6 +120,8 @@ async function readIntake(db: Db, selected?: string, optionCodes?: string[]) {
       if (fingerprint && pricePlans.get(text(audit.item_id)) === fingerprint)
         savedPricePlans.set(text(audit.item_id), fingerprint);
     }
+    const {manualSaleBarcodes} = await import("./receiptManualStore");
+    const manualSales = await manualSaleBarcodes(draftId);
     const events = logs.map((r) => receiptSeoRecord(r.input_snapshot));
     for (const target of targets) {
       const cost = price.run?.source_snapshot.costs.find(c => c.barcode === target.barcode);
@@ -140,7 +142,7 @@ async function readIntake(db: Db, selected?: string, optionCodes?: string[]) {
         priceReady: receiptSeoPriceReady(target, draftId, price, confirmed, savedPricePlans),
         registrationCost: cost && listings.length ? {unitCostKrw: cost.unitCostKrw, listings} : undefined,
         saleReady:
-          receiptOnSaleState(target, undefined, events).state === "ACCEPTED",
+          manualSales.has(target.barcode) || receiptOnSaleState(target, undefined, events).state === "ACCEPTED",
       });
     }
   }

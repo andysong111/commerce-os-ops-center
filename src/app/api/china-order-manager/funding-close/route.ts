@@ -1,3 +1,4 @@
+import { readManualRun } from "@/lib/receiptManualStore";
 import { recordInternalChinaFundingClose } from "@/lib/internalChinaFundingClose";
 import { isSameOriginOpsRequest } from "@/lib/opsLoginBypass";
 
@@ -56,9 +57,9 @@ export async function POST(request: Request) {
   }
 
   try {
-    const result = await recordInternalChinaFundingClose(
-      await request.json().catch(() => ({})),
-    );
+    const input = await request.json();
+    if (!(await readManualRun(input.draftId,input.cycleMonth)).done) throw new Error("발주차시 6단계에서 전송 완료를 먼저 확인하세요.");
+    const result = await recordInternalChinaFundingClose(input);
     const message =
       result.trackingMode === "SIMPLIFIED_NO_WORLDFIRST"
         ? `월 자금 마감을 완료했습니다. WorldFirst 송금액·기말잔고·지갑별 잔액은 현재 운영에서 제외하고, 입고·실제 원가 마감 완료 상태만 기록했습니다.`

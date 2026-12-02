@@ -249,7 +249,7 @@ test("normal receipt panel previews the actual multiplier and downstream cost se
   assert.ok(panel.includes("실제 판매가격은 별도 승인 절차 없이 즉시 변경하지 않습니다"));
   assert.ok(panel.includes("월 가격조정으로 이동"));
   assert.ok(panel.includes("#monthly-price"));
-  assert.ok(page.includes("MonthlyPricePanel"));
+  assert.ok(page.includes("ManualReceiptPanel"));
   assert.ok(page.includes("ready={receiptDone && (voucherDone ? voucherVerified : forwarderDone)}"));
   assert.equal(panel.includes("상품등급"), false);
 });

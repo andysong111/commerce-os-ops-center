@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useMemo, useState, useRef, useEffect } from "react";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   receiptRequestFingerprint,
@@ -10,7 +10,6 @@ import {
 } from "@/domain/china-receipt-request";
 import type { InternalChinaForwarderCostSummary } from "@/lib/internalChinaForwarderCost";
 import { toFreightImageProxyUrl } from "@/lib/freightImageProxy";
-import { runInboundReceiptOnSaleSync } from "@/lib/inboundReceiptOnSaleSync";
 import { worldFirstFeeLabel } from "@/lib/productDecisionEngine/purchaseCostPolicy";
 
 export type InternalChinaReceiptPanelLine = {
@@ -280,8 +279,6 @@ export function InternalChinaReceiptPanel({
   observation: ReceiptObservationSummary | null;
 }) {
   const router = useRouter();
-  const receiptSync = useRef<AbortController | null>(null);
-  useEffect(() => () => receiptSync.current?.abort(), [draftId]);
   const openLines = useMemo(
     () => lines.filter((line) => line.openQuantity > 0),
     [lines],
@@ -522,20 +519,7 @@ export function InternalChinaReceiptPanel({
           setExpanded(true); router.refresh(); return;
         }
       }
-      let onSaleMessage = "";
-      try {
-        receiptSync.current = new AbortController();
-        const onSale = await runInboundReceiptOnSaleSync(
-          draftId, setNotice, selected.map((line) => line.barcode), receiptSync.current.signal,
-        );
-        onSaleMessage = onSale.message;
-      } catch (error) {
-        onSaleMessage = `입고확정은 완료됐습니다. 다만 Shopling 판매중 자동전환 확인 과정은 실패했습니다. 6단계의 판매중 전송 결과를 확인하세요. ${
-          error instanceof Error ? error.message : "재시도 필요"
-        }`;
-      }
-
-      setNotice([receiptMessage, costMessage, onSaleMessage].filter(Boolean).join(" "));
+      setNotice([receiptMessage, costMessage, "6단계에서 판매상태를 저장하고 상품 판매중 송신 후 옵션을 송신하세요."].filter(Boolean).join(" "));
       setExpanded(false);
       router.refresh();
     } catch (error) {

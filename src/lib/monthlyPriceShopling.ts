@@ -39,7 +39,7 @@ export async function ensureMonthlyShoplingSaleStatus(goodsKey: string, target: 
   if (after !== target) throw new Error("MONTHLY_PRICE_STATUS_READBACK_MISMATCH");
   return { before, after, changed: true, rows: afterRows } as const;
 }
-function optionXml(options: MonthlyOptionPriceTarget[], allowDecrease: boolean) {
+function optionXml(options: MonthlyOptionPriceTarget[], allowDecrease: boolean, salePriceOnly: boolean) {
   if (!options.length) return "";
   const titles = [...new Set(options.map((row) => row.optionTitle))];
   const values = options.map((row) => row.optionValue);
@@ -54,9 +54,10 @@ function optionXml(options: MonthlyOptionPriceTarget[], allowDecrease: boolean) 
   const barcodeTag = optionBarcodes.every(Boolean) && new Set(optionBarcodes).size === optionBarcodes.length
     ? `<optBarcode>${cdata(optionBarcodes.join(","))}</optBarcode>`
     : "";
-  return `<options><optList><title>${cdata(titles[0])}</title><value>${cdata(values.join(","))}</value></optList><optAmt>${cdata(options.map((row) => String(row.targetAmount)).join(","))}</optAmt>${barcodeTag}<optPtnOptCd>${cdata(barcodes.join(","))}</optPtnOptCd></options>`;
+  const identityFields = salePriceOnly ? "" : `${barcodeTag}<optPtnOptCd>${cdata(barcodes.join(","))}</optPtnOptCd>`;
+  return `<options><optList><title>${cdata(titles[0])}</title><value>${cdata(values.join(","))}</value></optList><optAmt>${cdata(options.map((row) => String(row.targetAmount)).join(","))}</optAmt>${identityFields}</options>`;
 }
-export function buildMonthlyPriceWriteXml(goodsKey: string, write: MonthlyPriceWrite, auth: { loginId: string; companyId: string; authKey: string }, allowDecrease = false) {
+export function buildMonthlyPriceWriteXml(goodsKey: string, write: MonthlyPriceWrite, auth: { loginId: string; companyId: string; authKey: string }, allowDecrease = false, salePriceOnly = false) {
   if (!/^\d{5,9}$/.test(goodsKey) || (write.mallKey && !/^SMALL_\d{5}$/.test(write.mallKey))) throw new Error("MONTHLY_PRICE_WRITE_SCOPE_INVALID");
   monthlyMoney(write.before.sellPrice, Boolean(write.mallKey));
   monthlyMoney(write.target.sellPrice);
@@ -64,8 +65,8 @@ export function buildMonthlyPriceWriteXml(goodsKey: string, write: MonthlyPriceW
   const optionChanged = (write.options ?? []).some((row) => row.targetAmount !== row.beforeAmount);
   if ((!allowDecrease && write.target.sellPrice < write.before.sellPrice) || (write.target.sellPrice === write.before.sellPrice && !optionChanged) || write.target.purchasePrice !== write.before.purchasePrice || write.target.consumerPrice !== write.before.consumerPrice || (write.mallKey && write.options?.length)) throw new Error("MONTHLY_PRICE_WRITE_POLICY_VIOLATION");
   const tag = write.mallKey ? "apiProdEachMdy" : "apiProdMdy";
-  const options = !write.mallKey && optionChanged ? optionXml(write.options ?? [], allowDecrease) : "";
-  return `<?xml version="1.0" encoding="UTF-8"?><reqst><${tag}><login_id>${cdata(auth.loginId)}</login_id><company_id>${cdata(auth.companyId)}</company_id><api_auth_key>${cdata(auth.authKey)}</api_auth_key><goodsInfo>${write.mallKey ? `<mall_key>${write.mallKey}</mall_key>` : ""}<goods_key>${goodsKey}</goods_key><sale_price>${write.target.sellPrice}</sale_price><org_price>${write.target.purchasePrice}</org_price><list_price>${write.target.consumerPrice}</list_price>${options}</goodsInfo></${tag}></reqst>`;
+  const options = !write.mallKey && optionChanged ? optionXml(write.options ?? [], allowDecrease, salePriceOnly) : "";
+  return `<?xml version="1.0" encoding="UTF-8"?><reqst><${tag}><login_id>${cdata(auth.loginId)}</login_id><company_id>${cdata(auth.companyId)}</company_id><api_auth_key>${cdata(auth.authKey)}</api_auth_key><goodsInfo>${write.mallKey ? `<mall_key>${write.mallKey}</mall_key>` : ""}<goods_key>${goodsKey}</goods_key><sale_price>${write.target.sellPrice}</sale_price>${salePriceOnly ? "" : `<org_price>${write.target.purchasePrice}</org_price><list_price>${write.target.consumerPrice}</list_price>`}${options}</goodsInfo></${tag}></reqst>`;
 }
 export function assertMonthlyWriteAcknowledgement(body: string, goodsKey: string) {
   const parsed = parseSimpleXml(body);
@@ -80,8 +81,8 @@ export function assertMonthlyWriteAcknowledgement(body: string, goodsKey: string
   }
   if (results.length !== 1 || String(results[0].code) !== "000" || (results[0].goods_key && String(results[0].goods_key) !== goodsKey)) throw new Error("MONTHLY_PRICE_WRITE_ACK_UNVERIFIED");
 }
-export async function writeMonthlyShoplingPrice(goodsKey: string, write: MonthlyPriceWrite, allowDecrease = false) {
-  const xml = buildMonthlyPriceWriteXml(goodsKey, write, config(), allowDecrease);
+export async function writeMonthlyShoplingPrice(goodsKey: string, write: MonthlyPriceWrite, allowDecrease = false, salePriceOnly = false) {
+  const xml = buildMonthlyPriceWriteXml(goodsKey, write, config(), allowDecrease, salePriceOnly);
   const result = await postShoplingXml(write.mallKey ? MALL_WRITE_URL : PRODUCT_WRITE_URL, xml, { headers, timeoutMs: 15_000 });
   if (!result.ok) throw new Error("MONTHLY_PRICE_WRITE_UNCERTAIN");
   assertMonthlyWriteAcknowledgement(await result.text(), goodsKey);
