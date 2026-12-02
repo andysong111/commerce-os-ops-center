@@ -307,14 +307,16 @@ try{
     await listPage.evaluate(() => {
       window.events = [];
       HTMLFormElement.prototype.submit = function () { window.events.push({type:'fixture_submit'}); };
+      window.chrome ??= {};
       window.chrome.runtime = {onMessage:{addListener(listener){window.assign = listener;}},sendMessage:async msg => { window.events.push(msg); }};
     });
     await listPage.addScriptTag({path:path.join(root,'public/shopling-a21-price-option-resend/content-a21.js')});
     await listPage.evaluate(() => window.assign({type:'A21_LIST_ASSIGNMENT',jobId:'price-test',mode:'PRICE',goodsKeys:['114992'],stage:'OPENING'}, {}, () => {}));
     await listPage.waitForFunction(() => window.events.some(e => ['fixture_submit','A21_JOB_FAILURE'].includes(e.type)));
-    const result = await listPage.evaluate(() => ({value:document.querySelector('#search').value, selected:document.querySelector('#price')?.value, events:window.events}));
+    const result = await listPage.evaluate(() => ({value:document.querySelector('#search').value, selected:document.querySelector('#price')?.value, checked:document.querySelector('#price')?.checked, events:window.events}));
     assert.equal(result.value, expected ? '114992' : '');
     assert.equal(result.events.filter(e => e.type === 'fixture_submit').length, expected ? 1 : 0);
+    if (control === mallRadio) assert.equal(result.checked,true);
     if (expected) assert.equal(result.selected,'J');
     else assert.ok(result.events.some(e => e.code === 'A21_MALL_PRICE_SOURCE_NOT_FOUND'));
   }
