@@ -7,7 +7,7 @@ const [manifestText, popupRun, popupRunHtml, exactPopup, mainSubmitBridge, statu
   readFile(new URL("manifest.json", root), "utf8"),
   readFile(new URL("popup-run.js", root), "utf8"),
   readFile(new URL("popup-run.html", root), "utf8"),
-  readFile(new URL("content-a21-v024.js", root), "utf8"),
+  readFile(new URL("content-a21-v0522.js", root), "utf8"),
   readFile(new URL("main-a21-v024.js", root), "utf8"),
   readFile(new URL("monthly-status-popup-v053.js", root), "utf8"),
   readFile(new URL("monthly-status-main-v053.js", root), "utf8"),

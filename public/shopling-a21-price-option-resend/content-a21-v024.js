@@ -1,6 +1,4 @@
 (() => {
-  if (globalThis.__commerceOsA21PopupV024Loaded) return;
-  globalThis.__commerceOsA21PopupV024Loaded = true;
   const VERSION = "0.2.4";
   const CLAIM_MESSAGE = "A21_POPUP_CLAIM_V020";
   const TARGET_PATH = "/prodlinkage/goods_mallMdfy_trsmt.phtml";
@@ -222,8 +220,8 @@
     await chrome.runtime.sendMessage({ type: "A21_JOB_FAILURE", jobId, code, message }).catch(() => null);
   }
 
-  async function sendStage(jobId, nextStage, message, fields = {}) {
-    return chrome.runtime.sendMessage({ type: "A21_STAGE", jobId, stage: nextStage, message, ...fields }).catch(() => null);
+  async function sendStage(jobId, nextStage, message) {
+    await chrome.runtime.sendMessage({ type: "A21_STAGE", jobId, stage: nextStage, message }).catch(() => null);
   }
 
   function mainSubmit(mode) {
@@ -282,19 +280,14 @@
       if (!stillValid) return sendFailure(assignment.jobId, "V024_CONFIG_CHANGED", "대기 중 form 상태가 바뀌어 송신 차단");
 
       status("MAIN world Shopling 원본 함수 호출", "warn");
-      const permit = await sendStage(assignment.jobId, "SUBMIT_CLICKED", `${assignment.mode === "PRICE" ? "판매가" : "옵션"} · MAIN world 원본 송신 호출`, {
-        submitMode: assignment.mode, payloadCount: document.getElementsByName("prod_join_chk[]").length,
-      });
-      if (!permit?.ok) return;
+      await sendStage(assignment.jobId, "SUBMIT_CLICKED", `${assignment.mode === "PRICE" ? "판매가" : "옵션"} · MAIN world 원본 송신 호출`);
       const response = await mainSubmit(assignment.mode);
       if (!response?.ok) return sendFailure(assignment.jobId, "V024_MAIN_SUBMIT_FAILED", `MAIN world 송신 실패: ${response?.error || "응답 없음"}`);
       if (assignment.mode === "PRICE" && response.deliveryInfoUnchanged !== true) {
         return sendFailure(assignment.jobId, "V024_DELIVERY_GUARD", "MAIN world에서 배송정보 수정안함 실화면 검증을 통과하지 못했습니다.");
       }
       status(`Shopling 원본 함수 실행 · 확인창 자동처리${response.sawDeliveryNotice ? " · 배송정보 유지" : ""}`, "ok");
-      await sendStage(assignment.jobId, "RESULT_WAIT", "Shopling 수정전송 결과 추적 중 · 송신창 이동/닫힘 허용", {
-        submitMode: response.mode, submitInvoked: response.invoked === true, payloadCount: response.payloadCount,
-      });
+      await sendStage(assignment.jobId, "RESULT_WAIT", "Shopling 수정전송 결과 추적 중 · 송신창 이동/닫힘 허용");
     } finally {
       busy = false;
     }

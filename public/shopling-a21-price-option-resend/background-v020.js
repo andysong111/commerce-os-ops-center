@@ -326,7 +326,7 @@ async function bindPopup(jobId) {
           runId: latest.runId,
           jobId: current.id,
           mode: current.mode,
-        }, current.monthlySubmitOnly ? "content-a21-v024.js" : "content-a21-v020.js");
+        }, current.monthlySubmitOnly ? "content-a21-v0522.js" : "content-a21-v020.js");
       } catch (error) {
         await failJob(current.id, "V020_POPUP_CONTENT", error instanceof Error ? error.message : String(error));
       }
