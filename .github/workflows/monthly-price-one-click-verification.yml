@@ -5,6 +5,9 @@ on:
   pull_request:
     paths:
       - 'src/lib/monthlyPrice*'
+      - 'src/lib/shoplingCard*'
+      - 'src/app/api/shopling-card-queue/**'
+      - '**/shopling-card-queue*'
       - 'src/lib/receiptOnSale*'
       - 'src/lib/receiptSeo*'
       - 'src/lib/seoMarketBrowserBridge.ts'
@@ -55,7 +58,7 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - name: Mandatory monthly price regression tests
-        run: node --experimental-strip-types --test tests/monthly-price*.test.mjs tests/receipt-on-sale.test.mjs tests/shoplingA21PriceOptionResend.test.mjs tests/internalChinaDirectTargetExecution.test.mjs
+        run: node --experimental-strip-types --test tests/shopling-card-queue.test.mjs tests/shoplingStockReadyBarrier.test.mjs tests/monthly-price*.test.mjs tests/receipt-on-sale.test.mjs tests/shoplingA21PriceOptionResend.test.mjs tests/internalChinaDirectTargetExecution.test.mjs
       - name: Type check
         run: npx tsc --noEmit
       - name: Restock SMS subscription, channel references and lost-response regression
@@ -83,6 +86,7 @@ jobs:
           /tmp/monthly-price-browser/node_modules/.bin/playwright install --with-deps chromium
       - name: Actual component browser flow and DOM mapping
         run: |
+          node scripts/shopling-card-queue-browser-check.mjs
           node scripts/monthly-price-browser-check.mjs
           node scripts/receipt-on-sale-browser-check.mjs
           node scripts/receipt-seo-browser-check.mjs

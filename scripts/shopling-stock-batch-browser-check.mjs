@@ -1,5 +1,9 @@
+import { cardQueueFixture } from "./fixtures/shopling-card-queue.mjs";
 import assert from "node:assert/strict";
-import { chromium } from "playwright";
+import { createRequire } from "node:module";
+import path from "node:path";
+const tools = createRequire(path.join(process.env.INVENTORY_BROWSER_TOOLS || "/tmp/inventory-ui-tools", "package.json"));
+const { chromium } = tools("playwright");
 
 const origin = new URL(process.env.INVENTORY_UI_BASE_URL || "http://127.0.0.1:3210").origin;
 const browser = await chromium.launch({
@@ -27,6 +31,7 @@ try {
   for (const complete of [true, false]) {
     const context = await browser.newContext();
     const page = await context.newPage();
+    const updateQueue = cardQueueFixture();
     const events = [];
     const commands = new Set();
     let omitLastJob = false;
@@ -35,6 +40,7 @@ try {
     await page.route("**/*", async route => {
       const req = route.request(), url = new URL(req.url());
       if (url.origin !== origin) return route.abort();
+      if (url.pathname === "/api/shopling-card-queue") return route.fulfill({json:updateQueue(req.postDataJSON())});
       if (url.pathname === "/api/inventory-stock-control/unified-batch" && req.method() === "POST") {
         const command = req.postDataJSON();
         const sale = command.onSaleBarcodes.length > 0;

@@ -84,6 +84,13 @@ test("real BBF8-1 stale lock is polled until the extension explicitly reports id
   assert.ok(pingCount() >= 2);
 });
 
+test("a responsive busy worker keeps its turn beyond the initial silence timeout", async () => {
+  const running = { status: "RUNNING", job: { jobId: "previous", barcode: "BBF8-1" } };
+  const { bridge, pingCount } = fakeBridge([...Array(15).fill(running), null]);
+  await waitForShoplingStockIdle({bridgeWindow:bridge, timeoutMs:100, pollIntervalMs:10, keepWaitingWhileBusy:true});
+  assert.ok(pingCount() >= 16);
+});
+
 test("a lock that never clears fails closed instead of starting the next B-code", async () => {
   const { bridge } = fakeBridge([
     { status: "RUNNING", job: { jobId: "bbf8", barcode: "BBF8-1" } },

@@ -31,14 +31,14 @@ type ShoplingStockBridgeWindow = {
 type WaitForShoplingStockIdleOptions = {
   bridgeWindow?: ShoplingStockBridgeWindow;
   timeoutMs?: number;
+  keepWaitingWhileBusy?: boolean;
   pollIntervalMs?: number;
 };
 
-export async function waitForShoplingStockIdle({
-  bridgeWindow = window,
-  timeoutMs = 8_000,
-  pollIntervalMs = 250,
-}: WaitForShoplingStockIdleOptions = {}) {
+export async function waitForShoplingStockIdle(options: WaitForShoplingStockIdleOptions = {}) {
+  const bridgeWindow: ShoplingStockBridgeWindow = options.bridgeWindow ?? window;
+  const { timeoutMs = 8_000, pollIntervalMs = 250,
+    keepWaitingWhileBusy = options.timeoutMs === undefined } = options;
   await new Promise<void>((resolve, reject) => {
     let settled = false;
     let lastRunningBarcode = "";
@@ -83,6 +83,10 @@ export async function waitForShoplingStockIdle({
 
       if (String(message.active?.status || "").toUpperCase() === "RUNNING") {
         lastRunningBarcode = String(message.active?.job?.barcode || "");
+        if (keepWaitingWhileBusy && message.statusProbeOk === true) {
+          globalThis.clearTimeout(timeoutTimer);
+          timeoutTimer = globalThis.setTimeout(onTimeout, timeoutMs);
+        }
         return;
       }
       if (message.statusProbeOk !== true) {
@@ -100,7 +104,7 @@ export async function waitForShoplingStockIdle({
 
     bridgeWindow.addEventListener("message", onMessage);
     const pollTimer = globalThis.setInterval(ping, pollIntervalMs);
-    const timeoutTimer = globalThis.setTimeout(() => {
+    const onTimeout = () => {
       finish(
         new Error(
           `SHOPLING_STOCK_EXTENSION_NOT_IDLE: ${
@@ -111,7 +115,8 @@ export async function waitForShoplingStockIdle({
           }`,
         ),
       );
-    }, timeoutMs);
+    };
+    let timeoutTimer = globalThis.setTimeout(onTimeout, timeoutMs);
     ping();
   });
 }

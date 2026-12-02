@@ -1,5 +1,6 @@
 "use client";
 import type { ReceiptOnSaleRow } from "./receiptOnSaleCore";
+import { acquireShoplingTurn, type ShoplingTurn } from "./shoplingCardTurn";
 import { waitForShoplingStockIdle } from "./shoplingStockReadyBarrier";
 import { requireShoplingAuthenticatedSession } from "./shoplingStockSessionPreflight";
 import { supportsReceiptPopupRecovery, supportsStockParentFinalization } from "./shoplingStockLaunchPlan";
@@ -51,7 +52,8 @@ export function watchReceiptOnSaleRecovery(draftId: string, rows: ReceiptOnSaleR
   return () => window.removeEventListener("message", listen);
 }
 
-async function dispatch(job: Job, draftId: string) {
+async function dispatch(job: Job, draftId: string, turn: ShoplingTurn) {
+  turn.observeStock(job);
   const started = Date.now();
   const result = await new Promise<NonNullable<ReturnType<typeof resultFrom>>>((resolve) => {
     const done = (value: NonNullable<ReturnType<typeof resultFrom>>) => {
@@ -111,49 +113,52 @@ export async function runInboundReceiptOnSaleSync(draftId: string, progress?: (m
   if (todo.length) {
     progress?.("Shopling 확장 연결과 로그인 상태를 확인하고 있습니다.");
     await requireReceiptBridge(true);
-    await waitForShoplingStockIdle();
-    await requireShoplingAuthenticatedSession();
   }
   let previousFailure = "";
   let workerWasNotReady = false;
   let stopReason = "";
   for (const [index, item] of todo.entries()) {
     if (signal?.aborted) break;
-    if (previousFailure) progress?.(`${previousFailure} 보류 · 다음 상품을 위한 샵플링 작업창을 확인하고 있습니다.`);
-    await waitForShoplingStockIdle();
-    if (previousFailure) {
-      await requireShoplingAuthenticatedSession();
-      previousFailure = "";
-    }
-    if (signal?.aborted) break;
-    progress?.(`판매중 전송 계획 확인 ${index + 1}/${todo.length} · ${item.barcode}`);
-    const claim = await post(draftId, "claim", { jobId: item.jobId });
-    if (!claim.job) {
-      publish(item, { state: "HELD", canStart: false, canRecheck: true, message: claim.message || "상품 연결 확인 필요" });
-      continue;
-    }
-    if (claim.job.jobId !== item.jobId || claim.job.barcode !== item.barcode || !claim.job.stockBatchPlan || claim.job.desiredStatus !== "ON_SALE") throw new Error("전송 계획과 입고 B코드가 일치하지 않습니다.");
-    publish(item, { state: "STARTED", canStart: false, message: "샵플링 원본 전송 접수 대기" });
-    progress?.(`판매중 전송 ${index + 1}/${todo.length} · ${item.barcode} · 샵플링 접수 대기`);
-    const finished = await dispatch(claim.job, draftId);
-    if (finished.outcome === "SUCCEEDED") {
-      workerWasNotReady = false;
-      publish(item, { state: "ACCEPTED", message: finished.message || "Shopling 전송 접수 확인" });
-    } else if (finished.outcome === "FAILED") {
-      // The server has recorded this terminal failure. It blocks overlapping goods
-      // keys on the next claim. Never put this job back into this run's queue.
-      publish(item, { state: "HELD", message: finished.message || "판매중 전송 실패" });
-      previousFailure = item.barcode;
-      const workerNotReady = finished.message === "HF76_FRESH_A21_WORKER_NOT_READY";
-      if (workerWasNotReady && workerNotReady) {
-        stopReason = "다시 확인한 샵플링 전송창도 준비되지 않아 남은 상품은 대기로 두었습니다.";
+    const turn = await acquireShoplingTurn("receipt", item.jobId, item.barcode + " 입고 판매중", progress ?? (() => {}), () => !signal?.aborted);
+    try {
+      if (previousFailure) progress?.(`${previousFailure} 보류 · 다음 상품을 위한 샵플링 작업창을 확인하고 있습니다.`);
+      await waitForShoplingStockIdle();
+      if (previousFailure || index === 0) {
+        await requireShoplingAuthenticatedSession();
+        previousFailure = "";
+      }
+      if (signal?.aborted) break;
+      progress?.(`판매중 전송 계획 확인 ${index + 1}/${todo.length} · ${item.barcode}`);
+      await turn.begin();
+      if (signal?.aborted) break;
+      const claim = await post(draftId, "claim", { jobId: item.jobId });
+      if (!claim.job) {
+        publish(item, { state: "HELD", canStart: false, canRecheck: true, message: claim.message || "상품 연결 확인 필요" });
+        continue;
+      }
+      if (claim.job.jobId !== item.jobId || claim.job.barcode !== item.barcode || !claim.job.stockBatchPlan || claim.job.desiredStatus !== "ON_SALE") throw new Error("전송 계획과 입고 B코드가 일치하지 않습니다.");
+      publish(item, { state: "STARTED", canStart: false, message: "샵플링 원본 전송 접수 대기" });
+      progress?.(`판매중 전송 ${index + 1}/${todo.length} · ${item.barcode} · 샵플링 접수 대기`);
+      const finished = await dispatch(claim.job, draftId, turn);
+      if (finished.outcome === "SUCCEEDED") {
+        workerWasNotReady = false;
+        publish(item, { state: "ACCEPTED", message: finished.message || "Shopling 전송 접수 확인" });
+      } else if (finished.outcome === "FAILED") {
+        // The server has recorded this terminal failure. It blocks overlapping goods
+        // keys on the next claim. Never put this job back into this run's queue.
+        publish(item, { state: "HELD", message: finished.message || "판매중 전송 실패" });
+        previousFailure = item.barcode;
+        const workerNotReady = finished.message === "HF76_FRESH_A21_WORKER_NOT_READY";
+        if (workerWasNotReady && workerNotReady) {
+          stopReason = "다시 확인한 샵플링 전송창도 준비되지 않아 남은 상품은 대기로 두었습니다.";
+          break;
+        }
+        workerWasNotReady = workerNotReady;
+      } else {
+        stopReason = `${item.barcode}의 원래 송신 결과를 확인해야 합니다. 이후 전송을 멈췄습니다.`;
         break;
       }
-      workerWasNotReady = workerNotReady;
-    } else {
-      stopReason = `${item.barcode}의 원래 송신 결과를 확인해야 합니다. 이후 전송을 멈췄습니다.`;
-      break;
-    }
+    } finally { await turn.close(); }
   }
   const status = await readInboundOnSale(draftId);
   const counts = `접수 ${status.filter(r => r.state === "ACCEPTED").length}건 · 보류 ${status.filter(r => r.state === "HELD").length}건 · 진행 중 ${status.filter(r => r.state === "STARTED").length}건 · 대기 ${status.filter(r => r.state === "PENDING").length}건`;
