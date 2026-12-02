@@ -12,6 +12,11 @@ on:
       - 'src/app/api/shopling-card-queue/**'
       - '**/shopling-card-queue*'
       - 'src/lib/receiptOnSale*'
+      - 'src/lib/receiptManual*'
+      - 'scripts/receipt-manual-browser-check.mjs'
+      - 'src/components/china-order-manager/ManualReceiptPanel.tsx'
+      - 'src/app/api/china-order-manager/manual-transmission/**'
+      - 'tests/monthly-price-manual-order.test.mjs'
       - 'src/lib/receiptSeo*'
       - 'src/lib/seoMarketBrowserBridge.ts'
       - 'src/lib/internalChinaReceipt.ts'
@@ -101,6 +106,7 @@ jobs:
       - name: Actual component browser flow and DOM mapping
         run: |
           node scripts/shopling-card-queue-browser-check.mjs
+          node --experimental-strip-types scripts/receipt-manual-browser-check.mjs
           node scripts/monthly-price-browser-check.mjs
           node scripts/receipt-on-sale-browser-check.mjs
           node scripts/inbound-receipt-extension-check.mjs

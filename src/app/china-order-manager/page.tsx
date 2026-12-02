@@ -10,7 +10,8 @@ import { ReceiptSeoPanel } from "@/components/china-order-manager/ReceiptSeoPane
 import { ReceiptRestockAlerts } from "@/components/china-order-manager/ReceiptRestockAlerts";
 import { readInboundRecord, postedId } from "@/lib/confirmedInboundVoucherStore";
 import { InboundVoucherEntry } from "@/components/china-order-manager/InboundVoucherEntry";
-import { MonthlyPricePanel } from "@/components/china-order-manager/MonthlyPricePanel";
+import { ManualReceiptPanel } from "@/components/china-order-manager/ManualReceiptPanel";
+import { readManualRun } from "@/lib/receiptManualStore";
 import type { ReactNode } from "react";
 import { InternalChinaFundingClosePanel } from "@/components/china-order-manager/InternalChinaFundingClosePanel";
 import { InternalChinaForwarderCostFallback } from "@/components/china-order-manager/InternalChinaForwarderCostFallback";
@@ -466,6 +467,8 @@ export default async function ChinaOrderManagerPage({
     ? barcodeReceiptEvidence
     : null;
   const fundingDone = selectedFundingCloses.length > 0;
+  const transmissionConfirmed = Boolean(selectedDraftId && receiptDone && (forwarderDone || voucherDone) &&
+    (await readManualRun(selectedDraftId,selectedMonth).catch(()=>null))?.done);
   const currentFundingTarget = costRows.find(
     (row) => (row.summary?.actualCostKrw ?? 0) > 0,
   );
@@ -735,7 +738,7 @@ export default async function ChinaOrderManagerPage({
               );
             })}
 
-            {currentFundingTarget?.summary?.actualCostKrw ? (
+            {(currentFundingStored || (transmissionConfirmed && currentFundingTarget?.draftId === selectedDraftId)) && currentFundingTarget?.summary?.actualCostKrw ? (
               <InternalChinaFundingClosePanel
                 draftId={currentFundingTarget.draftId}
                 cycleMonth={selectedMonth}
@@ -868,18 +871,20 @@ export default async function ChinaOrderManagerPage({
                     draftId={invoiceScope.draftId} cycleMonth={selectedMonth} evidenceHash={invoiceScope.evidenceHash}
                     invoice={invoiceRead.invoice} />)}
             </FlowStep>
-            {selectedDraftId && <MonthlyPricePanel month={selectedMonth} draftId={selectedDraftId} ready={receiptDone && (voucherDone ? voucherVerified : forwarderDone)}>
+            {selectedDraftId && <ManualReceiptPanel key={selectedDraftId} month={selectedMonth} draftId={selectedDraftId} ready={receiptDone && (voucherDone ? voucherVerified : forwarderDone)}>
               <ReceiptSeoPanel key={"seo-" + selectedDraftId} draftId={selectedDraftId} />
               <ReceiptRestockAlerts key={"sms-" + selectedDraftId} draftId={selectedDraftId} />
-            </MonthlyPricePanel>}
+            </ManualReceiptPanel>}
             <FlowStep
               number="7"
               title="자금 마감"
-              state={fundingDone ? "done" : forwarderDone ? "active" : "wait"}
+              href={transmissionConfirmed && forwarderDone && !fundingDone ? "#monthly-funding-close" : undefined}
+              actionLabel="월 자금 마감 보기"
+              state={fundingDone ? "done" : transmissionConfirmed ? "active" : "wait"}
               detail={
                 fundingDone
                   ? "WorldFirst·한국계좌 마감 완료"
-                  : "실제 원가 마감 후 진행"
+                  : !transmissionConfirmed ? "6단계 전송 완료 확인 후 진행" : forwarderDone ? "월 자금 마감 입력으로 이동" : "송신 확인 완료 · 자금 마감에 필요한 실제 총지출을 확인하세요."
               }
             />
           </div>

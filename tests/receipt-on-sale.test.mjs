@@ -221,14 +221,13 @@ test('posted physical receipt claims a status-only signed plan with no invented 
   assert.equal(job.inventoryQuantityKnown,false);assert.equal(job.exactInventoryQuantity,undefined);
   assert.equal(dbRows.at(-1).input_snapshot.evidence.stockBasis,'PHYSICAL_RECEIPT');
 });
-test('purchase workspace includes the real extension bridge alongside both entry points',()=>{
+test('purchase workspace uses manual submission after receiving and keeps the stock bridge for other cards',()=>{
   const page=readFileSync('src/app/china-order-manager/page.tsx','utf8');
   assert.match(page,/<StockSyncHF15Bridge \/>/);
-  assert.match(page,/<MonthlyPricePanel month=\{selectedMonth\} draftId=\{selectedDraftId\}/);
-  const step=readFileSync('src/components/china-order-manager/MonthlyPricePanel.tsx','utf8');
-  assert.match(step,/<ReceiptOnSalePanel draftId=\{draftId\}/);
+  assert.match(page,/<ManualReceiptPanel key=\{selectedDraftId\} month=\{selectedMonth\} draftId=\{selectedDraftId\}/);
+  const step=readFileSync('src/components/china-order-manager/ManualReceiptPanel.tsx','utf8');
   const ui=readFileSync('src/components/china-order-manager/InternalChinaReceiptPanel.tsx','utf8');
-  assert.match(ui,/runInboundReceiptOnSaleSync\(\s*draftId, setNotice/);
+  assert.doesNotMatch(step+ui,/runInboundReceiptOnSaleSync|BATCH_START|resendClaim/);
 });
 
 function hf102Evidence(job) {

@@ -59,7 +59,12 @@ export async function readReceiptOnSaleStatus(draftId: unknown, refreshTail = fa
   const { rows } = await loadState(refreshTail, receiptOnSaleTargets(id, receipts), logs.map(r => receiptRecord(r.input_snapshot)));
   return rows;
 }
-export async function assertReceivedOptionsTransmitted(draftId: string, barcodes: string[]) {
+export async function assertReceivedOptionsTransmitted(draftId: string, barcodes: string[], goodsKey?: string) {
+  if (goodsKey) {
+    const {confirmedManualSale} = await import('./receiptManualStore');
+    if (!await confirmedManualSale(draftId,goodsKey,barcodes)) throw new Error("MONTHLY_PRICE_ONSALE_REQUIRED");
+    return;
+  }
   const [receipts, logs] = await Promise.all([readReceiptJournal(draftId, true), readReceiptJournal(draftId, false)]);
   const events = logs.map(row => receiptRecord(row.input_snapshot));
   const accepted = new Set(receiptOnSaleTargets(draftId, receipts)
