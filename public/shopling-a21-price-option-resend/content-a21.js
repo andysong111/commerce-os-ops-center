@@ -240,13 +240,13 @@
     const isMallPrice = (label) => /^쇼핑몰별판매가(?:$|[（(])/.test(normalize(label).replace(/\s/g, ""));
     const choices = [];
     for (const select of document.querySelectorAll("select")) {
-      if (!visible(select) || select.disabled || select.multiple) continue;
+      if (!visible(select) || select.matches(":disabled") || select.multiple) continue;
       for (const option of select.options) {
-        if (!option.disabled && isMallPrice(option.textContent)) choices.push({ select, option });
+        if (isMallPrice(option.textContent)) choices.push({ select, option });
       }
     }
     const radios = [...document.querySelectorAll('input[type="radio"]')].filter(radio =>
-      visible(radio) && !radio.disabled && (isMallPrice(radio.nextSibling?.textContent) ||
+      visible(radio) && !radio.matches(":disabled") && (isMallPrice(radio.nextSibling?.textContent) ||
         [...(radio.labels || [])].some(label => isMallPrice(label.textContent))));
     if (choices.length + radios.length !== 1) return false;
     if (!choices.length) {
@@ -254,13 +254,16 @@
       return ["J", "E"].includes(radio.value) && setControl(radio, true) && radio.checked ? radio.value : null;
     }
     const { select, option } = choices[0];
-    if (select.name !== "tsmt_sale_price_tp" || option.value !== "E") return null;
+    const valid = () => select.isConnected && visible(select) && !select.matches(":disabled") && !select.multiple &&
+      select.name === "tsmt_sale_price_tp" && option.value === "E" && isMallPrice(option.textContent) &&
+      !option.matches(":disabled") && !option.closest("[hidden], optgroup:disabled");
+    if (!valid()) return null;
     if (!option.selected) {
       select.selectedIndex = option.index;
       select.dispatchEvent(new Event("input", { bubbles: true }));
       select.dispatchEvent(new Event("change", { bubbles: true }));
     }
-    return select.isConnected && select.selectedOptions[0] === option ? option.value : null;
+    return valid() && select.selectedOptions[0] === option ? option.value : null;
   }
 
   function searchResultEvidence() {

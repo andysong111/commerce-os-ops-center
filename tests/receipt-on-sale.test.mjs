@@ -95,6 +95,19 @@ function harness({receiptRow=receipt(id,barcode,4),stockReport=report,estimates=
         dbRows.push({status:'SUCCEEDED',operation_type:o.operationType,correlation_id:o.correlationId,input_snapshot:o.snapshot});return {duplicate:false}}}
   });return {store,dbRows};
 }
+test('a lost claim response returns only the same original pre-dispatch plan to its requester', async () => {
+  const {store, dbRows} = harness();
+  const key = '0a111111-bb22-4333-8345-000000000001';
+  const claim = () => store.claimReceiptOnSale(draftId, jobId, false, key);
+  const [first, duplicate] = await Promise.all([claim(), claim()]);
+  assert.deepEqual(JSON.parse(JSON.stringify(first.job)), JSON.parse(JSON.stringify(duplicate.job)));
+  assert.equal(JSON.stringify((await claim()).job), JSON.stringify(first.job));
+  assert.equal(dbRows.filter(row => row.input_snapshot.outcome === 'STARTED').length, 1);
+  await assert.rejects(store.claimReceiptOnSale(draftId, jobId, false, key.replace(/1$/, '2')));
+  await assert.rejects(store.claimReceiptOnSale('other', jobId, false, key));
+  await store.finishReceiptOnSale(draftId, {jobId, barcode, outcome:'SUCCEEDED', evidence:evidence()});
+  await assert.rejects(claim());
+});
 test('two concurrent claims dispatch once, reload holds unknown success, exact original receipt recovers without resend',async()=>{
   const {store}=harness();
   assert.equal((await store.readReceiptOnSaleStatus('other')).length,0);

@@ -216,7 +216,7 @@ async function sendToFrame(tabId, frameId, message, file) {
   for (let attempt = 0; attempt < 30; attempt += 1) {
     try {
       const probe = await chrome.tabs.sendMessage(tabId, { type: "A21_IDENTIFY" }, Number.isInteger(frameId) ? { frameId } : undefined).catch(() => null);
-      if (!probe?.ok || (file === "content-a21-v0522.js" && probe.version !== "0.5.25")) {
+      if (!probe?.ok || (file === "content-a21-v0522.js" && probe.version !== "0.5.26")) {
         await chrome.scripting.executeScript({
           target: Number.isInteger(frameId) ? { tabId, frameIds: [frameId] } : { tabId },
           files: [file],
@@ -381,8 +381,12 @@ function originalListSelection(jobId, runId, mode, goodsKey) {
     .filter(({row, box}) => box && row.innerText.split(/\D+/).includes(goodsKey));
   const check = [...document.querySelectorAll('input[type="checkbox"]:checked')].filter(box => box.name === rows[0]?.box.name);
   if (!rows.length || check.length !== rows.length) return null;
-  const source = document.querySelector('select[name="tsmt_sale_price_tp"]')?.selectedOptions[0];
-  if (!source || !/^쇼핑몰별판매가/.test(source.textContent.replace(/\s/g, "")) || !["E","J"].includes(source.value)) return null;
+  const controls = [...document.querySelectorAll('select[name="tsmt_sale_price_tp"]')].filter(select => select.checkVisibility());
+  if (controls.length !== 1 || controls[0].multiple || controls[0].matches(":disabled")) return null;
+  const candidates = [...controls[0].options].filter(option => /^쇼핑몰별판매가(?:$|[（(])/.test(option.textContent.replace(/\s/g, "")));
+  const source = controls[0].selectedOptions[0];
+  if (!source || candidates.length !== 1 || candidates[0] !== source || source.value !== "E" ||
+      source.matches(":disabled") || source.closest("[hidden], optgroup:disabled")) return null;
   return { ids: rows.map(({box}) => box.value).sort(), source: source.value };
 }
 function untouchedPopupSelection() {
@@ -390,8 +394,9 @@ function untouchedPopupSelection() {
   if (performance.getEntriesByType("navigation")[0]?.type !== "navigate" ||
       !document.getElementById("commerce-os-a21-v024-status")?.innerText.includes("popup_claim_not_unique") ||
       selected("modify_tp") !== "goods_normal" || selected("trsmt_env_mody_price") !== "") return null;
-  return { ids: [...document.getElementsByName("prod_join_chk[]")].map(node => node.value).sort(),
-    source: document.querySelector('input[name="tsmt_sale_price_tp"]')?.value };
+  const sources = [...document.querySelectorAll('input[name="tsmt_sale_price_tp"]')];
+  if (!sources.length || sources.some(source => source.value !== "E")) return null;
+  return { ids: [...document.getElementsByName("prod_join_chk[]")].map(node => node.value).sort(), source: "E" };
 }
 const wakingRuns = new Set();
 async function wakeReceiptPopup() {

@@ -3,20 +3,28 @@ import type { ReceiptOnSaleRow } from "./receiptOnSaleCore";
 import { acquireShoplingTurn, type ShoplingTurn } from "./shoplingCardTurn";
 import { waitForShoplingStockIdle } from "./shoplingStockReadyBarrier";
 import { requireShoplingAuthenticatedSession } from "./shoplingStockSessionPreflight";
-import { supportsReceiptPopupRecovery, supportsStockParentFinalization } from "./shoplingStockLaunchPlan";
+import { supportsMallPriceDropdown, supportsStockParentFinalization } from "./shoplingStockLaunchPlan";
 
 const endpoint = "/api/china-order-manager/receipt-on-sale";
 const bridge = "COMMERCE_OS_SHOPLING_STOCK_SYNC_";
 type Job = { jobId: string; barcode: string; desiredStatus: "ON_SALE"; stockBatchPlan: string };
 type Reply = { ok: boolean; rows: ReceiptOnSaleRow[]; outcome?: string; job?: Job; message?: string };
-async function request(url: string, init: RequestInit = {}): Promise<Reply> {
-  const response = await fetch(url, { ...init, cache: "no-store", credentials: "same-origin" });
-  const data = await response.json();
-  if (!response.ok || !data.ok) throw new Error(data.message || "입고 전송 기록을 확인하지 못했습니다.");
-  return data;
+async function request(url: string, init: RequestInit = {}, retry = true, retrying?: () => void): Promise<Reply> {
+  for (let i = 0; ; i++) {
+    const response = await fetch(url, { ...init, cache: "no-store", credentials: "same-origin" }).catch(() => null);
+    const data: Reply | null = response ? await response.json().catch(() => null) : null;
+    if (response?.ok && data?.ok) return data;
+    const transient = !response || [408, 429, 502, 503, 504].includes(response.status) ||
+      (!data && (response.ok || response.status >= 500));
+    if (!transient) throw new Error(data?.message || `입고 전송 기록을 확인하지 못했습니다 (HTTP ${response?.status}).`);
+    if (!retry || i >= 2) throw new Error("업무센터의 응답이 지연됐습니다. 저장된 접수 기록에서 이어갈 수 있습니다.");
+    retrying?.();
+    await new Promise(resolve => setTimeout(resolve, 1000 * (i + 1)));
+  }
 }
-function post(draftId: string, action: string, fields = {}) {
-  return request(endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...fields, draftId, action }) });
+function post(draftId: string, action: string, fields = {}, retrying?: () => void) {
+  return request(endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...fields, draftId, action }) },
+    ["claim", "finish", "refresh"].includes(action), retrying);
 }
 export async function readInboundOnSale(draftId: string) {
   return (await request(endpoint + "?draftId=" + encodeURIComponent(draftId))).rows;
@@ -79,8 +87,8 @@ async function requireReceiptBridge(newDispatch = false) {
       const d = event.data;
       if (event.source !== window || event.origin !== location.origin || d?.type !== bridge + "EXTENSION_READY" || d.__commerceOsStockSyncBridgeHF27 !== true) return;
       cleanup();
-      if ((newDispatch ? supportsReceiptPopupRecovery : supportsStockParentFinalization)(d.extensionVersion)) resolve();
-      else reject(new Error(newDispatch ? "아래 판매중 전송 확장을 v0.6.63 이상으로 업데이트해 주세요." : "Shopling 재고상태 확장 v0.6.62 이상이 필요합니다."));
+      if ((newDispatch ? supportsMallPriceDropdown : supportsStockParentFinalization)(d.extensionVersion)) resolve();
+      else reject(new Error(newDispatch ? "아래 판매중 전송 확장을 v0.6.64 이상으로 업데이트해 주세요." : "Shopling 재고상태 확장 v0.6.62 이상이 필요합니다."));
     };
     const timer = window.setTimeout(() => { cleanup(); reject(new Error("Shopling 재고상태 확장 연결을 확인하세요.")); }, 3500);
     window.addEventListener("message", listen);
@@ -131,7 +139,9 @@ export async function runInboundReceiptOnSaleSync(draftId: string, progress?: (m
       progress?.(`판매중 전송 계획 확인 ${index + 1}/${todo.length} · ${item.barcode}`);
       await turn.begin();
       if (signal?.aborted) break;
-      const claim = await post(draftId, "claim", { jobId: item.jobId });
+      // Only the pending plan request can be retried. The extension START below is issued once.
+      const claim = await post(draftId, "claim", { jobId: item.jobId, attemptId: crypto.randomUUID() },
+        () => progress?.(`${item.barcode} · 서버 응답 지연으로 같은 판매중 전송 계획을 다시 확인하고 있습니다.`));
       if (!claim.job) {
         publish(item, { state: "HELD", canStart: false, canRecheck: true, message: claim.message || "상품 연결 확인 필요" });
         continue;
