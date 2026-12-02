@@ -76,7 +76,14 @@ importScripts("background-v020.js");
     });
   }
 
-  monitorResult = async () => {};
+  const originalReceiptTimeout = monitorResult;
+  monitorResult = async jobId => {
+    const state = await loadState();
+    const job = state?.jobs.find(row => row.id === jobId && row.status === "RUNNING");
+    if (!job?.monthlySubmitOnly) return;
+    if (job.stage === "RESULT_WAIT") void watchResult(job.id);
+    else if (job.stage === "SUBMIT_CLICKED") await originalReceiptTimeout(job.id);
+  };
 
   const baseStartRun = startRun;
   startRun = async function startRunV041(sourceTabId, testMode = false) {

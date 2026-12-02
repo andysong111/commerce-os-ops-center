@@ -19,7 +19,11 @@ const snapshot=()=>({ok:true,run:started?{id:runId,month:'2026-09',policy:'MONTH
 const server=createServer(async(req,res)=>{
   if(req.url==='/bundle.js'){res.setHeader('content-type','text/javascript');return res.end(bundle.outputFiles[0].text);}
   if (req.url.startsWith('/api/china-order-manager/receipt-on-sale')) {
-    assert.equal(req.method, 'GET');
+    if (req.method === 'POST') {
+      let body=''; for await (const part of req) body+=part;
+      assert.equal(JSON.parse(body).action,'refresh');
+      events.push('receiptRefresh');
+    } else assert.equal(req.method, 'GET');
     res.setHeader('content-type','application/json');
     return res.end(JSON.stringify({ok:true, rows:receipts}));
   }
@@ -42,7 +46,10 @@ const server=createServer(async(req,res)=>{
     if(p.action==='write'){target.writeIndex++;target.state=target.writeIndex===2?'VERIFY_PENDING':'PREPARED';}
     if(p.action==='verify')target.state='VERIFIED';
     if(p.action==='resendClaim'){duplicate=target.state==='RESENDING';target.state='RESENDING';target.transmission={token,fingerprint,...(p.batchId?{batchId:p.batchId}:{})};}
-    if(p.action==='resendReport'){if(['MISSING','PARTIAL_FAILURE','STOPPED'].includes(p.report?.state)){target.state='RESENDING';target.errorCode='MONTHLY_PRICE_MARKET_RESULT_REVIEW_REQUIRED';target.transmission={...target.transmission,result:p.report?.state==='MISSING'?'BATCH_HISTORY_MISSING':'BATCH_TERMINAL_REVIEW_REQUIRED'};}else target.state='TRANSMITTED';}
+    if(p.action==='resendReport'){if(['MISSING','PARTIAL_FAILURE','STOPPED'].includes(p.report?.state)){target.state='RESENDING';target.errorCode='MONTHLY_PRICE_MARKET_RESULT_REVIEW_REQUIRED';target.transmission={...target.transmission,result:p.report?.state==='MISSING'?'BATCH_HISTORY_MISSING':'BATCH_TERMINAL_REVIEW_REQUIRED'};}else {
+      target.state='TRANSMITTED';
+      if (scenario==='receiptCycle') target.transmission={...target.transmission,completionBasis:'SHOPLING_SUBMIT',result:'SHOPLING_PRICE_OPTION_SUBMITTED'};
+    }}
     return res.end(JSON.stringify({ok:true,item:{...target,duplicate}}));
   }
   res.setHeader('content-type','text/html;charset=utf-8');res.end('<html><body><div id="root"></div><script src="/bundle.js"></script></body></html>');
@@ -158,6 +165,18 @@ try{
   await page.getByRole('status').getByText(/차시 누적 전송 종료 2상품/).waitFor();
   assert.equal(item.state,'TRANSMITTED');
   console.log('Verified receipt-first price CTA, partial acceptance, blocked writes and accurate completion.');
+  // A single operator start must retain a B-code even when a listing is missing from the pricing candidates.
+  scenario='receiptCycle'; extraItems=[]; item=makeItem(); item.state='PREPARED'; events=[];
+  receipts=receipts.map(row=>({...row,expectedGoodsKeys:[item.goodsKey]}));
+  receipts[0].expectedGoodsKeys.push('999999');
+  await page.reload();
+  await page.getByRole('button',{name:'실입고 전체 판매중·가격 전송'}).click();
+  await page.getByRole('status').getByText(/실입고 B코드 1\/2개 송신 완료/).waitFor();
+  assert.deepEqual(events,['receiptRefresh','resumePreflight','write','write','verify','resendClaim','resendReport']);
+  await page.getByText(/실입고 B코드별 진행 내역/).click();
+  await page.getByText(/ABC1-1 · 가격 연결 확인 999999/).waitFor();
+  assert.equal(await page.evaluate(()=>Object.keys(sessionStorage).filter(k=>k.startsWith('commerce:receipt-transmit:')).length),0);
+  scenario='happy';
   extraItems=[];
   started=false; item=makeItem(); events=[];
   await page.goto(url);await page.getByRole('button',{name:/예상 가격 확인/}).click();

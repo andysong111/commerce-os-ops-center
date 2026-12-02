@@ -82,7 +82,7 @@ export async function monthlyPriceItemAction(payload: Record<string, unknown>) {
                 restrictMallKeys: observed.rows.map((row) => row.mallKey),
               },
         );
-        item.state = item.plan.writes.length ? "PREPARED" : "HELD";
+        item.state = item.plan.writes.length ? "PREPARED" : run.source_snapshot.draftId && item.plan.targets.length ? "VERIFY_PENDING" : "HELD";
         item.error_code = null;
         await auditMonthlyPrice(item, "PREFLIGHT", {
           policy: MONTHLY_PRICE_POLICY,
@@ -149,7 +149,9 @@ export async function monthlyPriceItemAction(payload: Record<string, unknown>) {
         item.error_code = code(error);
       }
     } else if (action === "verify") {
-      if (!["VERIFY_PENDING", "UNCERTAIN", "WRITING"].includes(item.state) || !item.plan) return response(item);
+      const unchangedReceipt = run.source_snapshot.draftId && item.state === "HELD" && item.plan?.pricingBasis === "RECEIVED_COST" &&
+        item.plan.targets.length > 0 && item.plan.writes.length === 0 && !item.transmission;
+      if ((!unchangedReceipt && !["VERIFY_PENDING", "UNCERTAIN", "WRITING"].includes(item.state)) || !item.plan) return response(item);
       try {
         const observed = monthlyValidateObservation(payload.observation, item.goods_key);
         const live = await readMonthlyLiveProduct(item.goods_key);

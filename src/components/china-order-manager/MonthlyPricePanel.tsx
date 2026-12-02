@@ -3,7 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import { MONTHLY_PRICE_BRIDGE, MONTHLY_PRICE_POLICY, MONTHLY_PRICE_EXTENSION_VERSION } from "@/lib/monthlyPriceContract";
 import type { MonthlyPriceCandidate, MonthlyPricePlan } from "@/lib/monthlyPriceCore";
+import { receiptPriceCoverage } from "@/lib/receiptPriceCoverage";
 import type { ReceiptOnSaleRow } from "@/lib/receiptOnSaleCore";
+import { readInboundOnSale, reviewInboundOnSale, runInboundReceiptOnSaleSync } from "@/lib/inboundReceiptOnSaleSync";
 import { ReceiptOnSalePanel } from "./ReceiptOnSalePanel";
 import { INTERNAL_PRICE_GROUP_MALLS } from "@/lib/internalChinaPriceGroupPolicy";
 
@@ -75,6 +77,11 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
   }
   const [snapshot, setSnapshot] = useState<Snapshot>({ run: null, items: [] });
   const [receiptRows, setReceiptRows] = useState<ReceiptOnSaleRow[] | null>(null);
+  const [stockBusy, setStockBusy] = useState(false);
+  const [coordinating, setCoordinating] = useState(false);
+  const coordinator = useRef<AbortController | null>(null);
+  const autoKey = "commerce:receipt-transmit:" + draftId;
+  const coverage = receiptPriceCoverage(receiptRows ?? [], snapshot.items);
   const acceptedBarcodes = new Set(receiptRows?.filter(row => row.state === "ACCEPTED").map(row => row.barcode));
   function canApplyPrice(item: Item) {
     const options = item.candidate.options;
@@ -90,7 +97,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
     void fetch(`${endpoint}?month=${encodeURIComponent(month)}${scopeQuery}`, { cache: "no-store" }).then((r) => r.json()).then((data) => {
       if (generation.current === current && data.ok) setSnapshot(data);
     }).catch(() => {});
-    return () => { generation.current += 1; running.current = false; };
+    return () => { generation.current += 1; running.current = false; coordinator.current?.abort(); };
   }, [month, scopeQuery]);
   function update(item: Item) { setSnapshot((value) => ({ ...value, items: value.items.map((old) => old.id === item.id ? item : old) })); }
   async function bridgeReady() {
@@ -208,7 +215,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
       if (generation.current === current) { running.current = false; setBusy(false); }
     }
   }
-  async function applyChanges(resumeExistingRun = false) {
+  async function applyChanges(resumeExistingRun = false, batch?: { data: Snapshot; accepted: Set<string>; existingOnly: boolean }) {
     if (running.current) return;
     running.current = true; setBusy(true); setError(""); setProgress("");
     const current = generation.current;
@@ -216,9 +223,9 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
     try {
       await bridgeReady();
       if (!active()) return;
-      let data = resumeExistingRun && snapshot.run
+      let data = batch?.data ?? (resumeExistingRun && snapshot.run
         ? await api({ action: "resumePreflight", month, runId: snapshot.run.id }) as Snapshot
-        : await refreshRun(snapshot.run?.id);
+        : await refreshRun(snapshot.run?.id));
       if (resumeExistingRun && generation.current === current) setSnapshot(data);
       if (!data.run) throw new Error("MONTHLY_PRICE_RUN_REQUIRED");
       const runId = data.run.id;
@@ -252,20 +259,24 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
           return { ...item, duplicate: result.item?.duplicate as boolean | undefined };
         };
 
-        if (item.state === "BLOCKED" || item.state === "HELD" || item.state === "TRANSMITTED" || deferredMarketResult(item)) continue;
+        if (batch?.existingOnly && item.state !== "RESENDING") continue;
+        const unchangedReceipt = draftId && item.state === "HELD" && item.plan?.pricingBasis === "RECEIVED_COST" &&
+          item.plan.writes.length === 0 && item.plan.targets.length > 0 && !item.transmission;
+        if (item.state === "BLOCKED" || (item.state === "HELD" && !unchangedReceipt) || item.state === "TRANSMITTED" || deferredMarketResult(item)) continue;
         setProgress(`${item.candidate.productName} · ${item.goodsKey} · 샵플링 원장 가격 반영`);
         try {
           if (item.state === "QUEUED") {
             if (!resumeExistingRun) continue;
             await step("prepare");
           }
-          if (item.state === "PREPARED" && !canApplyPrice(item)) {
+          const saleReady = batch ? item.candidate.options.length > 0 && item.candidate.options.every(option => batch.accepted.has(option.barcode)) : canApplyPrice(item);
+          if ((unchangedReceipt || ["PREPARED", "VERIFY_PENDING", "VERIFIED"].includes(item.state)) && !saleReady) {
             waitingForOnSale++;
             continue;
           }
           while (active() && item.state === "PREPARED") await step("write");
           if (!active()) break;
-          if (["VERIFY_PENDING", "UNCERTAIN", "WRITING"].includes(item.state)) await step("verify");
+          if (unchangedReceipt || ["VERIFY_PENDING", "UNCERTAIN", "WRITING"].includes(item.state)) await step("verify");
           if (!active()) break;
 
           if (item.state === "VERIFIED") {
@@ -277,7 +288,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
           }
         } catch (itemError) {
           const code = itemError instanceof Error ? itemError.message : "MONTHLY_PRICE_ITEM_FAILED";
-          if (code === "MONTHLY_PRICE_ONSALE_REQUIRED" && item.state === "PREPARED") {
+          if (code === "MONTHLY_PRICE_ONSALE_REQUIRED") {
             waitingForOnSale++;
             continue;
           }
@@ -443,12 +454,86 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
             ? `자동 처리 종료 · 배치 전체와 개별 결과가 다른 ${inconsistentTerminalRows}건은 완료 처리하지 않고 실제 마켓가격 확인 대상으로 보류`
           : `가격조정 결과 · 차시 누적 전송 종료 ${transmitted}상품 · 전송결과 확인 ${data.items.filter(deferredMarketResult).length}상품`);
       }
+      return !interruptedAt && active();
     } catch (cause) {
       if (generation.current === current) setError(cause instanceof Error ? cause.message : "MONTHLY_PRICE_FAILED");
+      if (batch) throw cause;
     } finally {
       if (generation.current === current) { running.current = false; setBusy(false); }
     }
   }
+  async function runReceiptCycle() {
+    if (!draftId || !snapshot.run || coordinator.current || running.current || stockBusy) return;
+    const runId = snapshot.run.id;
+    const abort = new AbortController();
+    coordinator.current = abort;
+    setCoordinating(true);
+    try {
+      await navigator.locks.request(autoKey, { ifAvailable: true }, async lock => {
+        if (!lock) { setProgress("다른 업무센터 탭에서 이번 차시를 처리 중입니다."); return; }
+        sessionStorage.setItem(autoKey, runId);
+        await bridgeReady();
+        let rows = await readInboundOnSale(draftId);
+        let data = await refreshRun(runId);
+        const accepted = () => new Set(rows.filter(row => row.state === "ACCEPTED").map(row => row.barcode));
+        // Reconcile already claimed transmissions before issuing any new claim.
+        if (data.items.some(item => item.state === "RESENDING" && !deferredMarketResult(item))) {
+          if (abort.signal.aborted || !await applyChanges(true, { data, accepted: accepted(), existingOnly: true })) return;
+        }
+        if (abort.signal.aborted) return;
+        if (rows.some(row => row.canRecheck)) await reviewInboundOnSale(draftId, rows, abort.signal);
+        const stock = await runInboundReceiptOnSaleSync(draftId, setProgress, undefined, abort.signal, setReceiptRows);
+        rows = stock.rows;
+        if (abort.signal.aborted) return;
+        setReceiptRows(rows);
+        while (rows.some(row => row.state === "STARTED") && !abort.signal.aborted) {
+          setProgress(stock.message);
+          if (rows.some(row => row.state === "STARTED" && row.canHold)) {
+            setProgress("원래 판매중 송신의 접수를 확인할 수 없습니다. B코드별 진행 내역을 확인하세요.");
+            return;
+          }
+          await new Promise(resolve => window.setTimeout(resolve, 10000));
+          if (abort.signal.aborted) return;
+          rows = await readInboundOnSale(draftId);
+          setReceiptRows(rows);
+          if (!rows.some(row => row.state === "STARTED") && rows.some(row => row.canStart)) {
+            rows = (await runInboundReceiptOnSaleSync(draftId, setProgress, undefined, abort.signal, setReceiptRows)).rows;
+          }
+        }
+        if (abort.signal.aborted) return;
+        data = await api({ action: "resumePreflight", runId }) as Snapshot;
+        if (abort.signal.aborted) return;
+        if (!await applyChanges(true, { data, accepted: accepted(), existingOnly: false })) return;
+        if (abort.signal.aborted) return;
+        const final = await refreshRun(runId);
+        const counts = receiptPriceCoverage(rows, final.items);
+        const done = counts.filter(row => row.complete).length;
+        setProgress("실입고 B코드 " + done + "/" + counts.length + "개 송신 완료" +
+          (done < counts.length ? " · 남은 사유는 B코드별 진행 내역에서 확인하세요." : ""));
+        sessionStorage.removeItem(autoKey);
+        recoveryAttempts.current = 0;
+      });
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : "입고 전송 연결 확인 필요";
+      if (!abort.signal.aborted && /fetch|network|timeout|timed out|BUSY|연결을 확인/i.test(message) && recoveryAttempts.current < 3) {
+        const attempt = ++recoveryAttempts.current;
+        setProgress("연결을 다시 확인한 뒤 저장된 단계부터 이어갑니다 (" + attempt + "/3).");
+        window.setTimeout(() => {
+          if (!abort.signal.aborted && sessionStorage.getItem(autoKey) === runId) void resumeCycle.current();
+        }, 5000 * attempt);
+      } else if (!abort.signal.aborted) setError(message);
+    } finally {
+      if (coordinator.current === abort) { coordinator.current = null; setCoordinating(false); }
+    }
+  }
+  const resumeCycle = useRef(runReceiptCycle);
+  const recoveryAttempts = useRef(0);
+  useEffect(() => { resumeCycle.current = runReceiptCycle; });
+  useEffect(() => {
+    if (!draftId || !ready || !snapshot.run || sessionStorage.getItem(autoKey) !== snapshot.run.id) return;
+    void resumeCycle.current();
+  }, [autoKey, draftId, ready, snapshot.run?.id]);
+
   async function reviewLegacyTransmissions() {
     if (running.current) return;
     running.current = true; setBusy(true); setError(""); setProgress("");
@@ -701,7 +786,16 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
   return <section id="monthly-price" className="rounded-xl border border-cyan-700 bg-slate-900 p-3" data-testid="monthly-price-panel">
     <div className="flex items-center gap-2"><span className="flex h-6 w-6 items-center justify-center rounded-full bg-cyan-400 text-xs font-black text-slate-950">6</span><h3 className="font-black text-white">입고 후 가격조정{children && " · 판매중 전송 · SEO 대량등록"}</h3></div>
     <p className="mt-2 text-xs leading-5 text-slate-300">{month} {draftId ? "선택 차시의 입고상품" : "입고상품"}만 처리합니다. {draftId && (!snapshot.run || snapshot.items.some(i => i.candidate.pricingBasis === "RECEIVED_COST")) ? "판매중 전송 후 확정 입고원가의 2배에 판매 단위와 마켓별 가격 정책을 적용합니다. 기존가보다 높으면 인상하고 낮으면 인하합니다." : "기존 차시의 저장된 가격 정책으로 계산합니다."}</p>
-    {draftId && <ReceiptOnSalePanel draftId={draftId} rows={receiptRows} setRows={setReceiptRows} />}
+    {draftId && receiptRows && <div className="mt-3 text-xs">
+      <details><summary className="cursor-pointer">실입고 B코드별 진행 내역 · 완료 {coverage.filter(row => row.complete).length}/{coverage.length}개</summary>
+        <ul className="mt-2 max-h-48 overflow-auto">{coverage.map(row => <li key={row.barcode} className="py-1">{row.barcode} · {row.message}</li>)}</ul>
+      </details>
+      {snapshot.run && coverage.some(row => !row.complete) && <button type="button" disabled={busy || stockBusy || coordinating || !ready}
+        className="mt-2 rounded bg-cyan-300 px-3 py-2 font-bold text-slate-950 disabled:opacity-40" onClick={() => void runReceiptCycle()}>
+        {coordinating ? "실입고 상품 순차 전송 중…" : "실입고 전체 판매중·가격 전송"}</button>}
+    </div>}
+    <fieldset disabled={coordinating} className="min-w-0">
+    {draftId && <ReceiptOnSalePanel draftId={draftId} onBusy={setStockBusy} rows={receiptRows} setRows={setReceiptRows} />}
     {existingRunResume ? (
       <button type="button" onClick={() => void applyChanges(true)} disabled={!ready || busy} className="mt-3 w-full rounded-lg bg-amber-300 px-3 py-3 text-sm font-black text-slate-950 disabled:cursor-not-allowed disabled:opacity-40">
         {busy
@@ -748,7 +842,8 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
         </tbody></table></div>
     </details>}
     {!ready && <p className="mt-2 text-xs text-amber-200">입고확정과 배송대행 실제비용 저장 후 실행할 수 있습니다. 실제 원가 근거는 실행 시 다시 검증합니다.</p>}
-    {busy && <button type="button" onClick={() => { running.current = false; setProgress("다음 작업 중지 요청 · 이미 전송한 작업은 결과 확인이 필요합니다."); }} className="mt-2 text-xs underline text-slate-300">이후 작업 중지</button>}
+    </fieldset>
+    {(busy || coordinating) && <button type="button" onClick={() => { coordinator.current?.abort(); sessionStorage.removeItem(autoKey); running.current = false; setProgress("다음 작업 중지 요청 · 이미 전송한 작업은 결과 확인이 필요합니다."); }} className="mt-2 text-xs underline text-slate-300">이후 작업 중지</button>}
     <div role="status" aria-live="polite" className="mt-3 text-xs leading-5 text-cyan-100">{progress}</div>
     {snapshot.run && <p className="mt-2 text-xs leading-5 text-slate-300">대상 {snapshot.items.length} · 예상변경 준비 {preparedCount} · 대기 {queuedCount} · 샵플링 반영 확인 {count(["VERIFIED", "RESENDING", "TRANSMITTED"])} · 현재가 유지 {count(["HELD"])} · 확인 필요 {count(["BLOCKED", "UNCERTAIN", "WRITING"])} · 전송결과 확인 {transmissionReviewCount} · 재등록 필요 {relistRequiredCount} · 구형 중복 종료 {retiredLegacyCount} · 전송 종료 {count(["TRANSMITTED"])}</p>}
     {bCodeRows.length > 0 && (

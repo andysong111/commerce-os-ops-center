@@ -251,36 +251,47 @@ async function launchJob(state, job) {
   setTimeout(() => void assignWorker(job.id), 100);
 }
 
+// Chrome delivers frame navigation, popup creation and content messages independently.
+let assignmentWrites = Promise.resolve();
+function withAssignmentState(action) {
+  const next = assignmentWrites.then(action);
+  assignmentWrites = next.catch(() => {});
+  return next;
+}
+const assigningWorkers = new Set();
+const listStages = ["OPENING", "A21_BOOTSTRAP", "SEARCH_CONFIG", "SEARCH_SUBMITTED"];
 async function assignWorker(jobId) {
-  const state = await loadState();
-  const job = state?.jobs?.find((item) => item.id === jobId);
-  if (!state || state.state !== "RUNNING" || !job || job.status !== "RUNNING" || !Number.isInteger(job.workerTabId)) return;
-  if (job.assignmentBusy) return;
-  job.assignmentBusy = true;
-  await saveState(state);
+  if (assigningWorkers.has(jobId)) return;
+  assigningWorkers.add(jobId);
   try {
+    const state = await loadState();
+    const job = state?.jobs.find(item => item.id === jobId);
+    if (state?.state !== "RUNNING" || job?.status !== "RUNNING" || !listStages.includes(job.stage)) return;
     const frameId = await waitForListFrame(job.workerTabId);
-    const latest = await loadState();
-    const current = latest?.jobs?.find((item) => item.id === jobId);
-    if (!latest || !current || current.status !== "RUNNING") return;
-    current.workerFrameId = frameId;
-    current.assignmentBusy = false;
-    if (["OPENING", "A21_BOOTSTRAP", "SEARCH_CONFIG"].includes(current.stage)) current.stage = "SEARCH_CONFIG";
-    current.message = `${current.mode === "PRICE" ? "판매가" : "옵션"} A21 목록 준비 완료`;
-    await saveState(latest);
-    await sendToFrame(current.workerTabId, frameId, {
-      type: "A21_LIST_ASSIGNMENT",
-      runId: latest.runId,
-      jobId: current.id,
-      mode: current.mode,
-      goodsKeys: current.goodsKeys,
-      stage: current.stage,
-    }, "content-a21.js");
+    const assignment = await withAssignmentState(async () => {
+      const latest = await loadState();
+      const current = latest?.jobs.find(item => item.id === jobId);
+      if (latest?.state !== "RUNNING" || current?.status !== "RUNNING" || current.workerTabId !== job.workerTabId ||
+          !listStages.includes(current.stage) || current.submitStarted || Number.isInteger(current.popupTabId)) return;
+      const stage = current.stage === "SEARCH_SUBMITTED" ? current.stage : "SEARCH_CONFIG";
+      if (current.workerFrameId !== frameId || stage !== current.stage) {
+        current.workerFrameId = frameId;
+        current.stage = stage;
+        current.updatedAt = now();
+        await saveState(latest);
+      }
+      return { type: "A21_LIST_ASSIGNMENT", runId: latest.runId, jobId, mode: current.mode, goodsKeys: current.goodsKeys, stage };
+    });
+    if (assignment) await sendToFrame(job.workerTabId, frameId, assignment, "content-a21.js");
   } catch (error) {
-    const latest = await loadState();
-    const current = latest?.jobs?.find((item) => item.id === jobId);
-    if (current) { current.assignmentBusy = false; await saveState(latest); }
-    await failJob(jobId, "V020_WORKER_FAILED", error instanceof Error ? error.message : String(error));
+    await withAssignmentState(async () => {
+      const latest = await loadState();
+      const current = latest?.jobs.find(item => item.id === jobId);
+      if (current?.status === "RUNNING" && listStages.includes(current.stage))
+        await failJob(jobId, "V020_WORKER_FAILED", error instanceof Error ? error.message : String(error));
+    });
+  } finally {
+    assigningWorkers.delete(jobId);
   }
 }
 
@@ -294,12 +305,24 @@ async function newPopupCandidates(state, job) {
   return opener.length ? opener : exact;
 }
 
+const bindingPopups = new Set();
 async function bindPopup(jobId) {
+  if (bindingPopups.has(jobId)) return;
+  bindingPopups.add(jobId);
+  try {
+    await bindOriginalPopup(jobId);
+  } finally {
+    bindingPopups.delete(jobId);
+  }
+}
+
+async function bindOriginalPopup(jobId) {
   const deadline = now() + FRAME_WAIT_MS;
   while (now() < deadline) {
     const state = await loadState();
     const job = state?.jobs?.find((item) => item.id === jobId);
     if (!state || state.state !== "RUNNING" || !job || job.status !== "RUNNING") return;
+    if (job.monthlySubmitOnly && (job.submitStarted || !["POPUP_OPENING", "POPUP_CONFIG"].includes(job.stage))) return;
     let tab = Number.isInteger(job.popupTabId) ? await chrome.tabs.get(job.popupTabId).catch(() => null) : null;
     if (!tab) {
       const candidates = await newPopupCandidates(state, job);
@@ -309,33 +332,147 @@ async function bindPopup(jobId) {
         return;
       }
     }
-    if (tab?.id) {
-      const latest = await loadState();
-      const current = latest?.jobs?.find((item) => item.id === jobId);
-      if (!latest || !current || current.status !== "RUNNING") return;
-      if (current.monthlySubmitOnly && (current.submitStarted || !["POPUP_OPENING", "POPUP_CONFIG"].includes(current.stage))) return;
-      current.popupTabId = tab.id;
-      current.popupWindowId = tab.windowId;
-      current.popupFrameId = 0;
-      current.stage = "POPUP_CONFIG";
-      current.message = `${current.mode === "PRICE" ? "판매가" : "옵션"} 송신창 연결 완료 · 실제 form 설정 중`;
-      await saveState(latest);
-      try {
-        await sendToFrame(tab.id, 0, {
+    if (tab?.id && isTargetPopup(tab.url)) {
+      const assignment = await withAssignmentState(async () => {
+        const latest = await loadState();
+        const current = latest?.jobs?.find((item) => item.id === jobId);
+        if (!latest || !current || current.status !== "RUNNING") return;
+        if (current.monthlySubmitOnly && (current.submitStarted || !["POPUP_OPENING", "POPUP_CONFIG"].includes(current.stage))) return;
+        if (Number.isInteger(current.popupTabId) && current.popupTabId !== tab.id) return;
+        current.popupTabId = tab.id;
+        current.popupWindowId = tab.windowId;
+        current.popupFrameId = 0;
+        current.stage = "POPUP_CONFIG";
+        current.message = `${current.mode === "PRICE" ? "판매가" : "옵션"} 송신창 연결 완료 · 실제 form 설정 중`;
+        await saveState(latest);
+        return {
           type: "A21_POPUP_ASSIGNMENT",
           runId: latest.runId,
           jobId: current.id,
           mode: current.mode,
           mallPriceSource: current.mallPriceSource,
-        }, "content-a21-v0522.js");
+        };
+      });
+      if (!assignment) return;
+      try {
+        await sendToFrame(tab.id, 0, assignment, "content-a21-v0522.js");
       } catch (error) {
-        await failJob(current.id, "V020_POPUP_CONTENT", error instanceof Error ? error.message : String(error));
+        if ((await loadState())?.jobs.find(row => row.id === jobId)?.stage === "POPUP_CONFIG") await failJob(jobId, "V020_POPUP_CONTENT", error instanceof Error ? error.message : String(error));
       }
       return;
     }
     await sleep(RETRY_MS);
   }
-  await failJob(jobId, "V020_POPUP_TIMEOUT", "상품수정 송신창이 열렸지만 자동화 작업과 연결하지 못했습니다.");
+  await withAssignmentState(async () => {
+    const current = (await loadState())?.jobs.find(row => row.id === jobId);
+    if (current?.status === "RUNNING" && ["POPUP_OPENING", "POPUP_CONFIG"].includes(current.stage) && !current.submitStarted)
+      await failJob(jobId, "V020_POPUP_TIMEOUT", "원래 상품수정 송신창을 확인할 수 없습니다.");
+  });
+}
+
+// Recover the pre-0.5.25 race only on the untouched, original document.
+// Two independent native forms must identify the same selected marketplace rows.
+function originalListSelection(jobId, runId, mode, goodsKey) {
+  const prefix = "commerce-os-a21-v016:";
+  if (!window.name.startsWith(prefix)) return null;
+  const marker = JSON.parse(decodeURIComponent(window.name.slice(prefix.length)));
+  if (marker.jobId !== jobId || marker.runId !== runId || marker.mode !== mode) return null;
+  const rows = [...document.querySelectorAll('tr')].map(row => ({ row, box: row.querySelector(':scope > td input[type="checkbox"]:checked') }))
+    .filter(({row, box}) => box && row.innerText.split(/\D+/).includes(goodsKey));
+  const check = [...document.querySelectorAll('input[type="checkbox"]:checked')].filter(box => box.name === rows[0]?.box.name);
+  if (!rows.length || check.length !== rows.length) return null;
+  const source = document.querySelector('select[name="tsmt_sale_price_tp"]')?.selectedOptions[0];
+  if (!source || !/^쇼핑몰별판매가/.test(source.textContent.replace(/\s/g, "")) || !["E","J"].includes(source.value)) return null;
+  return { ids: rows.map(({box}) => box.value).sort(), source: source.value };
+}
+function untouchedPopupSelection() {
+  const selected = name => document.querySelector('input[name="' + name + '"]:checked')?.value;
+  if (performance.getEntriesByType("navigation")[0]?.type !== "navigate" ||
+      !document.getElementById("commerce-os-a21-v024-status")?.innerText.includes("popup_claim_not_unique") ||
+      selected("modify_tp") !== "goods_normal" || selected("trsmt_env_mody_price") !== "") return null;
+  return { ids: [...document.getElementsByName("prod_join_chk[]")].map(node => node.value).sort(),
+    source: document.querySelector('input[name="tsmt_sale_price_tp"]')?.value };
+}
+const wakingRuns = new Set();
+async function wakeReceiptPopup() {
+  const state = await loadState();
+  if (!state?.monthlySubmitOnly || state.state !== "RUNNING" || state.stopped || wakingRuns.has(state.runId)) return;
+  const job = state.jobs.find(item => item.status === "RUNNING");
+  if (!job || now() - job.updatedAt < 12_000) return;
+  wakingRuns.add(state.runId);
+  try {
+    if (job.submitStarted || job.submitReceipt) {
+      if (job.stage === "RESULT_WAIT" || now() - job.submitStartedAt > 30_000) void monitorResult(job.id);
+      return;
+    }
+    if (["POPUP_OPENING", "POPUP_CONFIG"].includes(job.stage)) { void bindPopup(job.id); return; }
+    if (!listStages.includes(job.stage)) return;
+    const candidates = await newPopupCandidates(state, job);
+    if (!candidates.length) {
+      if (job.searchJournalVersion === 25 && job.stage === "SEARCH_SUBMITTED" && now() - job.updatedAt > 60_000 &&
+          !job.searchRecoveryCount && Number.isInteger(job.workerFrameId)) {
+        const recovered = await withAssignmentState(async () => {
+          const latest = await loadState();
+          const current = latest?.jobs.find(row => row.id === job.id);
+          if (latest?.state !== "RUNNING" || current?.status !== "RUNNING" || current.stage !== "SEARCH_SUBMITTED" ||
+              current.submitStarted || current.submitReceipt || current.popupTabId != null || current.searchRecoveryCount) return false;
+          current.searchRecoveryCount = 1;
+          current.stage = "SEARCH_CONFIG";
+          current.updatedAt = now();
+          await saveState(latest);
+          return true;
+        });
+        if (recovered) {
+          // Reload only the extension-owned search worker. A popup opening requires a later journal entry.
+          await chrome.tabs.reload(job.workerTabId).catch(() => {});
+          void assignWorker(job.id);
+        }
+        return;
+      }
+      if (job.stage === "SEARCH_SUBMITTED" && now() - job.updatedAt > 120_000) {
+        // Missing tab or detached original document: its last known stage is not a new-click permit.
+        await withAssignmentState(async () => {
+          const current = (await loadState())?.jobs.find(item => item.id === job.id);
+          if (current?.stage === "SEARCH_SUBMITTED" && current.status === "RUNNING" && !current.submitStarted)
+            await failJob(job.id, "MONTHLY_PRICE_SEARCH_RECEIPT_TIMEOUT", "원래 검색 결과를 확인할 수 없어 이 상품을 보류했습니다.");
+        });
+        return;
+      }
+      void assignWorker(job.id);
+      return;
+    }
+    const popup = candidates[0];
+    let matched = false;
+    if (candidates.length === 1 && job.stage === "SEARCH_SUBMITTED" && job.goodsKeys.length === 1 && Number.isInteger(job.workerFrameId)) {
+      const [list, form] = await Promise.all([
+        chrome.scripting.executeScript({ target: { tabId: job.workerTabId, frameIds: [job.workerFrameId] },
+          func: originalListSelection, args: [job.id, state.runId, job.mode, String(job.goodsKeys[0])] }),
+        chrome.scripting.executeScript({ target: { tabId: popup.id, frameIds: [0] }, func: untouchedPopupSelection }),
+      ]);
+      const src = list[0]?.result, dst = form[0]?.result;
+      if (src?.ids.length && src.source === dst?.source && new Set(src.ids).size === src.ids.length &&
+          src.ids.every(id => typeof id === "string" && id.length > 0 && id.length <= 256 && id !== "on") && JSON.stringify(src.ids) === JSON.stringify(dst.ids)) {
+        matched = await withAssignmentState(async () => {
+          const latest = await loadState();
+          const current = latest?.jobs.find(item => item.id === job.id);
+          if (latest?.runId !== state.runId || latest.state !== "RUNNING" || current?.status !== "RUNNING" ||
+              current.stage !== "SEARCH_SUBMITTED" || current.submitStarted || current.submitReceipt || current.popupTabId != null) return false;
+          Object.assign(current, { stage: "POPUP_OPENING", popupTabId: popup.id, popupWindowId: popup.windowId,
+            selectedRowCount: src.ids.length, totalResultCount: src.ids.length, mallPriceSource: src.source, updatedAt: now() });
+          await saveState(latest);
+          return true;
+        });
+      }
+    }
+    if (matched) void bindPopup(job.id);
+    else if (now() - job.updatedAt > FRAME_WAIT_MS) {
+      await withAssignmentState(async () => {
+        const current = (await loadState())?.jobs.find(item => item.id === job.id);
+        if (current?.status === "RUNNING" && listStages.includes(current.stage) && !current.submitStarted && current.popupTabId == null)
+          await failJob(job.id, "MONTHLY_PRICE_ORIGINAL_POPUP_UNCONFIRMED", "원래 송신창의 상품과 선택 행을 확인할 수 없어 중복 송신을 보류했습니다.");
+      });
+    }
+  } finally { wakingRuns.delete(state.runId); }
 }
 
 async function inspectResult(tabId) {
@@ -364,7 +501,11 @@ async function monitorResult(jobId) {
     if (!state || !job || job.status !== "RUNNING" || !Number.isInteger(job.popupTabId)) return;
     if (job.monthlySubmitOnly) {
       if (job.stage === "SUBMIT_CLICKED" && now() - job.submitStartedAt >= 30_000) {
-        await failJob(job.id, "MONTHLY_PRICE_SUBMIT_RECEIPT_REQUIRED", "송신 시도 후 원래 팝업의 접수 응답을 확인할 수 없습니다.");
+        await withAssignmentState(async () => {
+          const latest = (await loadState())?.jobs.find(item => item.id === job.id);
+          if (latest?.status === "RUNNING" && latest.stage === "SUBMIT_CLICKED" && !latest.submitReceipt)
+            await failJob(job.id, "MONTHLY_PRICE_SUBMIT_RECEIPT_REQUIRED", "송신 시도 후 원래 팝업의 접수 응답을 확인할 수 없습니다.");
+        });
       }
       return; // The footer watcher owns completion, including popup-to-result navigation.
     }
@@ -502,19 +643,21 @@ async function stopRun() {
 
 if (chrome.webNavigation?.onCreatedNavigationTarget) {
   chrome.webNavigation.onCreatedNavigationTarget.addListener((details) => {
-    void (async () => {
-      const state = await loadState();
-      if (!state || state.state !== "RUNNING") return;
-      const job = state.jobs.find((item) => item.status === "RUNNING" && item.workerTabId === details.sourceTabId && ["POPUP_OPENING", "POPUP_CONFIG"].includes(item.stage));
-      if (!job || !Number.isInteger(details.tabId)) return;
-      if (job.monthlySubmitOnly && job.popupTabId && job.popupTabId !== details.tabId) return;
-      job.popupTabId = details.tabId;
+    void withAssignmentState(async () => {
+      if (!Number.isInteger(details.tabId)) return;
       const tab = await chrome.tabs.get(details.tabId).catch(() => null);
+      if (!isTargetPopup(details.url) && !isTargetPopup(tab?.url)) return;
+      const state = await loadState();
+      if (state?.state !== "RUNNING") return;
+      const job = state.jobs.find(item => item.status === "RUNNING" && item.workerTabId === details.sourceTabId &&
+        ["POPUP_OPENING", "POPUP_CONFIG"].includes(item.stage));
+      if (!job || job.submitStarted || (Number.isInteger(job.popupTabId) && job.popupTabId !== details.tabId)) return;
+      if (job.monthlySubmitOnly && Number.isInteger(details.sourceFrameId) && details.sourceFrameId !== job.workerFrameId) return;
+      job.popupTabId = details.tabId;
       job.popupWindowId = tab?.windowId ?? null;
-      job.message = `${job.mode === "PRICE" ? "판매가" : "옵션"} 송신창 생성 감지`;
       await saveState(state);
       setTimeout(() => void bindPopup(job.id), 120);
-    })();
+    });
   });
 }
 
@@ -578,7 +721,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     ? `${message.jobId}:${message.stage}` : null;
   if (permitId && submitPermitsInFlight.has(permitId)) { sendResponse({ ok: false }); return false; }
   if (permitId) submitPermitsInFlight.add(permitId);
-  void (async () => {
+  const respond = async () => {
     try {
       if (message?.type === "A21_GET_PLAN") return sendResponse({ ok: true, plan: await fetchPlan() });
       if (message?.type === "A21_GET_STATE") return sendResponse({ ok: true, state: publicState(await loadState()) });
@@ -588,9 +731,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const state = await loadState();
         const job = state?.jobs?.find((item) => item.id === String(message.jobId));
         if (state && job && job.status === "RUNNING") {
+          if (job.monthlySubmitOnly && message.stage === "SEARCH_SUBMITTED" &&
+              (job.stage !== "SEARCH_CONFIG" || sender.tab?.id !== job.workerTabId || sender.frameId !== job.workerFrameId)) return sendResponse({ ok: false });
           if (message.stage === "POPUP_OPENING") {
             if (sender.tab?.id !== job.workerTabId || sender.frameId !== job.workerFrameId ||
                 job.stage !== "SEARCH_SUBMITTED" || Number.isInteger(job.popupTabId)) return sendResponse({ ok: false });
+            // Even a legacy journal rolled back to SEARCH_SUBMITTED cannot authorize a second popup.
+            if (job.monthlySubmitOnly && (await newPopupCandidates(state, job)).length) return sendResponse({ ok: false });
             if (job.mode === "PRICE") {
               if (!["E", "J"].includes(message.mallPriceSource)) return sendResponse({ ok: false });
               job.mallPriceSource = message.mallPriceSource;
@@ -615,6 +762,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               return sendResponse({ ok: false });
             }
           }
+          if (job.monthlySubmitOnly && message.stage === "SEARCH_SUBMITTED") job.searchJournalVersion = 25;
           job.stage = String(message.stage || job.stage);
           job.selectedRowCount = Number(message.selectedRowCount || job.selectedRowCount || 0);
           job.totalResultCount = Number(message.totalResultCount || job.totalResultCount || 0);
@@ -636,6 +784,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return sendResponse({ ok: true });
       }
       if (message?.type === "A21_JOB_FAILURE") {
+        const live = (await loadState())?.jobs.find(item => item.id === message.jobId);
+        if (live?.monthlySubmitOnly) {
+          const fromList = sender.tab?.id === live.workerTabId && sender.frameId === live.workerFrameId && listStages.includes(live.stage);
+          const fromPopup = sender.tab?.id === live.popupTabId && sender.frameId === live.popupFrameId && isTargetPopup(sender.url) &&
+            ["POPUP_CONFIG", "SUBMIT_CLICKED"].includes(live.stage);
+          if (!fromList && !fromPopup) return sendResponse({ ok: false });
+        }
         await failJob(String(message.jobId), String(message.code || "V020_FAILED"), String(message.message || "작업 실패"));
         return sendResponse({ ok: true });
       }
@@ -645,7 +800,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const candidates = state?.jobs?.filter((item) => item.status === "RUNNING" && ["POPUP_OPENING", "POPUP_CONFIG"].includes(item.stage)) || [];
         if (!state || state.state !== "RUNNING" || !Number.isInteger(tabId) || candidates.length !== 1) return sendResponse({ ok: false, error: "popup_claim_not_unique" });
         const job = candidates[0];
-        if (job.monthlySubmitOnly && (job.submitStarted || (!job.popupTabId && sender.tab.openerTabId !== job.workerTabId))) return sendResponse({ ok: false });
+        if (job.monthlySubmitOnly && (!isTargetPopup(sender.url) || sender.frameId !== 0 || job.submitStarted || (!job.popupTabId && sender.tab.openerTabId !== job.workerTabId))) return sendResponse({ ok: false });
         if (!job.popupTabId) job.popupTabId = tabId;
         if (job.popupTabId !== tabId) return sendResponse({ ok: false, error: "popup_claim_tab_mismatch" });
         job.popupWindowId = sender?.tab?.windowId ?? null;
@@ -661,6 +816,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     } finally {
       if (permitId) submitPermitsInFlight.delete(permitId);
     }
-  })();
+  };
+  if (["A21_STAGE", "A21_POPUP_CLAIM_V020", "A21_JOB_FAILURE"].includes(message.type)) void withAssignmentState(respond);
+  else void respond();
   return true;
 });

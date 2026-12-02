@@ -5,13 +5,15 @@ import type { ReceiptOnSaleRow } from "@/lib/receiptOnSaleCore";
 
 const labels = { ACCEPTED: "접수 완료", HELD: "보류", STARTED: "결과 대기", PENDING: "전송 대기" } as const;
 
-export function ReceiptOnSalePanel({ draftId, rows, setRows }: {
+export function ReceiptOnSalePanel({ draftId, rows, setRows, onBusy }: {
   draftId: string;
+  onBusy?: (busy: boolean) => void;
   rows: ReceiptOnSaleRow[] | null;
   setRows: (rows: ReceiptOnSaleRow[] | null) => void;
 }) {
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  useEffect(() => { onBusy?.(busy); return () => onBusy?.(false); }, [busy, onBusy]);
   const running = useRef(false);
   const controller = useRef<AbortController | null>(null);
   useEffect(() => {

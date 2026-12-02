@@ -344,6 +344,21 @@ importScripts("background-v044.js", "monthly-price-dom.js");
     if (!state || state.state !== "RUNNING" || state.stopped) return;
     const jobs = activeMonthlyJobs(state);
     const failed = jobs.find((job) => ["FAILED", "STOPPED"].includes(job.status) && job.monthlyFailureRollback !== true);
+    if (failed && state.monthlySubmitOnly && !jobs.some(job => job.status === "RUNNING")) {
+      const failures = jobs.filter(job => job.status === "FAILED");
+      const localPreflight = job => !job.submitStarted && !job.submitReceipt &&
+        ["A21_EMPTY_RESULT", "A21_GOODSKEY_RESULT_MISSING", "A21_VISIBLE_ROW_COUNT_MISMATCH"].includes(job.error);
+      if (failures.length && failures.every(localPreflight)) {
+        const blockedKeys = new Set(failures.map(job => job.goodsKeys[0]));
+        for (const job of jobs.filter(job => job.status === "QUEUED" && blockedKeys.has(job.goodsKeys[0]))) {
+          job.status = "STOPPED"; job.stage = "BLOCKED_BY_PRIOR_PHASE";
+          job.message = "이 상품의 선행 송신 대상 확인 필요";
+        }
+        await saveState(state);
+        const next = jobs.find(job => job.status === "QUEUED");
+        if (next) { await launchQueued(state, [next]); return; }
+      }
+    }
     if (failed) {
       if (jobs.some((job) => job.status === "RUNNING" && job.monthlyFailureRollback !== true)) return;
       for (const job of jobs) {
@@ -415,6 +430,14 @@ importScripts("background-v044.js", "monthly-price-dom.js");
     state.state = finalItems.some((row) => row.state !== "SUCCEEDED") ? "PARTIAL_FAILURE" : "SUCCEEDED";
     await saveState(state);
     await remember(state);
+  };
+  const advanceMonthlyQueue = pump;
+  let advancingReceipt = null;
+  pump = async function advanceOnce() {
+    const state = await loadState();
+    if (!state?.monthlySubmitOnly) return advanceMonthlyQueue();
+    if (!advancingReceipt) advancingReceipt = advanceMonthlyQueue().finally(() => { advancingReceipt = null; });
+    return advancingReceipt;
   };
   function rowContainsGoodsKey(row, goodsKey) {
     const key = String(goodsKey);
@@ -851,7 +874,7 @@ importScripts("background-v044.js", "monthly-price-dom.js");
     try {
       const history = (await chrome.storage.local.get(BATCH_HISTORY))[BATCH_HISTORY] || {};
       const current = await loadState();
-      if (current?.monthlyBatchId === payload.batchId) return (await remember(current)) || batchReport(current);
+      if (current?.monthlyBatchId === payload.batchId) { const latest = await loadState(); if (latest?.monthlyBatchId === payload.batchId) return (await remember(latest)) || batchReport(latest); }
       if (history[payload.batchId]) return history[payload.batchId];
       if (current?.state === "RUNNING") throw new Error("MONTHLY_PRICE_EXTENSION_BUSY");
       const items = await canonicalBatch(payload);
@@ -863,7 +886,7 @@ importScripts("background-v044.js", "monthly-price-dom.js");
       const sourceUrl = source?.url || SHOPLING_SOURCE_URL;
       if (current?.monthlyToken || current?.monthlyBatchId) await remember(current);
       const state = {
-        version: "0.5.24",
+        version: "0.5.25",
         runId: `monthly-batch-${payload.batchId}`,
         monthlyBatchId: payload.batchId,
         monthlyItems: items,
@@ -901,20 +924,43 @@ importScripts("background-v044.js", "monthly-price-dom.js");
         const restore = { ...batch, id: `restore-${batch.id}`, monthlyModes: ["STATUS_SOLD_OUT"] };
         state.batches.push(restore); addJobs(state, restore);
       }
-      await saveState(state); await remember(state); await pump();
+      await saveState(state); await remember(state); await armActiveReceipt(); await pump();
       return batchReport(await loadState());
     } finally { startBusy = false; }
   }
+  const receiptAlarm = "a21-receipt-progress";
+  async function wakeActiveReceipt() {
+    const state = await loadState();
+    if (!state?.monthlySubmitOnly || state.state !== "RUNNING" || state.stopped) {
+      await chrome.alarms?.clear(receiptAlarm);
+      return;
+    }
+    if (state.jobs.some(job => job.status === "RUNNING")) await wakeReceiptPopup();
+    else await pump();
+  }
+  chrome.alarms?.onAlarm.addListener(alarm => {
+    if (alarm.name === receiptAlarm) void wakeActiveReceipt().catch(() => {});
+  });
+  async function armActiveReceipt() {
+    const state = await loadState();
+    if (state?.monthlySubmitOnly && state.state === "RUNNING" && !state.stopped)
+      await chrome.alarms?.create(receiptAlarm, { periodInMinutes: 1 });
+  }
+  chrome.runtime.onStartup?.addListener(() => void armActiveReceipt());
+  chrome.runtime.onInstalled?.addListener(() => void armActiveReceipt());
+
   async function batchStatus(payload) {
     await globalThis.commerceOsWakeA21MonthlyResult?.();
     const current = await loadState();
+    if (current?.monthlyBatchId === payload.batchId && current.monthlySubmitOnly && typeof wakeReceiptPopup === "function")
+      await wakeReceiptPopup();
     const unacknowledged = current?.monthlyBatchId === payload.batchId && current.monthlySubmitOnly &&
       current.jobs.find(job => job.status === "RUNNING" && job.stage === "SUBMIT_CLICKED" && Date.now() - job.submitStartedAt >= 30_000);
     if (unacknowledged) {
       await monitorResult(unacknowledged.id);
       return batchReport(await loadState());
     }
-    if (current?.monthlyBatchId === payload.batchId) return (await remember(current)) || batchReport(current);
+    if (current?.monthlyBatchId === payload.batchId) { const latest = await loadState(); if (latest?.monthlyBatchId === payload.batchId) return (await remember(latest)) || batchReport(latest); }
     return (await chrome.storage.local.get(BATCH_HISTORY))[BATCH_HISTORY]?.[payload.batchId] || { batchId: payload.batchId, state: "MISSING", items: [] };
   }
 
@@ -934,7 +980,7 @@ importScripts("background-v044.js", "monthly-price-dom.js");
       const sourceUrl = source?.url || SHOPLING_SOURCE_URL;
       if (current?.monthlyToken) await remember(current);
       const batches = buildBatches([{ goodsKey: item.goodsKey }]);
-      const state = { version: "0.5.24", runId: `monthly-${payload.token}`, monthlyToken: payload.token, monthlyGoodsKey: item.goodsKey,
+      const state = { version: "0.5.25", runId: `monthly-${payload.token}`, monthlyToken: payload.token, monthlyGoodsKey: item.goodsKey,
         monthlySubmitOnly: item.transmission.completionBasis === "SHOPLING_SUBMIT",
         monthlyNeedsSellingStatus: item.transmission.completionBasis !== "SHOPLING_SUBMIT" && item.plan.saleStatusTransition?.target === "B",
         monthlyRestoreSoldOut: item.transmission.completionBasis !== "SHOPLING_SUBMIT" && item.plan.saleStatusTransition?.restoreAfterTransmission === true,
@@ -944,7 +990,7 @@ importScripts("background-v044.js", "monthly-price-dom.js");
       for (const batch of batches) addJobs(state, batch);
       // Persist the token before opening any transmitting window. Recovery never
       // silently falls back to the old unscoped latest-proposal PLAN_URL.
-      await saveState(state); await remember(state); await pump();
+      await saveState(state); await remember(state); await armActiveReceipt(); await pump();
       return report(await loadState());
     } finally { startBusy = false; }
   }
@@ -960,7 +1006,7 @@ importScripts("background-v044.js", "monthly-price-dom.js");
     void (async () => {
       try {
         const payload = message.payload || {};
-        if (message.type === "MONTHLY_PRICE_PING") return sendResponse({ ok: true, version: "0.5.24" });
+        if (message.type === "MONTHLY_PRICE_PING") return sendResponse({ ok: true, version: "0.5.25" });
         if (message.type === "MONTHLY_PRICE_LOGIN_OPEN" || message.type === "MONTHLY_PRICE_LOGIN_STATUS") {
           return sendResponse({ ok: true, loginState: await loginWindow(sender, message.type === "MONTHLY_PRICE_LOGIN_OPEN", payload.expired === true) });
         }

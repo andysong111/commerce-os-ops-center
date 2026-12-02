@@ -6,6 +6,7 @@ export type ReceiptOnSaleRow = {
   barcode: string; receiptId: string; quantity: number; jobId: string;
   state: "PENDING" | "STARTED" | "ACCEPTED" | "HELD"; message: string; canStart: boolean; canHold?: boolean;
   canRecheck?: boolean;
+  expectedGoodsKeys?: string[];
   stockBasis?: "EXACT" | "PHYSICAL_RECEIPT";
 };
 type ReceiptTarget = Pick<ReceiptOnSaleRow, "barcode" | "receiptId" | "quantity" | "jobId"> & { receivedAt: number; verifiedPhysical: boolean };
@@ -52,7 +53,11 @@ export function receiptOnSaleState(target: ReceiptTarget, report: InventoryStock
   if (end && start) {
     if (end.outcome === "SUCCEEDED" && receiptRecord(end.evidence).stockPlanComplete === true) {
       const failures = Number(receiptRecord(end.evidence).marketFailureCount);
-      return { ...target, state: "ACCEPTED", message: failures > 0 ?
+      const expected = receiptRecord(start.evidence).expected;
+      const expectedGoodsKeys = Array.isArray(expected) ? [...new Set(expected
+        .map(entry => /^(?:OPTION_SEND|PRODUCT_SALE_STATUS_SEND):([0-9]+)$/.exec(String(entry))?.[1])
+        .filter((key): key is string => Boolean(key)))] : [];
+      return { ...target, state: "ACCEPTED", expectedGoodsKeys, message: failures > 0 ?
         `Shopling 접수 완료 · 마켓 실패 표시 ${failures}건` : "Shopling 전송 접수 확인", canStart: false };
     }
     return held(String(end.message || "전송 결과 확인 필요"));

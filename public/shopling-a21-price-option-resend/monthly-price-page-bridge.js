@@ -37,6 +37,6 @@
     }
   };
 
-  globalThis[slot] = { version: "0.5.24", listener };
+  globalThis[slot] = { version: "0.5.25", listener };
   window.addEventListener("message", listener);
 })();

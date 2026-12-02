@@ -196,3 +196,15 @@ test('unresolved popup protects overlapping listing keys, independent keys stay 
     if(blocked)assert.match(result.message,/BAC2-1/);
   }
 });
+
+test('every received B-code needs its full accepted listing scope and both price/option submissions',async()=>{
+  const {receiptPriceCoverage}=await import('../src/lib/receiptPriceCoverage.ts');
+  const rows=[{barcode:'A',state:'ACCEPTED',expectedGoodsKeys:['11','12']},{barcode:'B',state:'PENDING',message:'대기'},
+    {barcode:'C',state:'ACCEPTED',expectedGoodsKeys:[]}];
+  const item={goodsKey:'11',state:'TRANSMITTED',candidate:{options:[{barcode:'A'}]},
+    transmission:{completionBasis:'SHOPLING_SUBMIT',result:'SHOPLING_PRICE_OPTION_SUBMITTED'}};
+  assert.deepEqual(receiptPriceCoverage(rows,[item]).map(x=>x.complete),[false,false,false]);
+  assert.match(receiptPriceCoverage(rows,[item])[0].message,/12/);
+  assert.equal(receiptPriceCoverage(rows,[item,{...item,goodsKey:'12',state:'VERIFIED'}])[0].complete,false);
+  assert.equal(receiptPriceCoverage(rows,[item,{...item,goodsKey:'12'}])[0].complete,true);
+});
