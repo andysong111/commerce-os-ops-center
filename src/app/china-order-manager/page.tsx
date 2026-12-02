@@ -469,14 +469,9 @@ export default async function ChinaOrderManagerPage({
   const fundingDone = selectedFundingCloses.length > 0;
   const transmissionConfirmed = Boolean(selectedDraftId && receiptDone && (forwarderDone || voucherDone) &&
     (await readManualRun(selectedDraftId,selectedMonth).catch(()=>null))?.done);
-  const currentFundingTarget = costRows.find(
-    (row) => (row.summary?.actualCostKrw ?? 0) > 0,
-  );
-  const currentFundingStored = currentFundingTarget
-    ? fundingCloses.find(
-        (row) => row.draftId === currentFundingTarget.draftId,
-      ) ?? null
-    : null;
+  const currentFundingTarget = costRows.find(row=>row.draftId===selectedDraftId && (row.summary?.actualCostKrw ?? 0)>0)
+    ?? (transmissionConfirmed && selectedEffectiveForwarderCloses[0] ? {draftId:selectedDraftId,summary:selectedEffectiveForwarderCloses[0]} : null);
+  const currentFundingStored = selectedFundingCloses[0] ?? null;
   const actionNeeded =
     releasableQuantity > 0 ||
     (hasOrder && !barcodeStageDone) ||
@@ -738,6 +733,10 @@ export default async function ChinaOrderManagerPage({
               );
             })}
 
+            {transmissionConfirmed && voucherVerified && !forwarderDone && !costRows.length && (
+              <InternalChinaForwarderCostFallback draftId={selectedDraftId} cycleMonth={selectedMonth}
+                invoiceAmount={Number(voucherPosted?.invoiceKrw)} warning="입고 전표에 확정한 청구액으로 실제 총지출을 마감해 주세요." />
+            )}
             {(currentFundingStored || (transmissionConfirmed && currentFundingTarget?.draftId === selectedDraftId)) && currentFundingTarget?.summary?.actualCostKrw ? (
               <InternalChinaFundingClosePanel
                 draftId={currentFundingTarget.draftId}
@@ -878,7 +877,7 @@ export default async function ChinaOrderManagerPage({
             <FlowStep
               number="7"
               title="자금 마감"
-              href={transmissionConfirmed && forwarderDone && !fundingDone ? "#monthly-funding-close" : undefined}
+              href={transmissionConfirmed && !fundingDone ? currentFundingTarget ? "#monthly-funding-close" : "#purchase-run-input-workspace" : undefined}
               actionLabel="월 자금 마감 보기"
               state={fundingDone ? "done" : transmissionConfirmed ? "active" : "wait"}
               detail={
