@@ -8,6 +8,8 @@
 
 # next.js
 /.next/
+/.bcode-analytics/
+/.tmp/bcode-sales-claims/
 /out/
 
 # production

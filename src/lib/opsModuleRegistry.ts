@@ -111,6 +111,13 @@ const isolatedBaseModules: readonly CommerceModule[] = extendedModuleRegistry.ma
 );
 
 export const opsModuleRegistry: readonly CommerceModule[] = [
+  {
+    id: "bcode-sales-claims", title: "B코드별 매출·클레임",
+    description: "상품별 주문매출과 반품·취소·교환 접수 추이를 비교합니다.",
+    status: "available", route: "/bcode-sales-claims", category: "판매·가격",
+    inputType: "샵플링 주문·클레임, 기준월과 분석 기간", outputType: "B코드별 그래프와 발주 분석용 일별 자료",
+    historySupport: true, externalProject: false, note: null, actionLabel: "매출·클레임 분석 열기",
+  },
   reliabilityLearningModule,
   domeggookPeriodExtensionModule,
   inventoryStockOperationsModule,
