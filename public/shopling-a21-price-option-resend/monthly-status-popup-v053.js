@@ -81,7 +81,7 @@
     return Boolean(modeRadio()?.checked && statusControl(mode)?.checked && payloadExists());
   }
 
-  function mainSubmit(mode) {
+  function mainSubmit(mode, selectedJoinIds) {
     return new Promise((resolve) => {
       const nonce = `monthly-status-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
       let settled = false;
@@ -95,7 +95,7 @@
         resolve(body);
       };
       document.addEventListener(RESPONSE_EVENT, onResponse);
-      document.dispatchEvent(new CustomEvent(REQUEST_EVENT, { detail: JSON.stringify({ nonce, mode }) }));
+      document.dispatchEvent(new CustomEvent(REQUEST_EVENT, { detail: JSON.stringify({ nonce, mode, selectedJoinIds }) }));
       setTimeout(() => {
         if (settled) return;
         cleanup();
@@ -112,6 +112,20 @@
     await chrome.runtime.sendMessage({ type: "A21_STAGE", jobId, stage: nextStage, message }).catch(() => null);
   }
 
+  globalThis.receiptBulkSelling = async (command,ids) => {
+    const compact=s=>(s || "").replace(/\s/g,"");
+    const modes=[...document.querySelectorAll('input[name="modify_tp"][type="radio"]')].filter(r=>
+      compact(r.closest("label,td")?.textContent)==="상품판매상태송신" || compact(r.nextSibling?.textContent)==="상품판매상태송신");
+    const controls=[...document.querySelectorAll("tr")].filter(r=>[...r.cells].some(c=>compact(c.textContent)==="판매중"))
+      .flatMap(r=>[...r.querySelectorAll(':scope > td input[type="radio"]')]).filter(r=>r.name!=="modify_tp" && !r.disabled);
+    if(modes.length!==1 || controls.length!==1)throw Error("상품판매상태송신과 판매중 선택 항목을 정확히 확인할 수 없습니다.");
+    if(command==="configure"){setControl(modes[0]);setControl(controls[0]);}
+    if(!modes[0].checked || !controls[0].checked)throw Error("판매중 선택이 변경되었습니다.");
+    if(command==="configure")return true;
+    const receipt=await mainSubmit("STATUS_SELLING",[...ids].sort());
+    if(!receipt?.ok || !receipt.invoked || !receipt.dialogs?.some(d=>d.type==="confirm" && /수정전송\s*할\s*상품/.test(d.text)))throw Error("판매중 원본 송신 확인이 필요합니다.");
+    return true;
+  };
   async function execute(message) {
     if (!STATUS_MODES.has(String(message?.mode || ""))) return;
     if (busy) return;

@@ -403,6 +403,47 @@
     return fail(assignment.jobId, "A21_RESULT_TIMEOUT", "상품수정 송신 후 180초 동안 확정 성공 결과를 확인하지 못했습니다.");
   }
 
+  // Called only inside the dedicated list tab owned by the receipt coordinator.
+  globalThis.receiptBulkList = (command, query, expected) => {
+    if (location.pathname !== "/prodlinkage/goods_prod_join_list.phtml") throw Error("A21 목록에 로그인해 주세요.");
+    const input = findSearchInput();
+    const label = query.byId ? "상품연동번호" : "샵플링상품코드";
+    const field = [...(input?.closest("tr")?.querySelectorAll("select") || [])].find(select =>
+      [...select.options].some(o=>normalize(o.textContent)==="샵플링상품코드") &&
+      [...select.options].some(o=>normalize(o.textContent)==="상품연동번호"));
+    if (!input || !field) throw Error("A21 다중검색 항목을 확인하세요.");
+    if (command === "search") {
+      if (!enableAllDateSearch() || !setPageSize500() || !selectOptionByText(field,label) ||
+          normalize(field.selectedOptions[0]?.textContent)!==label || !selectMallSpecificPriceSource()) throw Error("A21 전체 기간·검색 항목·쇼핑몰별 판매가를 확인하세요.");
+      input.value=query.ids.join(","); input.dispatchEvent(new Event("change",{bubbles:true}));
+      if(!clickSearchNear(input)) throw Error("A21 검색을 시작하지 못했습니다.");
+      return true;
+    }
+    if(input.value.trim()!==query.ids.join(",") || normalize(field.selectedOptions[0]?.textContent)!==label) return null;
+    const result=searchResultEvidence();
+    if(!result.ready)return null;
+    if(result.total>500)return {overflow:true};
+    const compact=v=>normalize(v).replace(/\s/g,"");
+    const boxes=[...document.querySelectorAll('input[type="checkbox"][name="prod_join_chk[]"]')];
+    if(boxes.length!==result.total)throw Error("조회 건수와 상품연동번호 수가 다릅니다.");
+    const rows=boxes.map(box=>{
+      const tr=box.closest("tr"), table=tr.closest("table");
+      const header=[...table.rows].find(r=>[...r.cells].some(c=>compact(c.textContent).includes("샵플링상품코드")) && [...r.cells].some(c=>compact(c.textContent).includes("쇼핑몰명")));
+      const index=t=>header?[...header.cells].findIndex(c=>compact(c.textContent).includes(t)):-1;
+      const cell=tr.cells[index("샵플링상품코드")], market=tr.cells[index("쇼핑몰명")];
+      const key=normalize(cell?.querySelector("a")?.textContent);
+      const mall=normalize(market?.innerText.split("\n").map(s=>s.trim()).find(Boolean));
+      if(!/^\d+$/.test(key)||!mall||!/^\d+$/.test(box.value)||box.disabled)throw Error("상품연동번호·상품번호·쇼핑몰을 확인할 수 없는 행이 있습니다.");
+      return {id:box.value,key,mall};
+    });
+    if(command==="read")return {rows,source:selectMallSpecificPriceSource()};
+    if(command!=="open" || !query.byId || !rows.length || rows.length>200 || rows.length!==expected.length)throw Error("묶음 대상 수가 다릅니다.");
+    const source=selectMallSpecificPriceSource();
+    if(!source || rows.some(row=>!expected.some(r=>r.id===row.id && r.key===row.key && r.label===row.mall)))throw Error("원래 상품·대상 쇼핑몰이 변경되었습니다.");
+    for(const box of boxes)if(!setControl(box,true))throw Error("조회된 마켓 행을 모두 선택하지 못했습니다.");
+    if(!clickModifySend())throw Error("상품 수정전송 창을 열지 못했습니다.");
+    return {source};
+  };
   async function configureAndSearch(assignment) {
     if (role() !== "A21_LIST") return fail(assignment.jobId, "A21_LIST_NOT_DETECTED", "A21 목록 화면을 확인하지 못했습니다.");
     if (!Array.isArray(assignment.goodsKeys) || assignment.goodsKeys.length < 1 || assignment.goodsKeys.length > 200) {

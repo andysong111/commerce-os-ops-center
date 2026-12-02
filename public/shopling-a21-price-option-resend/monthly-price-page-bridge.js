@@ -15,7 +15,7 @@
   const listener = (event) => {
     const message = event.data;
     if (event.source !== window || event.origin !== location.origin || message?.channel !== channel || message.direction !== "request" || typeof message.requestId !== "string" || message.requestId.length > 100) return;
-    if (!["PING", "LOGIN_OPEN", "LOGIN_STATUS", "READ", "MARKET_READ", "START", "STATUS", "BATCH_START", "BATCH_STATUS"].includes(message.command)) return;
+    if (!["PING", "LOGIN_OPEN", "LOGIN_STATUS", "READ", "MARKET_READ", "START", "STATUS", "BATCH_START", "BATCH_STATUS","SERIAL_SCAN","SERIAL_INIT","SERIAL_POLL"].includes(message.command)) return;
 
     const runtime = globalThis.chrome?.runtime;
     if (!runtime || typeof runtime.sendMessage !== "function") {
@@ -37,6 +37,6 @@
     }
   };
 
-  globalThis[slot] = { version: "0.5.27", listener };
+  globalThis[slot] = { version: "0.5.28", listener };
   window.addEventListener("message", listener);
 })();

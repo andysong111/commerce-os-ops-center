@@ -6,7 +6,7 @@ import { waitForShoplingStockIdle } from "./shoplingStockReadyBarrier";
 export class ShoplingWriteResponseError extends Error {}
 
 type StockProof = { type: "stock"; jobId: string; barcode: string; desiredStatus: string; since: number };
-type PriceProof = { type: "batch" | "single"; payload: Record<string, unknown> };
+type PriceProof = { type: "batch" | "single" | "serial"; payload: Record<string, unknown> };
 type Proof = StockProof | PriceProof;
 type Journal = { ticket: CardTicket; proof?: Proof; settleAfter?: number; stockFinished?: boolean };
 const prefix = "commerce:shopling-card-turn:";
@@ -59,6 +59,7 @@ async function archivedWorkerEnded(ticket: CardTicket, proof: StockProof) {
   });
 }
 function terminalPrice(p: PriceProof, report?: Record<string, unknown>) {
+  if (p.type==="serial")return report?.state==="DONE" && (report.receipt as {token?:string}|undefined)?.token===p.payload.token;
   if (!report || !["SUCCEEDED","PARTIAL_FAILURE","STOPPED","RELIST_REQUIRED","FAILED"].includes(String(report.state))) return false;
   return p.type === "batch" ? report.batchId === p.payload.batchId :
     report.token === p.payload.token && report.fingerprint === p.payload.fingerprint;
@@ -80,7 +81,7 @@ async function reconcile(id: string) {
       if (!await stockReceipt(p) && !await archivedWorkerEnded(entry.ticket, p)) return;
       await waitForShoplingStockIdle();
     } else if (p) {
-      const { report } = await monthlyPriceBridge(p.type === "batch" ? "BATCH_STATUS" : "STATUS", p.payload, 5000);
+      const { report } = await monthlyPriceBridge(p.type === "serial" ? "SERIAL_POLL" : p.type === "batch" ? "BATCH_STATUS" : "STATUS", p.payload, 5000);
       if (!terminalPrice(p, report)) return;
     }
     await release(entry);
@@ -165,6 +166,7 @@ export async function acquireShoplingTurn(kind: CardKind, key: string, label: st
     },
     async price(command: string, payload: Record<string, unknown> = {}, timeoutMs?: number) {
       await arm();
+      if(command==="SERIAL_POLL"){entry.proof={type:"serial",payload:{token:payload.token}};save(entry);}
       if (command === "BATCH_START" || command === "START") {
         entry.proof = command === "BATCH_START" ? { type: "batch", payload: { batchId: payload.batchId } } :
           { type: "single", payload: { token: payload.token, goodsKey: payload.goodsKey, fingerprint: payload.fingerprint } };

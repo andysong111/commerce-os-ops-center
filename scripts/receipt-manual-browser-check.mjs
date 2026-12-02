@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
 import path from "node:path";
+import { planMarketRows, serialCursor } from "../src/lib/receiptSerialFlow.ts";
 import { manualProgress } from "../src/lib/receiptManualFlow.ts";
 
 const tools = createRequire(path.resolve(process.env.MONTHLY_PRICE_BROWSER_TOOLS || "/tmp/monthly-price-browser","package.json"));
@@ -50,4 +51,42 @@ try{
   }
   await page.getByText("다음 단계 열림").waitFor();await page.reload();await page.getByText("다음 단계 열림").waitFor();
   assert.deepEqual(errors,[]);console.log("PASS · real manual receipt panel, parent → option → price → option, durable refresh and completion");
+  // Drive the real step-6 button against isolated queue, API and extension transports.
+  const auto=await browser.newPage(), actions=[],plans=new Map(),logs=[];
+  let enabled=false,permit=null;
+  const autoState=()=>{
+    const p=manualProgress(scope,["B1"],events.filter(e=>["indexed","saved"].includes(e.type)).concat(logs),items,true);
+    const plan=plans.get(p.next);
+    return {...p,codes:["B1"],priorTransmission:false,serialActive:enabled,serial:plan?{...serialCursor(plan,logs),total:plan.rows.length,fingerprint:plan.fingerprint}:null};
+  };
+  await auto.route("**/api/shopling-card-queue",r=>r.fulfill({json:{state:"active"}}));
+  await auto.route("**/api/china-order-manager/manual-transmission**",async r=>{
+    const v=autoState(),b=r.request().postDataJSON() || {};
+    if(b.action==="serialStart")enabled=true;
+    if(b.action==="serialPlan")plans.set(v.next,planMarketRows(v.next,v.nextHash,v.next==="parent"?[{keys:v.stock.keys,malls:[]}]:v.next==="options"?[{keys:v.stock.optionKeys,malls:[]}]:v.prices.groups,b.rows));
+    if(b.action==="serialPermit")permit=v.serial.batch;
+    if(b.action==="serialResult")logs.push({type:"serialResult",token:b.token,receipt:b.receipt,scope});
+    if(b.action==="serialAdvance"){
+      assert.equal(v.serial.batch,null);actions.push(v.next);
+      logs.push({scope,type:v.next,fingerprint:v.nextHash,occurredAt:new Date().toISOString()});
+    }
+    return r.fulfill({json:r.request().method()==="GET"?v:{ok:true}});
+  });
+  await auto.exposeFunction("serialFixtureReply",({command,payload})=>{
+    if(command==="PING")return {ok:true,version:"0.5.28"};
+    if(command==="SERIAL_SCAN")return {ok:true,report:{rows:payload.ids.map(key=>({key,id:"3"+key,mall:"옥션"}))}};
+    if(command==="SERIAL_INIT")return {ok:true,report:{state:"READY"}};
+    if(command==="SERIAL_POLL")return {ok:true,report:{state:"DONE",receipt:{token:permit.token,popup:16,frame:0,rows:permit.rows.map(r=>({id:r.id,outcome:"success"}))}}};
+    throw Error("unexpected "+command);
+  });
+  await auto.addInitScript(()=>window.addEventListener("message",async e=>{
+    const m=e.data;if(m?.channel!=="commerce-os-monthly-price-v1" || m.direction!=="request")return;
+    window.postMessage({...m,direction:"response",response:await window.serialFixtureReply(m)},location.origin);
+  }));
+  await auto.goto("http://127.0.0.1:"+server.address().port);
+  await auto.getByRole("button",{name:"200건씩 순차 자동 송신"}).click();
+  await auto.getByRole("button",{name:"전송 완료 확인",exact:true}).waitFor();
+  assert.deepEqual(actions,["parent","options","price","pricedOptions"]);
+  console.log("PASS · one step-6 click recorded four stages and preserved operator completion");
+
 }finally{await browser?.close();server.close();}
