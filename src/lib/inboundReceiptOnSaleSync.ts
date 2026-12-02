@@ -3,12 +3,12 @@ import type { ReceiptOnSaleRow } from "./receiptOnSaleCore";
 import { acquireShoplingTurn, type ShoplingTurn } from "./shoplingCardTurn";
 import { waitForShoplingStockIdle } from "./shoplingStockReadyBarrier";
 import { requireShoplingAuthenticatedSession } from "./shoplingStockSessionPreflight";
-import { supportsMallPriceDropdown, supportsStockParentFinalization } from "./shoplingStockLaunchPlan";
+import { supportsStockPopupRecovery, supportsStockParentFinalization } from "./shoplingStockLaunchPlan";
 
 const endpoint = "/api/china-order-manager/receipt-on-sale";
 const bridge = "COMMERCE_OS_SHOPLING_STOCK_SYNC_";
 type Job = { jobId: string; barcode: string; desiredStatus: "ON_SALE"; stockBatchPlan: string };
-type Reply = { ok: boolean; rows: ReceiptOnSaleRow[]; outcome?: string; job?: Job; message?: string };
+type Reply = { ok: boolean; rows: ReceiptOnSaleRow[]; outcome?: string; workerArchived?: boolean; job?: Job; message?: string };
 async function request(url: string, init: RequestInit = {}, retry = true, retrying?: () => void): Promise<Reply> {
   for (let i = 0; ; i++) {
     const response = await fetch(url, { ...init, cache: "no-store", credentials: "same-origin" }).catch(() => null);
@@ -45,15 +45,22 @@ function resultFrom(event: MessageEvent) {
 }
 
 export function watchReceiptOnSaleRecovery(draftId: string, rows: ReceiptOnSaleRow[], changed: () => void, failed: (message: string) => void) {
-  const ids = new Set(rows.filter(r => r.state === "STARTED" || (r.state === "HELD" && !r.canRecheck)).map(r => r.jobId));
+  const eligible = new Map(rows.filter(r => r.state === "STARTED" || (r.state === "HELD" && !r.canRecheck)).map(r => [r.jobId, r]));
   const saving = new Set<string>();
   const listen = (event: MessageEvent) => {
     const r = resultFrom(event);
-    if (!r || !ids.has(r.jobId) || saving.has(r.jobId) || r.outcome !== "SUCCEEDED") return;
-    saving.add(r.jobId);
-    void post(draftId, "finish", r).then(saved => { if (saved.outcome === "SUCCEEDED") changed(); }).catch(error => { saving.delete(r.jobId); failed(error.message); });
+    const row = r && eligible.get(r.jobId);
+    if (!r || !row || row.barcode !== r.barcode) return;
+    const evidence = r.evidence;
+    const latePartial = r.outcome === "UNCERTAIN" && evidence?.code === "SHOPLING_HF102_PARTIAL_OR_UNCERTAIN" &&
+      evidence.failureCode === "HF86_TRUSTED_CLICK_POPUP_TIMEOUT";
+    if (row.state !== "STARTED" && r.outcome !== "SUCCEEDED" && !latePartial) return;
+    const key = r.jobId + ":" + r.outcome;
+    if (saving.has(key)) return;
+    saving.add(key);
+    void post(draftId, "finish", r).then(saved => { if (row.state === "STARTED" || saved.outcome === "SUCCEEDED") changed(); }).catch(error => { saving.delete(key); failed(error.message); });
   };
-  if (ids.size) {
+  if (eligible.size) {
     window.addEventListener("message", listen);
     window.postMessage({ type: bridge + "EXTENSION_PING" }, location.origin);
   }
@@ -77,7 +84,7 @@ async function dispatch(job: Job, draftId: string, turn: ShoplingTurn) {
     window.postMessage({ type: bridge + "START", job }, location.origin);
   });
   const saved = await post(draftId, "finish", result);
-  return { outcome: saved.outcome, message: saved.message || result.message };
+  return { outcome: saved.outcome, workerArchived: saved.workerArchived, message: saved.message || result.message };
 }
 
 async function requireReceiptBridge(newDispatch = false) {
@@ -87,8 +94,8 @@ async function requireReceiptBridge(newDispatch = false) {
       const d = event.data;
       if (event.source !== window || event.origin !== location.origin || d?.type !== bridge + "EXTENSION_READY" || d.__commerceOsStockSyncBridgeHF27 !== true) return;
       cleanup();
-      if ((newDispatch ? supportsMallPriceDropdown : supportsStockParentFinalization)(d.extensionVersion)) resolve();
-      else reject(new Error(newDispatch ? "아래 판매중 전송 확장을 v0.6.64 이상으로 업데이트해 주세요." : "Shopling 재고상태 확장 v0.6.62 이상이 필요합니다."));
+      if ((newDispatch ? supportsStockPopupRecovery : supportsStockParentFinalization)(d.extensionVersion)) resolve();
+      else reject(new Error(newDispatch ? "아래 판매중 전송 확장을 v0.6.65 이상으로 업데이트해 주세요." : "Shopling 재고상태 확장 v0.6.62 이상이 필요합니다."));
     };
     const timer = window.setTimeout(() => { cleanup(); reject(new Error("Shopling 재고상태 확장 연결을 확인하세요.")); }, 3500);
     window.addEventListener("message", listen);
@@ -153,7 +160,9 @@ export async function runInboundReceiptOnSaleSync(draftId: string, progress?: (m
       if (finished.outcome === "SUCCEEDED") {
         workerWasNotReady = false;
         publish(item, { state: "ACCEPTED", message: finished.message || "Shopling 전송 접수 확인" });
-      } else if (finished.outcome === "FAILED") {
+      } else if (finished.outcome === "FAILED" || (finished.outcome === "UNCERTAIN" && finished.workerArchived)) {
+        // If the old popup is still active the next turn waits for read-only reconciliation.
+        if (finished.workerArchived) await turn.parkReceipt();
         // The server has recorded this terminal failure. It blocks overlapping goods
         // keys on the next claim. Never put this job back into this run's queue.
         publish(item, { state: "HELD", message: finished.message || "판매중 전송 실패" });

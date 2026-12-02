@@ -525,7 +525,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
       });
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : "입고 전송 연결 확인 필요";
-      if (!abort.signal.aborted && /fetch|network|timeout|timed out|BUSY|연결을 확인/i.test(message) && recoveryAttempts.current < 3) {
+      if (!abort.signal.aborted && /fetch|network|timeout|timed out|BUSY|연결을 확인|업무센터의 응답이 지연/i.test(message) && recoveryAttempts.current < 3) {
         const attempt = ++recoveryAttempts.current;
         setProgress("연결을 다시 확인한 뒤 저장된 단계부터 이어갑니다 (" + attempt + "/3).");
         window.setTimeout(() => {
@@ -539,10 +539,12 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
   const resumeCycle = useRef(runReceiptCycle);
   const recoveryAttempts = useRef(0);
   useEffect(() => { resumeCycle.current = runReceiptCycle; });
+  const receiptRunId = snapshot.run?.id;
+  const hasReceiptRows = Boolean(receiptRows?.length);
   useEffect(() => {
-    if (!draftId || !ready || !snapshot.run || !receiptRows?.length || !localStorage.getItem(autoKey)) return;
+    if (!draftId || !ready || !receiptRunId || !hasReceiptRows || !localStorage.getItem(autoKey)) return;
     void resumeCycle.current(true);
-  }, [autoKey, draftId, ready, snapshot.run?.id, Boolean(receiptRows?.length)]);
+  }, [autoKey, draftId, ready, receiptRunId, hasReceiptRows]);
 
   async function reviewLegacyTransmissions() {
     if (running.current) return;
@@ -801,7 +803,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
     <div className="flex items-center gap-2"><span className="flex h-6 w-6 items-center justify-center rounded-full bg-cyan-400 text-xs font-black text-slate-950">6</span><h3 className="font-black text-white">입고 후 가격조정{children && " · 판매중 전송 · SEO 대량등록"}</h3></div>
     <p className="mt-2 text-xs leading-5 text-slate-300">{month} {draftId ? "선택 차시의 입고상품" : "입고상품"}만 처리합니다. {draftId && (!snapshot.run || snapshot.items.some(i => i.candidate.pricingBasis === "RECEIVED_COST")) ? "판매중 전송 후 확정 입고원가의 2배에 판매 단위와 마켓별 가격 정책을 적용합니다. 기존가보다 높으면 인상하고 낮으면 인하합니다." : "기존 차시의 저장된 가격 정책으로 계산합니다."}</p>
     {draftId && receiptRows && <div className="mt-3 text-xs">
-      <details><summary className="cursor-pointer">실입고 B코드별 진행 내역 · 완료 {coverage.filter(row => row.complete).length}/{coverage.length}개</summary>
+      <details><summary className="cursor-pointer">실입고 B코드별 진행 내역 · 판매중 접수 {receiptRows.filter(row => row.state === "ACCEPTED").length}/{coverage.length}개 · 판매중·가격 완료 {coverage.filter(row => row.complete).length}/{coverage.length}개</summary>
         <ul className="mt-2 max-h-48 overflow-auto">{coverage.map(row => <li key={row.barcode} className="py-1">{row.barcode} · {row.message}</li>)}</ul>
       </details>
       {coverage.some(row => !row.complete) && <button type="button" disabled={busy || stockBusy || coordinating || !ready}
