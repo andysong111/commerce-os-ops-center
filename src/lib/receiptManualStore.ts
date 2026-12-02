@@ -11,10 +11,12 @@ import { applyShoplingOptionStatus, readShoplingStockVariants } from "./shopling
 import { applyShoplingProductStatus } from "./shopling/shoplingProductStatus";
 import { requireProductMasterInventoryIdentity } from "./productMasterInventoryIdentity";
 
+import { planMarketRows, serialCursor, validateBatchReceipt, type MarketLink, type SerialEvent, type SerialReceipt } from "./receiptSerialFlow";
+
 const operation = "RECEIPT_MANUAL_TRANSMISSION";
-async function writeEvent(draftId: string, event: ManualEvent) {
-  await storeInventoryOperation({ operationType: operation, correlationId: "receipt-manual:" + draftId,
-    sourceEventId: "receipt-manual:" + manualHash([event.scope,event.type,event.barcode,event.key,event.fingerprint]),
+async function writeEvent(draftId: string, event: ManualEvent & SerialEvent) {
+  return storeInventoryOperation({ operationType: operation, correlationId: "receipt-manual:" + draftId,
+    sourceEventId: event.type==="serialStart" ? "receipt-serial-start:"+draftId : "receipt-manual:" + manualHash([event.scope,event.type,event.barcode,event.key,event.fingerprint]),
     snapshot: {...event,occurredAt:new Date().toISOString()} });
 }
 async function readContext(draftId: string) {
@@ -23,7 +25,10 @@ async function readContext(draftId: string) {
   const months = new Set(receipts.map(r=>(r.result_snapshot as {cycleMonth?:string})?.cycleMonth).filter(Boolean));
   const scope = receiptScope(draftId,targets);
   const db = await monthlyDb();
-  const events: ManualEvent[] = [];
+  const started=await db.from("commerce_operation_runs").select("input_snapshot").eq("source_event_id","receipt-serial-start:"+draftId).maybeSingle();
+  if(started.error)throw new Error("발주차시의 묶음 송신 기록을 읽지 못했습니다.");
+  if(started.data && (started.data as {input_snapshot:ManualEvent}).input_snapshot.scope!==scope)throw new Error("자동 송신을 시작한 후 입고 대상이 변경되었습니다. 원래 묶음의 송신 기록을 확인하세요.");
+  const events: (ManualEvent & SerialEvent)[] = [];
   for (let offset=0;;offset+=400) {
     const {data,error} = await db.from("commerce_operation_runs").select("input_snapshot")
       .eq("operation_type",operation).eq("correlation_id","receipt-manual:" + draftId)
@@ -48,7 +53,17 @@ export async function readManualRun(id: unknown, month: unknown) {
   const draftId = purchaseRunDraftId(id), cycle = monthlyMonth(month);
   const [c,prices] = await Promise.all([readContext(draftId),loadMonthlyPriceStatus(cycle,draftId)]);
   if (c.codes.length && (c.months.size !== 1 || !c.months.has(cycle))) throw new Error("선택한 차시와 입고월이 다릅니다.");
-  return {...manualProgress(c.scope,c.codes,c.events,prices.items,!!prices.run),
+  const progress = manualProgress(c.scope,c.codes,c.events,prices.items,!!prices.run);
+  const serialActive=c.events.some(e=>e.type==="serialStart");
+  const plan=c.events.find(e=>e.type==="serialPlan" && e.plan?.stage===progress.next)?.plan;
+  if(plan && plan.stageHash!==progress.nextHash)throw new Error("송신 도중 대상이 변경되었습니다. 기존 묶음의 접수 내역을 확인하세요.");
+  const serial=plan?{...serialCursor(plan,c.events),total:plan.rows.length,fingerprint:plan.fingerprint}:null;
+  const serialHistory=c.events.flatMap(e=>{
+    if(!e.plan)return [];
+    const {sent,failed}=serialCursor(e.plan,c.events);
+    return [{stage:e.plan.stage,total:e.plan.rows.length,sent,failed}];
+  });
+  return {...progress,serialActive,serial,serialHistory,
     codes:c.codes, priorTransmission:prices.items.some(i=>!!i.transmission),runId:prices.run?.id};
 }
 export async function manualStockStep(draftId: string, scope: string, barcode: string) {
@@ -85,8 +100,9 @@ export async function manualStockStep(draftId: string, scope: string, barcode: s
   await writeEvent(draftId,{type:"saved",scope,barcode,key:step.goodsKey});
   return {more:active.some(s=>s!==step && !c.events.some(e=>e.type==="saved" && e.barcode===barcode && e.key===s.goodsKey))};
 }
-export async function recordManualStage(draftId: string, month: string, action: string, fingerprint: string, reviewed: boolean) {
+export async function recordManualStage(draftId: string, month: string, action: string, fingerprint: string, reviewed: boolean, serial = false) {
   const p = await readManualRun(draftId,month);
+  if (p.serialActive && !serial && action!=="complete")throw new Error("자동 송신 중인 차시입니다. 묶음 결과를 먼저 확인하세요.");
   if (action==="externalComplete") {
     if (!reviewed || !p.priorTransmission || !p.codes.length || fingerprint!==p.externalHash) throw new Error("기존 작업표와 이 차시의 입고 대상을 확인하세요.");
   } else {
@@ -95,4 +111,46 @@ export async function recordManualStage(draftId: string, month: string, action: 
     if (p.next!==action || fingerprint!==hash) throw new Error("처리 순서 또는 송신 대상이 변경되었습니다. 최신 결과를 확인하세요.");
   }
   await writeEvent(draftId,{scope:p.scope,type:action,fingerprint});
+}
+export async function serialReceiptStep(draftId:string,month:string,input:{action:string;scope:string;stage?:string;stageHash?:string;rows?:MarketLink[];token?:string;owner?:string;receipt?:SerialReceipt}){
+  const p=await readManualRun(draftId,month);
+  if(p.scope!==input.scope || p.done || !p.codes.length || p.priorTransmission)throw new Error("이 차시는 새 자동 송신 대상이 아닙니다.");
+  if(input.action==="serialStart"){
+    await writeEvent(draftId,{type:"serialStart",scope:p.scope});
+    return {ok:true};
+  }
+  if(!p.serialActive || !p.next || p.next==="complete" || p.next!==input.stage || p.nextHash!==input.stageHash)throw new Error("송신 단계가 변경되었습니다. 현재 결과를 확인하세요.");
+  const log=(e:SerialEvent)=>writeEvent(draftId,{scope:p.scope,...e});
+  if(input.action==="serialPlan"){
+    if(!p.serial){
+      const groups=p.next==="parent" || p.next==="options"?[{keys:p.next==="parent"?p.stock.keys:p.stock.optionKeys,malls:[]}]:p.prices.groups;
+      const plan=planMarketRows(p.next,p.nextHash,groups,input.rows || []);
+      if(p.next==="pricedOptions"){
+        const c=await readContext(draftId);
+        const original=c.events.find(e=>e.plan?.stage==="price")?.plan;
+        if(!original || manualHash(original.rows)!==manualHash(plan.rows))throw new Error("가격 송신 이후 마켓 연결이 달라져 옵션 송신을 보류했습니다.");
+      }
+      await log({type:"serialPlan",fingerprint:manualHash([p.next,p.nextHash]),plan});
+    }
+    return {ok:true};
+  }
+  const cursor=p.serial;
+  if(!cursor)throw new Error("묶음 대상 조회가 필요합니다.");
+  if(input.action==="serialAdvance" && !cursor.batch){
+    await recordManualStage(draftId,month,p.next,p.nextHash,false,true);
+    return {ok:true};
+  }
+  if(!cursor.batch || cursor.batch.token!==input.token || !/^[0-9a-f-]{36}$/.test(input.owner || ""))throw new Error("현재 묶음과 실행 정보가 다릅니다.");
+  if(input.action==="serialPermit"){
+    if(!cursor.owner)await log({type:"serialPermit",fingerprint:input.token,token:input.token,owner:input.owner});
+    const current=(await readManualRun(draftId,month)).serial;
+    if(current?.batch?.token!==input.token || current?.owner!==input.owner)throw new Error("이 묶음은 원래 실행한 브라우저에서 이어가세요.");
+    return {ok:true,fresh:!cursor.owner};
+  }
+  if(input.action==="serialResult" && cursor.owner===input.owner && input.receipt){
+    validateBatchReceipt(cursor.batch,input.receipt);
+    await log({type:"serialResult",fingerprint:input.token,token:input.token,receipt:input.receipt});
+    return {ok:true};
+  }
+  throw new Error("묶음의 원래 전송 결과를 확인하세요.");
 }

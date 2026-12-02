@@ -1,7 +1,7 @@
 (() => {
   if (globalThis.__commerceOsA21PopupV0525Loaded) return;
   globalThis.__commerceOsA21PopupV0525Loaded = true;
-  const VERSION = "0.5.27";
+  const VERSION = "0.5.28";
   const CLAIM_MESSAGE = "A21_POPUP_CLAIM_V020";
   const TARGET_PATH = "/prodlinkage/goods_mallMdfy_trsmt.phtml";
   const REQUEST_EVENT = "commerce-os-a21-price-v0524-main-submit-request";
@@ -28,14 +28,14 @@
     node = document.createElement("div");
     node.id = "commerce-os-a21-v024-status";
     node.style.cssText = "position:fixed;right:12px;top:12px;z-index:2147483647;max-width:420px;padding:10px 12px;border-radius:10px;background:#0f172a;color:#fff;font:12px/1.4 Arial,sans-serif;box-shadow:0 8px 24px rgba(15,23,42,.25)";
-    node.textContent = "Commerce OS v0.5.27 · 송신 작업 연결 대기";
+    node.textContent = "Commerce OS v0.5.28 · 송신 작업 연결 대기";
     document.documentElement.appendChild(node);
     return node;
   }
 
   function status(text, tone = "dark") {
     const node = overlay();
-    node.textContent = `Commerce OS v0.5.27 · ${text}`;
+    node.textContent = `Commerce OS v0.5.28 · ${text}`;
     node.style.background = tone === "ok" ? "#047857" : tone === "bad" ? "#b91c1c" : tone === "warn" ? "#b45309" : "#0f172a";
   }
 
@@ -249,6 +249,20 @@
     });
   }
 
+  globalThis.receiptBulkPopup = async (command, mode, source, ids) => {
+    if(!isExactPopupUrl() || !ids.length || ids.length>200 || JSON.stringify(hiddenValues("prod_join_chk[]").sort())!==JSON.stringify([...ids].sort()))throw Error("원래 전송창의 상품연동번호가 다릅니다.");
+    if(mode==="STATUS_SELLING")return globalThis.receiptBulkSelling(command,ids);
+    if(!["PRICE","OPTION"].includes(mode))throw Error("지원하지 않는 송신 단계입니다.");
+    if(command==="configure"){
+      const configured=mode==="PRICE"?await configurePrice(source):await configureOption();
+      if(!configured.ok)throw Error(configured.message);
+      return true;
+    }
+    if(command!=="submit" || !(mode==="PRICE"?verifyPrice(source):verifyOption()))throw Error("송신 직전 선택 항목이 변경되었습니다.");
+    const receipt=await mainSubmit(mode,source,[...ids].sort());
+    if(!receipt?.ok || !receipt.invoked || !receipt.sawSubmitConfirm || receipt.payloadCount!==ids.length)throw Error("원본 송신 확인 대화상자와 결과창을 확인하세요.");
+    return true;
+  };
   async function configureAndSubmit(assignment) {
     if (!["PRICE", "OPTION"].includes(String(assignment?.mode || ""))) return;
     if (busy) return;

@@ -72,6 +72,7 @@
     const nonce = String(request?.nonce || "");
     const mode = String(request?.mode || "");
     if (!nonce || !STATUS_MODES.has(mode)) return;
+    if (request.selectedJoinIds && JSON.stringify(request.selectedJoinIds) !== JSON.stringify([...document.querySelectorAll('input[type="hidden"][name="prod_join_chk[]"]')].map(el=>el.value).sort()))return respond(nonce,{ok:false,error:"original_popup_rows_changed"});
     if (!verify(mode)) return respond(nonce, { ok: false, error: "monthly_status_main_preimage_invalid" });
     if (typeof window.goods_mallMdfy_submit_sp !== "function") {
       return respond(nonce, { ok: false, error: "monthly_status_submit_function_missing" });
