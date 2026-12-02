@@ -335,13 +335,11 @@ importScripts("background-v020.js");
         await saveState(state);
 
         if (stableMs >= STABLE_MS) {
-          const resultTabId = job.resultTabId;
           await detachAll();
           await completeJob(
             job.id,
             `${job.mode === "PRICE" ? "판매가" : "옵션"} 수정전송 완료 · Chrome CDP로 실제 Shopling 결과문서 로딩 종료 확인 · 마켓별 결과 검증 없음 v${VERSION}`,
           );
-          if (Number.isInteger(resultTabId)) await chrome.tabs.remove(resultTabId).catch(() => null);
           return;
         }
 

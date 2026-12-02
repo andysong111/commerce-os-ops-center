@@ -216,7 +216,7 @@ async function sendToFrame(tabId, frameId, message, file) {
   for (let attempt = 0; attempt < 30; attempt += 1) {
     try {
       const probe = await chrome.tabs.sendMessage(tabId, { type: "A21_IDENTIFY" }, Number.isInteger(frameId) ? { frameId } : undefined).catch(() => null);
-      if (!probe?.ok || (file === "content-a21-v0522.js" && probe.version !== "0.5.26")) {
+      if (!probe?.ok || (file === "content-a21-v0522.js" && probe.version !== "0.5.27")) {
         await chrome.scripting.executeScript({
           target: Number.isInteger(frameId) ? { tabId, frameIds: [frameId] } : { tabId },
           files: [file],
@@ -243,6 +243,7 @@ async function launchJob(state, job) {
   if (!tab?.id) throw new Error("A21 작업창을 만들지 못했습니다.");
   job.workerWindowId = created.id;
   job.workerTabId = tab.id;
+  job.workerStartUrl = state.sourceUrl || SHOPLING_ORIGIN;
   job.status = "RUNNING";
   job.stage = "A21_BOOTSTRAP";
   job.message = `${job.mode === "PRICE" ? "판매가" : "옵션"} 작업창 준비 중`;
@@ -535,9 +536,34 @@ async function monitorResult(jobId) {
   await failJob(jobId, "V020_RESULT_TIMEOUT", "상품수정 송신 후 결과를 180초 동안 확인하지 못했습니다.");
 }
 
+function isManagedPricePage(rawUrl) {
+  try {
+    const url = new URL(rawUrl);
+    return url.protocol === "https:" && /(^|\.)shopling\.co\.kr$/i.test(url.hostname);
+  } catch { return false; }
+}
+
 async function closeManaged(job) {
-  const ids = [...new Set([job.popupWindowId, job.workerWindowId].filter(Number.isInteger))];
-  for (const id of ids) await chrome.windows.remove(id).catch(() => null);
+  const receipt = job.submitReceipt;
+  if ((job.submitStarted || receipt?.submitInvoked) && job.status !== "SUCCEEDED" &&
+      !receipt?.footerConfirmed && !job.monthlyOutcomeEvidence?.summaryFound) return;
+  const tabs = await chrome.tabs.query({}).catch(() => []);
+  const worker = tabs.find(tab => tab.id === job.workerTabId && tab.windowId === job.workerWindowId);
+  const popup = tabs.find(tab => tab.id === job.popupTabId && tab.windowId === job.popupWindowId &&
+    tab.openerTabId === job.workerTabId);
+  const result = tabs.find(tab => tab.id === job.resultTabId && tab.openerTabId === job.popupTabId);
+  const owned = [result, popup, worker].filter(Boolean);
+  for (const tab of owned) {
+    const current = await chrome.tabs.get(tab.id).catch(() => null);
+    if (!current || current.pendingUrl || current.windowId !== tab.windowId || current.url !== tab.url ||
+        !isManagedPricePage(current.url)) continue;
+    if (tab === worker && current.url !== job.workerStartUrl && !isA21ListNavigationUrl(current.url)) continue;
+    if (tab === popup && !isTargetPopup(current.url) && current.url !== job.confirmedResultUrl) continue;
+    if (tab === result && current.url !== job.confirmedResultUrl) continue;
+    const children = await chrome.tabs.query({}).catch(() => null);
+    if (!children || children.some(child => child.openerTabId === tab.id)) continue;
+    await chrome.tabs.remove(tab.id).catch(() => null);
+  }
 }
 
 async function completeJob(jobId, message) {

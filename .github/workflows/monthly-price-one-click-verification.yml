@@ -37,6 +37,9 @@ on:
       - 'public/shopling-stock-state-sync/*receipt-delivery.js'
       - 'public/shopling-stock-state-sync/result-observation.js'
       - 'src/app/api/shopling-stock-state-sync/download-hf106/**'
+      - 'src/app/api/shopling-stock-state-sync/download-hf107/**'
+      - 'src/app/api/shopling-market-group-canary/v0350/**'
+      - 'public/**/owned-window-cleanup.js'
       - 'scripts/receipt-on-sale-browser-check.mjs'
       - 'scripts/inbound-receipt-extension-check.mjs'
       - 'src/lib/internalChinaMonthlyPurchaseSummary.ts'
@@ -100,6 +103,7 @@ jobs:
           node scripts/monthly-price-browser-check.mjs
           node scripts/receipt-on-sale-browser-check.mjs
           node scripts/inbound-receipt-extension-check.mjs
+          node scripts/monthly-price-owned-windows-check.mjs
           node scripts/receipt-seo-browser-check.mjs
           node scripts/restock-alerts-browser-check.mjs
       - name: Checkpoint source and validation evidence
