@@ -126,6 +126,7 @@ try{
   await settings.getByRole("button",{name:"고정 해제 확인"}).click();
   await settings.getByText(/고정을 해제했습니다/).waitFor();
   assert.equal(saves, 2);
+  await page.unroute("**/api/china-order-manager/fixed-selling-costs");
   await settings.locator("summary").click();
   await page.evaluate(()=>{window.loginState='WAITING';});
   await page.getByRole('button',{name:/샵플링 전용 창 열고 예상 가격 확인/}).click();
@@ -345,6 +346,8 @@ try{
   bridge=await page.evaluate(()=>window.bridgeEvents);
   assert.equal(bridge.some(e=>['START','MARKET_READ'].includes(e.command)),false);
   assert.deepEqual(bridge.find(e=>e.command==='BATCH_START').payload.items.map(entry=>entry.itemId),[newItem.id]);
+  await page.getByText(/가격조정 결과 · 차시 누적 전송 종료 1상품/).waitFor({state:'attached'});
+  assert.equal(newItem.state,'TRANSMITTED');
   assert.equal(item.state,'RESENDING');
   extraItems=[];
   scenario='happy';item=makeItem();started=true;events=[];
