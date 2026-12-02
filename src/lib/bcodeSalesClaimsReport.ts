@@ -23,13 +23,13 @@ type Archive = {
 function localArchive(folder: string): Archive {
   return {
     async read() {
-      const files = await readdir(folder).catch((error: NodeJS.ErrnoException) => {
-        if (error.code === "ENOENT") return [];
-        throw error;
-      });
-      const names = files
-        .filter((n) => n.endsWith(".json"))
-        .sort();
+      const files = await readdir(folder).catch(
+        (error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT") return [];
+          throw error;
+        },
+      );
+      const names = files.filter((n) => n.endsWith(".json")).sort();
       const latest = names.at(-1);
       return latest
         ? (JSON.parse(await readFile(join(folder, latest), "utf8")) as Snapshot)
@@ -142,15 +142,10 @@ export async function readOrCollectMonth(
   return saved.report;
 }
 
-const inflight = new Map<string, Promise<AnalyticsMonth>>();
-export async function loadBcodeSalesClaimsMonth(
-  month: string,
-  archiveOnly = false,
+export function bcodeAnalyticsAccountKey(
+  config = shoplingReadConfigFromEnv(process.env),
 ) {
-  const now = new Date();
-  const range = monthRange(month, kstDay(now));
-  const config = shoplingReadConfigFromEnv(process.env);
-  const account = createHash("sha256")
+  return createHash("sha256")
     .update(
       JSON.stringify([
         analyticsSchema,
@@ -162,6 +157,17 @@ export async function loadBcodeSalesClaimsMonth(
       ]),
     )
     .digest("hex");
+}
+
+const inflight = new Map<string, Promise<AnalyticsMonth>>();
+export async function loadBcodeSalesClaimsMonth(
+  month: string,
+  archiveOnly = false,
+) {
+  const now = new Date();
+  const range = monthRange(month, kstDay(now));
+  const config = shoplingReadConfigFromEnv(process.env);
+  const account = bcodeAnalyticsAccountKey(config);
   if (archiveOnly) {
     const saved = await (await archiveFor(account, month)).read();
     if (!saved) throw new Error("ANALYTICS_ARCHIVE_EMPTY");

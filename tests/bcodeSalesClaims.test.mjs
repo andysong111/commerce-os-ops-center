@@ -8,6 +8,101 @@ const normalize = load("src/lib/shopling/shoplingNormalize.ts");
 const core = load("src/lib/bcodeSalesClaims.ts", {
   "@/lib/shopling/shoplingNormalize": normalize,
 });
+const compare = load("src/lib/bcodeSalesClaimsComparison.ts", {
+  "@/lib/bcodeSalesClaims": core,
+});
+const { buildBcodeLabelCatalog, withBcodeProductLabels } = load(
+  "src/lib/bcodeSalesClaimsLabels.ts",
+  {
+    "node:fs/promises": fs.promises,
+    "node:path": path,
+    "@/lib/bcodeSalesClaimsReport": { bcodeAnalyticsAccountKey: () => "test" },
+    "@/lib/productDecisionLiveRefresh": {
+      loadProductPlanningSnapshot: async () => ({
+        generatedAt: "2026-12-03T00:00:00Z",
+        products: [
+          {
+            barcode: "BAB5-1",
+            modelNo: "AAA001",
+            productName: "물통커버",
+            optionName: "나뭇잎",
+          },
+        ],
+      }),
+    },
+  },
+);
+
+test("a split listing labelled 단품 uses the exact master option for the historical report, display and search", async () => {
+  const old = {
+    products: { "BAB5-1": "별도 판매 상세명 · 단품", "BAB5-2": "다른 판매명" },
+    days: ["BAB5-1", "BAB5-2"].map((bcode) => ({
+      bcode,
+      day: "2026-11-01",
+      ...core.emptyMetrics(),
+      returns: 1,
+    })),
+  };
+  const enriched = await withBcodeProductLabels(old);
+  assert.equal(enriched.days, old.days);
+  assert.equal(old.productLabels, undefined);
+  const rows = compare.comparisonSkus([enriched]);
+  const sort = { key: "bcode", direction: "ascending" };
+  assert.equal(
+    compare.sortedComparisonRows(rows, "나뭇잎 물통커버", sort)[0]?.bcode,
+    "BAB5-1",
+  );
+  assert.equal(
+    compare.sortedComparisonRows(rows, "aaa001 나뭇잎", sort).length,
+    1,
+  );
+  assert.equal(compare.sortedComparisonRows(rows, "단품", sort).length, 0);
+  assert.equal(rows[1].label, undefined);
+  assert.equal(compare.sortedComparisonRows(rows, "bab5-2", sort).length, 1);
+  const duplicates = ["가", "나"].map((optionName) => ({
+    barcode: "BAB5-1",
+    modelNo: "AAA001",
+    productName: "물통커버",
+    optionName,
+  }));
+  assert.equal(
+    buildBcodeLabelCatalog(duplicates, enriched.productLabelsAsOf).labels.size,
+    0,
+  );
+});
+
+test("all comparison columns toggle both directions, sort numerically across all rows, and keep unresolved names last", () => {
+  const codes = ["BAB10-1", "BAB2-1", "BAB1-1"];
+  const values = [100, 9, 0];
+  const rows = codes.map((bcode, i) => ({
+    bcode,
+    label:
+      i < 2
+        ? { modelName: ["나", "가"][i], optionName: ["10호", "2호"][i] }
+        : undefined,
+    metrics: Object.fromEntries(
+      Object.keys(core.emptyMetrics()).map((k) => [k, values[i]]),
+    ),
+  }));
+  for (const [key] of [...compare.identityColumns, ...compare.metricColumns]) {
+    const asc = { key, direction: "ascending" },
+      desc = compare.nextComparisonSort(asc, key);
+    assert.equal(desc.direction, "descending");
+    assert.equal(compare.nextComparisonSort(desc, key).direction, "ascending");
+    const sorted = (direction) =>
+      Array.from(
+        compare.sortedComparisonRows(rows, "", { key, direction }),
+        (r) => r.bcode,
+      );
+    if (key === "optionName" || key === "modelName") {
+      assert.deepEqual(sorted("ascending"), [codes[1], codes[0], codes[2]]);
+      assert.deepEqual(sorted("descending"), [codes[0], codes[1], codes[2]]);
+    } else {
+      assert.deepEqual(sorted("ascending"), [codes[2], codes[1], codes[0]]);
+      assert.deepEqual(sorted("descending"), codes);
+    }
+  }
+});
 const xml = load("src/lib/shopling/shoplingReadClient.ts", {
   "@/lib/shopling/simpleXml": load("src/lib/shopling/simpleXml.ts"),
   "@/lib/shopling/shoplingTlsTransport": {},
@@ -250,6 +345,9 @@ test("hosted sales reports require a verified operator before any source access"
     "src/app/api/bcode-sales-claims/route.ts",
     {
       "@/lib/bcodeSalesClaims": core,
+      "@/lib/bcodeSalesClaimsLabels": {
+        withBcodeProductLabels: async (report) => report,
+      },
       "@/lib/bcodeSalesClaimsReport": {
         loadBcodeSalesClaimsMonth: async () => {
           reads++;

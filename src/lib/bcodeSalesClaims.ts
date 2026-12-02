@@ -33,6 +33,11 @@ export function emptyMetrics() {
 }
 export type Metrics = ReturnType<typeof emptyMetrics>;
 export type DailyFact = Metrics & { day: string; bcode: string };
+export type BcodeProductLabel = {
+  modelNo: string;
+  modelName: string;
+  optionName: string;
+};
 export type AnalyticsMonth = {
   schema: typeof analyticsSchema;
   month: string;
@@ -49,6 +54,8 @@ export type AnalyticsMonth = {
     duplicateClaims: number;
   };
   products: Record<string, string>;
+  productLabels?: Record<string, BcodeProductLabel>;
+  productLabelsAsOf?: string | null;
   days: DailyFact[];
 };
 

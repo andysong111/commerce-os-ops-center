@@ -1,5 +1,6 @@
 import { kstDay, monthRange } from "@/lib/bcodeSalesClaims";
 import { loadBcodeSalesClaimsMonth } from "@/lib/bcodeSalesClaimsReport";
+import { withBcodeProductLabels } from "@/lib/bcodeSalesClaimsLabels";
 import {
   DEFAULT_TEMPORARY_OPS_OWNER_EMAIL,
   isOpsLoginTemporarilyDisabled,
@@ -53,13 +54,11 @@ export async function GET(request: Request) {
     );
   }
   try {
-    return Response.json(
-      await loadBcodeSalesClaimsMonth(
-        month,
-        url.searchParams.get("source") === "archive",
-      ),
-      { headers },
+    const report = await loadBcodeSalesClaimsMonth(
+      month,
+      url.searchParams.get("source") === "archive",
     );
+    return Response.json(await withBcodeProductLabels(report), { headers });
   } catch (error) {
     const code = error instanceof Error ? error.message.split(":")[0] : "";
     if (code === "ANALYTICS_ARCHIVE_EMPTY")

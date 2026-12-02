@@ -13,6 +13,17 @@ import {
   type AnalyticsMonth,
   type Metrics,
 } from "@/lib/bcodeSalesClaims";
+import {
+  comparisonSkus,
+  comparisonValue,
+  identityColumns,
+  metricColumns,
+  nextComparisonSort,
+  sortedComparisonRows,
+  type ComparisonSku,
+  type ComparisonSort,
+  type SortKey,
+} from "@/lib/bcodeSalesClaimsComparison";
 
 const fmt = new Intl.NumberFormat("ko-KR");
 const panel = "rounded-xl border border-slate-200 bg-white p-4 sm:p-5";
@@ -23,7 +34,6 @@ const colors = {
   exchanges: "#7c3aed",
   other: "#64748b",
 };
-type Sku = { bcode: string; name: string; metrics: Metrics };
 type Point = { label: string; metrics: Metrics; noRecords: boolean };
 type Load = {
   key: string;
@@ -159,14 +169,27 @@ function buildPoints(reports: AnalyticsMonth[], bcode: string) {
     return points;
   });
 }
-function SkuDetail({ sku, reports }: { sku: Sku; reports: AnalyticsMonth[] }) {
+function skuLabel(sku: ComparisonSku) {
+  return sku.label
+    ? [sku.label.modelName, sku.label.optionName].join(" · ")
+    : "기준정보 미확인";
+}
+function SkuDetail({
+  sku,
+  reports,
+}: {
+  sku: ComparisonSku;
+  reports: AnalyticsMonth[];
+}) {
   const points = buildPoints(reports, sku.bcode);
   const m = sku.metrics;
   return (
     <section className={panel} aria-label="선택한 B코드 분석">
       <h2 className="text-xl font-bold">
         {sku.bcode}{" "}
-        <span className="text-base font-medium text-slate-600">{sku.name}</span>
+        <span className="text-base font-medium text-slate-600">
+          {skuLabel(sku)}
+        </span>
       </h2>
       <div className="my-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
         {[
@@ -248,33 +271,52 @@ function SkuDetail({ sku, reports }: { sku: Sku; reports: AnalyticsMonth[] }) {
 
 function Results({ reports }: { reports: AnalyticsMonth[] }) {
   const [query, setQuery] = useState("");
-  const [sort, setSort] = useState("sales");
+  const [sort, setSort] = useState<ComparisonSort>({
+    key: "grossKrw",
+    direction: "descending",
+  });
   const [choice, setChoice] = useState("");
   const [limit, setLimit] = useState(15);
-  const rows = useMemo(() => {
-    const map = new Map<string, Sku>();
-    for (const report of reports)
-      for (const d of report.days) {
-        const row = map.get(d.bcode) ?? {
-          bcode: d.bcode,
-          name: "",
-          metrics: emptyMetrics(),
-        };
-        row.name = report.products[d.bcode] || row.name;
-        sumMetrics(row.metrics, d);
-        map.set(d.bcode, row);
-      }
-    const needle = query.trim().toLowerCase();
-    return [...map.values()]
-      .filter((r) => (r.bcode + " " + r.name).toLowerCase().includes(needle))
-      .sort(
-        (a, b) =>
-          (sort === "claims"
-            ? claimCount(b.metrics) - claimCount(a.metrics)
-            : b.metrics.grossKrw - a.metrics.grossKrw) ||
-          a.bcode.localeCompare(b.bcode),
-      );
-  }, [reports, query, sort]);
+  const skus = useMemo(() => comparisonSkus(reports), [reports]);
+  const rows = useMemo(
+    () => sortedComparisonRows(skus, query, sort),
+    [skus, query, sort],
+  );
+  const unresolved = skus.filter((row) => !row.label).length;
+  const masterAsOf = reports
+    .flatMap((r) => (r.productLabelsAsOf ? [r.productLabelsAsOf] : []))
+    .sort()
+    .at(-1);
+  const masterUnavailable = reports.some(
+    (r) => r.days.length > 0 && !r.productLabelsAsOf,
+  );
+  function sortButton(key: SortKey, label: string) {
+    const active = sort.key === key;
+    const next = nextComparisonSort(sort, key);
+    return (
+      <button
+        key={key}
+        type="button"
+        className={
+          "rounded px-1 py-1 whitespace-nowrap hover:bg-slate-200 " +
+          (active ? "text-teal-900" : "")
+        }
+        aria-label={
+          label +
+          (next.direction === "ascending" ? " 오름차순 정렬" : " 내림차순 정렬")
+        }
+        onClick={() => {
+          setSort(next);
+          setLimit(15);
+        }}
+      >
+        {label}{" "}
+        <span aria-hidden="true" className={active ? "" : "text-slate-400"}>
+          {active ? (sort.direction === "ascending" ? "↑" : "↓") : "↕"}
+        </span>
+      </button>
+    );
+  }
   const selected = rows.find((r) => r.bcode === choice) ?? rows[0];
   const total = (field: keyof AnalyticsMonth["quality"]) =>
     reports.reduce((n, r) => n + r.quality[field], 0);
@@ -313,11 +355,25 @@ function Results({ reports }: { reports: AnalyticsMonth[] }) {
           })}{" "}
           KST
         </p>
+        {(masterAsOf || unresolved > 0 || masterUnavailable) && (
+          <p>
+            상품마스터
+            {masterAsOf &&
+              " 기준 " +
+                new Date(masterAsOf).toLocaleDateString("ko-KR", {
+                  timeZone: "Asia/Seoul",
+                })}
+            {masterUnavailable &&
+              " · 일부 기간 기준정보를 불러오지 못했습니다."}
+            {unresolved > 0 &&
+              " · 기준정보 미확인 " + fmt.format(unresolved) + "개 B코드"}
+          </p>
+        )}
       </div>
       <div className="flex flex-wrap gap-2">
         <input
-          aria-label="B코드 또는 상품명 검색"
-          placeholder="B코드 또는 상품명 검색"
+          aria-label="B코드·모델명·모델번호·옵션명 검색"
+          placeholder="B코드·모델명·모델번호·옵션명 검색"
           className={control + " flex-1"}
           value={query}
           onChange={(e) => {
@@ -325,15 +381,6 @@ function Results({ reports }: { reports: AnalyticsMonth[] }) {
             setLimit(15);
           }}
         />
-        <select
-          aria-label="상품 정렬"
-          className={control}
-          value={sort}
-          onChange={(e) => setSort(e.target.value)}
-        >
-          <option value="sales">주문매출 높은 순</option>
-          <option value="claims">클레임 많은 순</option>
-        </select>
       </div>
       {selected ? (
         <SkuDetail sku={selected} reports={reports} />
@@ -353,23 +400,33 @@ function Results({ reports }: { reports: AnalyticsMonth[] }) {
             </span>
           </h2>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[580px] text-right text-sm tabular-nums">
+            <table
+              aria-label="상품 비교"
+              className="w-full min-w-[680px] text-right text-sm tabular-nums"
+            >
               <thead className="bg-slate-50 text-xs text-slate-600">
                 <tr>
-                  {[
-                    "B코드 · 상품",
-                    "주문매출(원)",
-                    "판매수량",
-                    "반품",
-                    "취소",
-                    "교환",
-                    "기타",
-                  ].map((s, i) => (
+                  <th
+                    scope="col"
+                    className="px-1 py-2 text-left"
+                    aria-sort={
+                      identityColumns.some(([key]) => sort.key === key)
+                        ? sort.direction
+                        : undefined
+                    }
+                  >
+                    {identityColumns.map(([key, label]) =>
+                      sortButton(key, label),
+                    )}
+                  </th>
+                  {metricColumns.map(([key, label]) => (
                     <th
-                      key={s}
-                      className={"px-2 py-2 " + (!i ? "text-left" : "")}
+                      key={key}
+                      scope="col"
+                      className="px-1 py-2"
+                      aria-sort={sort.key === key ? sort.direction : undefined}
                     >
-                      {s}
+                      {sortButton(key, label)}
                     </th>
                   ))}
                 </tr>
@@ -391,16 +448,12 @@ function Results({ reports }: { reports: AnalyticsMonth[] }) {
                         {r.bcode}
                       </button>
                       <p className="max-w-[24rem] text-xs font-normal text-slate-600">
-                        {r.name}
+                        {skuLabel(r)}
                       </p>
                     </th>
-                    {[
-                      r.metrics.grossKrw,
-                      r.metrics.orderUnits,
-                      ...claimKinds.map((k) => r.metrics[k]),
-                    ].map((n, i) => (
-                      <td key={i} className="px-2">
-                        {fmt.format(n)}
+                    {metricColumns.map(([key]) => (
+                      <td key={key} className="px-2">
+                        {fmt.format(comparisonValue(r, key))}
                       </td>
                     ))}
                   </tr>
@@ -445,9 +498,12 @@ export function SalesClaimsPanel({ today }: { today: string }) {
       try {
         for (const month of periodMonths(last, length)) {
           const cached = saved.current.get(month);
-          const ttl = month === today.slice(0, 7) ? 300_000 : 86_400_000;
           let report =
-            cached && Date.now() - cached.time < ttl ? cached.report : null;
+            cached?.report.productLabels &&
+            (!cached.report.days.length || cached.report.productLabelsAsOf) &&
+            Date.now() - cached.time < 300_000
+              ? cached.report
+              : null;
           if (!report) {
             const response = await fetch(
               "/api/bcode-sales-claims?month=" + month,
