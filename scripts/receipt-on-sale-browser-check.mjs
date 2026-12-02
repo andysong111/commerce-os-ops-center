@@ -77,4 +77,85 @@ try {
   assert.deepEqual(claims,['BBA1-1','BBA2-1']);
   assert.deepEqual(await page.evaluate(()=>window.posted),[]);assert.deepEqual(errors,[]);
   console.log('PASS · serial dispatch, held rows skipped, review without send, reload without resend · zero production writes');
+  for (const scenario of ['continue', 'uncertain', 'login-lost', 'worker-unavailable']) {
+    await verifyAfterFailure(browser, scenario);
+  }
 } finally { await browser?.close();server.close(); }
+
+async function verifyAfterFailure(browser, scenario) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(9000);
+  const codes = ['BBA4-1', 'BBA4-2', 'BBA4-3'];
+  const rows = codes.map(barcode => ({ barcode, quantity: 30, jobId: 'receipt-onsale:test:' + barcode,
+    state: 'PENDING', canStart: true, message: '판매중 전송 대기' }));
+  const claims = [], finishes = [];
+  await page.route('**/api/china-order-manager/receipt-on-sale*', async route => {
+    const request = route.request();
+    const input = request.method() === 'POST' ? request.postDataJSON() : {};
+    const row = rows.find(r => r.jobId === input.jobId);
+    let body = { ok: true, rows };
+    if (input.action === 'claim') {
+      assert.equal(row.state, 'PENDING');
+      assert.ok(rows.every(r => r.state !== 'STARTED'));
+      claims.push(row.barcode);
+      row.canStart = false;
+      if (scenario === 'continue' && row.barcode === codes[1]) {
+        row.state = 'HELD';
+        body = { ok: true, job: null, message: '같은 샵플링 상품의 이전 전송 접수 확인 필요' };
+      } else {
+        row.state = 'STARTED';
+        body = { ok: true, job: { ...row, stockBatchPlan: 'signed', desiredStatus: 'ON_SALE' } };
+      }
+    } else if (input.action === 'finish') {
+      assert.equal(row.state, 'STARTED');
+      finishes.push(row.barcode);
+      row.state = input.outcome === 'SUCCEEDED' ? 'ACCEPTED' : 'HELD';
+      body = { ok: true, outcome: input.outcome, message: input.message };
+    }
+    await route.fulfill({ json: body });
+  });
+  await page.addInitScript(({ scenario, first }) => {
+    const prefix = 'COMMERCE_OS_SHOPLING_STOCK_SYNC_';
+    let sessions = 0;
+    window.sent = [];
+    window.addEventListener('message', ({ data }) => {
+      const reply = (type, fields = {}) => window.postMessage({ type: prefix + type, extensionVersion: '0.6.63', ...fields }, location.origin);
+      if (data.type === prefix + 'EXTENSION_PING_HF27') {
+        reply('EXTENSION_READY_HF27'); reply('STATUS_HF27', { statusProbeOk: true, idleConfirmed: true, active: null });
+      }
+      if (data.type === prefix + 'SESSION_PREFLIGHT_REQUEST') {
+        const ready = ++sessions === 1 || scenario !== 'login-lost';
+        reply('SESSION_PREFLIGHT_RESULT', { ok: ready, authenticated: ready, requestId: data.requestId, message: '로그인 확인 필요' });
+      }
+      if (data.type === prefix + 'START_HF27') {
+        const job = data.job;
+        window.sent.push(job.barcode);
+        const finish = (outcome, message) => reply('RESULT_HF27', { jobId: job.jobId, job, outcome, message, finishedAt: Date.now() });
+        if (scenario === 'uncertain') finish('UNCERTAIN', '원래 송신 결과 확인 필요');
+        else if (job.barcode === first || scenario === 'worker-unavailable') finish('FAILED', 'HF76_FRESH_A21_WORKER_NOT_READY');
+        else window.finishIndependent = () => finish('SUCCEEDED', 'Shopling 전송 접수 확인');
+      }
+    });
+  }, { scenario, first: codes[0] });
+  try {
+    await page.goto('http://127.0.0.1:' + server.address().port);
+    const run = page.getByRole('button', { name: '판매중 전송 이어가기' });
+    await run.click();
+    if (scenario === 'continue') {
+      await page.getByText('접수 완료 0건 · 보류 2건 · 결과 대기 1건 · 전송 대기 0건').waitFor();
+      assert.equal(await run.isDisabled(), true);
+      await page.waitForFunction(() => typeof window.finishIndependent === 'function');
+      await page.evaluate(() => window.finishIndependent());
+      await page.getByText('접수 완료 1건 · 보류 2건 · 결과 대기 0건 · 전송 대기 0건').waitFor();
+      assert.deepEqual(claims, codes);
+      assert.deepEqual(finishes, [codes[0], codes[2]]);
+    } else {
+      const stop = { uncertain: '이후 전송을 멈췄습니다', 'login-lost': '로그인 확인 필요', 'worker-unavailable': '남은 상품은 대기로 두었습니다' };
+      await page.getByText(stop[scenario], {exact: false}).waitFor();
+      assert.deepEqual(claims, scenario === 'worker-unavailable' ? codes.slice(0, 2) : codes.slice(0, 1));
+      assert.deepEqual(finishes, claims);
+    }
+    assert.deepEqual(await page.evaluate(() => window.sent), finishes);
+    console.log('PASS · BBA4-1 receipt queue · ' + scenario);
+  } finally { await page.close(); }
+}
