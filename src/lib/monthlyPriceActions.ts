@@ -30,7 +30,7 @@ function deletedRelistEvidence(rows: Record<string, unknown>[], goodsKey: string
     : null;
 }
 function response(item: MonthlyPriceItem) {
-  return { id: item.id, state: item.state, errorCode: item.error_code, writeIndex: item.write_index, transmission: item.transmission, plan: item.plan };
+  return { id: item.id, state: item.state, fixedPriceCodes: item.fixed_price_codes ?? [], errorCode: item.error_code, writeIndex: item.write_index, transmission: item.transmission, plan: item.plan };
 }
 async function resolveCurrentGroup(item: MonthlyPriceItem, observation: unknown) {
   const registered = (await loadShoplingProductGroupsByGoodsKey([item.goods_key])).get(item.goods_key) ?? null;
@@ -50,6 +50,7 @@ async function resolveCurrentGroup(item: MonthlyPriceItem, observation: unknown)
 export async function monthlyPriceItemAction(payload: Record<string, unknown>) {
   const itemId = validId(payload.itemId), runId = validId(payload.runId), action = String(payload.action);
   return withMonthlyPriceItem(itemId, runId, async (item, run) => {
+    if (item.state === "HELD" && item.fixed_price_codes?.length) return response(item);
     if (action === "prepare") {
       if (item.state !== "QUEUED") return response(item);
       try {

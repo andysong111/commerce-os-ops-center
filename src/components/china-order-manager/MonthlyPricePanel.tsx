@@ -8,11 +8,12 @@ import { acquireShoplingTurn, ShoplingWriteResponseError, type ShoplingTurn } fr
 import { receiptPriceCoverage } from "@/lib/receiptPriceCoverage";
 import type { ReceiptOnSaleRow } from "@/lib/receiptOnSaleCore";
 import { readInboundOnSale, reviewInboundOnSale, runInboundReceiptOnSaleSync } from "@/lib/inboundReceiptOnSaleSync";
+import { FixedSellingCostPanel } from "./FixedSellingCostPanel";
 import { ReceiptOnSalePanel } from "./ReceiptOnSalePanel";
 import { INTERNAL_PRICE_GROUP_MALLS } from "@/lib/internalChinaPriceGroupPolicy";
 
 type Transmission = { token: string; fingerprint: string; claimedAt: string; batchId?: string; result?: string; completionBasis?: "SHOPLING_SUBMIT" };
-type Item = { id: string; goodsKey: string; state: string; candidate: MonthlyPriceCandidate; plan: MonthlyPricePlan | null; writeIndex: number; errorCode: string | null; transmission: Transmission | null };
+type Item = { id: string; goodsKey: string; state: string; fixedPriceCodes?: string[]; candidate: MonthlyPriceCandidate; plan: MonthlyPricePlan | null; writeIndex: number; errorCode: string | null; transmission: Transmission | null };
 type Snapshot = { run: { id: string; month: string; policy: string; warnings: string[] } | null; items: Item[] };
 const endpoint = "/api/china-order-manager/monthly-price";
 const mallNames = new Map(Object.values(INTERNAL_PRICE_GROUP_MALLS).flat().map(mall => [mall.mallKey, mall.mallName]));
@@ -28,6 +29,7 @@ function describe(code: string) {
   if (code === "MONTHLY_PRICE_PRICE_TABLE_MISSING") return "해당 샵플링 상품의 쇼핑몰별 가격표를 읽지 못했습니다. 상품번호와 가격 설정 화면을 확인해 주세요.";
   if (code === "MONTHLY_PRICE_EXTENSION_UPDATE_REQUIRED") return `아래 A21 확장프로그램 ${MONTHLY_PRICE_EXTENSION_VERSION}으로 업데이트한 뒤 이 화면을 새로고침해 주세요.`;
   if (code === "MONTHLY_PRICE_GROUP_REQUIRED_FOR_DECREASE") return "판매가를 낮추려면 이 상품의 도매·소매 가격그룹을 확인하세요.";
+  if (code === "MONTHLY_PRICE_FIXED_COST_KEEP") return "판매원가 고정 · 기존 마켓 판매가 유지";
   if (code === "MONTHLY_PRICE_ONSALE_REQUIRED") return "이번 차시 B코드의 판매중 전송과 샵플링 판매중 상태를 확인한 후 가격을 반영하세요.";
   if (/EXTENSION|HISTORY_MISSING/.test(code)) return `A21 확장프로그램 ${MONTHLY_PRICE_EXTENSION_VERSION} 설치·새로고침이 필요하거나 이전 전송기록을 확인해야 합니다.`;
   if (/SOURCE_CHANGED|CLOSED_DRAFT_CHANGED/.test(code)) return "입고·원가 근거가 실행 시작 후 변경되었습니다. 이전 변경 결과를 확인한 뒤 새 기준으로 진행해야 합니다.";
@@ -284,7 +286,8 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
           }
         } catch (itemError) {
           const code = itemError instanceof Error ? itemError.message : "MONTHLY_PRICE_ITEM_FAILED";
-          if (code === "MONTHLY_PRICE_ONSALE_REQUIRED") {
+          if (code === "MONTHLY_PRICE_FIXED_COST_KEEP") return "판매원가 고정 · 기존 마켓 판매가 유지";
+  if (code === "MONTHLY_PRICE_ONSALE_REQUIRED") {
             waitingForOnSale++;
             continue;
           }
@@ -783,6 +786,14 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
         };
       });
     }
+    if (item.state === "HELD" && item.fixedPriceCodes?.length) {
+      return item.candidate.options.map(option => ({
+        key: item.id + ":" + option.optionId,
+        barcode: option.barcode, productName: option.productName || item.candidate.productName,
+        before: null, target: null, tone: "hold",
+        basis: item.fixedPriceCodes?.includes(option.barcode) ? "판매원가 고정" : "같은 상품에 가격 고정 옵션 포함",
+      }));
+    }
     if (item.state === "BLOCKED") {
       return item.candidate.options.map((option) => ({
         key: `${item.id}:${option.barcode}:blocked`,
@@ -802,6 +813,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
   return <section id="monthly-price" className="rounded-xl border border-cyan-700 bg-slate-900 p-3" data-testid="monthly-price-panel">
     <div className="flex items-center gap-2"><span className="flex h-6 w-6 items-center justify-center rounded-full bg-cyan-400 text-xs font-black text-slate-950">6</span><h3 className="font-black text-white">입고 후 가격조정{children && " · 판매중 전송 · SEO 대량등록"}</h3></div>
     <p className="mt-2 text-xs leading-5 text-slate-300">{month} {draftId ? "선택 차시의 입고상품" : "입고상품"}만 처리합니다. {draftId && (!snapshot.run || snapshot.items.some(i => i.candidate.pricingBasis === "RECEIVED_COST")) ? "판매중 전송 후 확정 입고원가의 2배에 판매 단위와 마켓별 가격 정책을 적용합니다. 기존가보다 높으면 인상하고 낮으면 인하합니다." : "기존 차시의 저장된 가격 정책으로 계산합니다."}</p>
+    <FixedSellingCostPanel onSaved={() => refreshRun(snapshot.run?.id)} />
     {draftId && receiptRows && <div className="mt-3 text-xs">
       <details><summary className="cursor-pointer">실입고 B코드별 진행 내역 · 판매중 접수 {receiptRows.filter(row => row.state === "ACCEPTED").length}/{coverage.length}개 · 판매중·가격 완료 {coverage.filter(row => row.complete).length}/{coverage.length}개</summary>
         <ul className="mt-2 max-h-48 overflow-auto">{coverage.map(row => <li key={row.barcode} className="py-1">{row.barcode} · {row.message}</li>)}</ul>
@@ -880,7 +892,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
               </div>
               <div className="whitespace-nowrap font-bold">
                 {row.before === null || row.target === null ? (
-                  <span className="text-amber-300">변경 제외</span>
+                  <span>{row.tone === "hold" ? "현재가 유지" : "변경 제외"}</span>
                 ) : (
                   <>
                     <span className="text-slate-400">{money(row.before)}</span>

@@ -5,6 +5,7 @@ import {
   resolveProductLaunchBasePurchasePriceKrw,
   roundUpShoplingPriceKrw,
   type ProductLaunchShoplingPayload,
+  type RegistrationUnitCost,
 } from "./productLaunchTrackerShopling.ts";
 
 type UnknownRecord = Record<string, unknown>;
@@ -54,6 +55,7 @@ export function buildLegacySeoShoplingPayload(
   itemInput: unknown,
   policyInput: unknown,
   requestId = `legacy-product-launch-${randomUUID()}`,
+  fixedCosts?: ReadonlyMap<string, RegistrationUnitCost>,
 ): ProductLaunchShoplingPayload {
   const item = normalizeProductLaunchOptionNames(record(itemInput));
   const rawOptions = Array.isArray(item.orderOptions)
@@ -61,7 +63,7 @@ export function buildLegacySeoShoplingPayload(
     : [];
 
   if (rawOptions.length <= 1) {
-    return buildProductLaunchShoplingPayload(item, policyInput, requestId);
+    return buildProductLaunchShoplingPayload(item, policyInput, requestId, undefined, fixedCosts);
   }
 
   const optionNames = new Set(
@@ -89,12 +91,13 @@ export function buildLegacySeoShoplingPayload(
       singleItem,
       policyInput,
       `${requestId}:option:${index + 1}`,
+      undefined, fixedCosts,
     );
   });
 
   const base = validated[0];
   if (!base) {
-    return buildProductLaunchShoplingPayload(item, policyInput, requestId);
+    return buildProductLaunchShoplingPayload(item, policyInput, requestId, undefined, fixedCosts);
   }
   const policy = record(policyInput);
   const listPriceMultiplier = positiveNumber(policy.listPriceMultiplier, 1.5);
@@ -144,7 +147,7 @@ export function buildLegacySeoShoplingPayload(
       options: optionRows.map((option, optionIndex) => {
         const explicitWholesale1Surcharge =
           explicitWholesale1Surcharges[optionIndex];
-        if (explicitWholesale1Surcharge === null) {
+        if (fixedCosts?.has(option.barcode) || explicitWholesale1Surcharge === null) {
           return {
             ...option,
             additionalAmountKrw: Math.max(

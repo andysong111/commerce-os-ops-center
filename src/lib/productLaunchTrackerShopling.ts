@@ -51,6 +51,8 @@ export type ProductLaunchSeoFinal = {
   generatedAt: string;
 };
 
+export type RegistrationUnitCost = Pick<ReceiptSeoOptionCost, "unitCostKrw" | "unitsPerOrder">;
+
 export type ProductLaunchShoplingPayload = {
   schemaVersion: 1;
   jobRequestId: string;
@@ -124,6 +126,7 @@ export function buildProductLaunchShoplingPayload(
   policyInput: unknown,
   requestId = `product-launch-${randomUUID()}`,
   receiptCosts?: ReadonlyMap<string, ReceiptSeoOptionCost>,
+  fixedCosts?: ReadonlyMap<string, RegistrationUnitCost>,
 ): ProductLaunchShoplingPayload {
   const item = normalizeProductLaunchOptionNames(asRecord(itemInput));
   const policy = asRecord(policyInput);
@@ -153,13 +156,13 @@ export function buildProductLaunchShoplingPayload(
   const options = rawOptions.map((value, index) => {
     const option = asRecord(value);
     const barcode = rawOptions.length === 1 ? singleOptionBarcode : normalizeCode(option.barcode);
-    const receipt = receiptCosts?.get(barcode);
+    const basis = fixedCosts?.get(barcode) ?? receiptCosts?.get(barcode);
     return {
       optionName: text(option.optionName) || "옵션",
       saleOption: text(option.saleOption),
       barcode,
       optionBarcodeNo: text(option.optionBarcodeNo).toUpperCase(),
-      baseSalePriceKrw: receipt ? receipt.unitCostKrw * receipt.unitsPerOrder * 2 : nonNegativeInteger(option.baseSalePriceKrw),
+      baseSalePriceKrw: basis ? basis.unitCostKrw * basis.unitsPerOrder * 2 : nonNegativeInteger(option.baseSalePriceKrw),
       unitCostKrw: nonNegativeInteger(option.unitCostKrw),
       stockStatus: text(option.stockStatus).toUpperCase(),
       index,
@@ -258,9 +261,9 @@ export function buildProductLaunchShoplingPayload(
       DEFAULT_MULTIPLIERS[channel.key],
     );
     const pricedOptions = options.map(option => {
-      const receipt = receiptCosts?.get(option.barcode);
-      const finalSalePriceKrw = receipt ? internalPriceGroupTarget({
-        latestCostKrw: receipt.unitCostKrw, unitsPerOrder: receipt.unitsPerOrder, productGroup: channel.label,
+      const basis = fixedCosts?.get(option.barcode) ?? receiptCosts?.get(option.barcode);
+      const finalSalePriceKrw = basis ? internalPriceGroupTarget({
+        latestCostKrw: basis.unitCostKrw, unitsPerOrder: basis.unitsPerOrder, productGroup: channel.label,
       }) : roundUpShoplingPriceKrw(option.baseSalePriceKrw * multiplier);
       return { ...option, finalSalePriceKrw };
     });

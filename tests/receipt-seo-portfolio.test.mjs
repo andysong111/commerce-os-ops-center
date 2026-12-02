@@ -300,6 +300,10 @@ test("price proof is bound to all listings, receipt IDs, quantity and the select
     receiptSeoPriceReady(t, draftId, { run: p, items: [i] }, keeps);
   assert.ok(ready());
   assert.ok(!ready({ ...item, plan: null }));
+  const fixed = { ...item, plan: null, error_code: "MONTHLY_PRICE_FIXED_COST_KEEP", fixed_price_codes: [target.barcode] };
+  assert.ok(ready(fixed));
+  assert.ok(!ready({ ...fixed, fixed_price_codes: ["another-code"] }));
+  assert.ok(!ready(fixed, { ...target, receiptId: "unrelated" }));
   assert.ok(ready({ ...item, plan: null }, target, new Set([item.id])));
   assert.ok(!ready(item, { ...target, receiptId: "wrong" }));
   assert.ok(!ready(item, { ...target, quantity: 9 }));

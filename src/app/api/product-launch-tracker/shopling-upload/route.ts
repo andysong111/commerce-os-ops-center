@@ -6,6 +6,7 @@ import {
   rotateShoplingSelfCodeForRetry,
 } from "@/lib/productLaunchShoplingRetry";
 import { recoverProductLaunchOrderOptionsFromSuccessfulUpload } from "@/lib/productLaunchShoplingHistoricalOptionRecovery";
+import { loadFixedRegistrationCosts } from "@/lib/fixedRegistrationCosts";
 import { buildProductLaunchShoplingPayload } from "@/lib/productLaunchTrackerShopling";
 import {
   applyProductLaunchStockAvailability,
@@ -180,10 +181,11 @@ export async function POST(request: NextRequest) {
 
     const jobId = randomUUID();
     const requestId = `product-launch-${Date.now()}-${jobId.slice(0, 8)}`;
+    const fixedCosts = await loadFixedRegistrationCosts(item, currentProducts.map(p => String(p.goodsKey ?? "")));
     const basePayload = buildProductLaunchShoplingPayload(
       item,
       state.policy,
-      requestId,
+      requestId, undefined, fixedCosts,
     );
     const recoveredPayload = historicalOptionRecovery
       ? {

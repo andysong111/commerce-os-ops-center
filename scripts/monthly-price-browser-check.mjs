@@ -99,6 +99,35 @@ await page.addInitScript((extensionVersion)=>{
 },fixtureExtensionVersion);
 try{
   await page.goto(url);
+  let rule = null;
+  let saves = 0;
+  await page.route("**/api/china-order-manager/fixed-selling-costs", async route => {
+    if (route.request().method() === "GET") return route.fulfill({json: {ok: true, rows: rule ? [rule] : []}});
+    const data = route.request().postDataJSON();
+    assert.equal(data.barcode, "BGG1-1");
+    if (data.action === "remove") { assert.equal(data.revision, "fixture-revision"); rule = null; }
+    else { assert.equal(data.unitCostKrw, 360); rule = {barcode: data.barcode, unit_cost_krw: data.unitCostKrw, product_name: "계란펀칭기", revision: "fixture-revision"}; }
+    saves++;
+    return route.fulfill({json: {ok: true, row: rule}});
+  });
+  const settings = page.locator("details").filter({has: page.getByText("B코드별 판매원가 고정", {exact:true})});
+  await settings.locator("summary").click();
+  await settings.getByLabel("B코드", {exact:true}).fill("BGG1-1");
+  await settings.getByRole("button",{name:"고정 추가"}).click();
+  assert.equal(saves, 0);
+  assert.equal(await settings.getByLabel("개당 판매원가 (원)").evaluate(i => i.validity.valueMissing), true);
+  await settings.getByLabel("개당 판매원가 (원)").fill("360");
+  await settings.getByRole("button",{name:"고정 추가"}).click();
+  await settings.getByText(/360원으로 저장했습니다/).waitFor();
+  await page.reload();
+  await settings.locator("summary").click();
+  await settings.getByRole("button",{name:/BGG1-1.*계란펀칭기.*360원/}).click();
+  await settings.getByRole("button",{name:"고정 해제",exact:true}).click();
+  await settings.getByRole("button",{name:"고정 해제 확인"}).click();
+  await settings.getByText(/고정을 해제했습니다/).waitFor();
+  assert.equal(saves, 2);
+  await page.unroute("**/api/china-order-manager/fixed-selling-costs");
+  await settings.locator("summary").click();
   await page.evaluate(()=>{window.loginState='WAITING';});
   await page.getByRole('button',{name:/샵플링 전용 창 열고 예상 가격 확인/}).click();
   await page.getByRole('status').getByText(/전용 창에서 로그인/).waitFor();
@@ -317,6 +346,8 @@ try{
   bridge=await page.evaluate(()=>window.bridgeEvents);
   assert.equal(bridge.some(e=>['START','MARKET_READ'].includes(e.command)),false);
   assert.deepEqual(bridge.find(e=>e.command==='BATCH_START').payload.items.map(entry=>entry.itemId),[newItem.id]);
+  await page.getByText(/가격조정 결과 · 차시 누적 전송 종료 1상품/).waitFor({state:'attached'});
+  assert.equal(newItem.state,'TRANSMITTED');
   assert.equal(item.state,'RESENDING');
   extraItems=[];
   scenario='happy';item=makeItem();started=true;events=[];

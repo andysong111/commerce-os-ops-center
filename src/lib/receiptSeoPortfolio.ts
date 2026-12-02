@@ -190,6 +190,7 @@ export function receiptSeoPriceReady(
       !item.candidate.options.some((o) => o.barcode === target.barcode)
     )
       return false;
+    if (item.state === "HELD" && item.fixed_price_codes?.includes(target.barcode)) return true;
     const marketOnlyError = item.state === "RESENDING" &&
       ["MONTHLY_PRICE_MARKET_RESULT_REVIEW_REQUIRED", "MONTHLY_PRICE_RELIST_REQUIRED"].includes(item.error_code ?? "");
     if (item.error_code && !marketOnlyError) return false;
