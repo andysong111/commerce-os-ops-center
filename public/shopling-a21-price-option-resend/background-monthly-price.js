@@ -78,7 +78,7 @@ importScripts("background-v044.js", "monthly-price-dom.js");
     if (!state.monthlySubmitOnly || state.state !== "PARTIAL_FAILURE") return false;
     if (!["PRICE", "OPTION"].every(mode => jobs.filter(job => job.mode === mode).length === 1)) return false;
     return jobs.every(job => job.goodsKeys.length === 1 && job.selectedRowCount === 0 &&
-      job.popupTabId == null && job.popupWindowId == null && !job.submitStartedAt && !job.submitReceipt &&
+      job.popupTabId == null && job.popupWindowId == null && !job.submitStarted && !job.submitStartedAt && !job.submitReceipt &&
       ((job.status === "STOPPED" && job.stage === "BLOCKED_BY_PRIOR_PHASE") ||
        (job.status === "FAILED" && job.error === "A21_MALL_PRICE_SOURCE_NOT_FOUND")));
   }
@@ -155,6 +155,26 @@ importScripts("background-v044.js", "monthly-price-dom.js");
     };
     return itemReport(state, meta);
   }
+  async function reportClosedSourceMismatch(state) {
+    const result = batchReport(state);
+    if (!state.monthlySubmitOnly || state.state !== "PARTIAL_FAILURE") return result;
+    let tabs;
+    for (const row of result.items) {
+      const scoped = state.jobs.filter(job => job.monthlyScope && jobCovers(job, row.goodsKey));
+      if (scoped.length !== 2 || scoped.some(job => job.goodsKeys.length !== 1 || !job.monthlySubmitOnly ||
+          job.submitStarted || job.submitStartedAt || job.submitReceipt)) continue;
+      const price = scoped.find(job => job.mode === "PRICE");
+      const option = scoped.find(job => job.mode === "OPTION");
+      if (price?.status !== "FAILED" || price.stage !== "FAILED" || price.error !== "V024_PRICE_SOURCE" ||
+          !Number.isInteger(price.popupTabId) || !Number.isInteger(price.popupFrameId) || !(price.selectedRowCount > 0) ||
+          option?.status !== "STOPPED" || option.stage !== "BLOCKED_BY_PRIOR_PHASE" ||
+          option.selectedRowCount !== 0 || option.popupTabId != null || option.workerTabId != null) continue;
+      // The source guard runs before the submit permit. Never open a replacement while the original popup exists.
+      tabs ??= await chrome.tabs.query({}).catch(() => null);
+      if (tabs && !tabs.some(tab => tab.id === price.popupTabId)) row.closedBeforePriceSubmit = true;
+    }
+    return result;
+  }
   async function remember(state) {
     if (!state?.monthlyToken && !state?.monthlyBatchId) return;
     const writes = {};
@@ -168,13 +188,14 @@ importScripts("background-v044.js", "monthly-price-dom.js");
     }
     if (state.monthlyBatchId) {
       const history = (await chrome.storage.local.get(BATCH_HISTORY))[BATCH_HISTORY] || {};
-      const value = batchReport(state);
+      const value = await reportClosedSourceMismatch(state);
       if (!(history[value.batchId]?.updatedAt > value.updatedAt)) {
         history[value.batchId] = value;
         writes[BATCH_HISTORY] = history;
       }
     }
     if (Object.keys(writes).length) await chrome.storage.local.set(writes);
+    return writes[BATCH_HISTORY]?.[state.monthlyBatchId];
   }
   const legacyAddJobs = addJobs;
   function monthlyJob(state, batch, mode, extra = {}) {
@@ -830,7 +851,7 @@ importScripts("background-v044.js", "monthly-price-dom.js");
     try {
       const history = (await chrome.storage.local.get(BATCH_HISTORY))[BATCH_HISTORY] || {};
       const current = await loadState();
-      if (current?.monthlyBatchId === payload.batchId) { await remember(current); return batchReport(current); }
+      if (current?.monthlyBatchId === payload.batchId) return (await remember(current)) || batchReport(current);
       if (history[payload.batchId]) return history[payload.batchId];
       if (current?.state === "RUNNING") throw new Error("MONTHLY_PRICE_EXTENSION_BUSY");
       const items = await canonicalBatch(payload);
@@ -842,7 +863,7 @@ importScripts("background-v044.js", "monthly-price-dom.js");
       const sourceUrl = source?.url || SHOPLING_SOURCE_URL;
       if (current?.monthlyToken || current?.monthlyBatchId) await remember(current);
       const state = {
-        version: "0.5.23",
+        version: "0.5.24",
         runId: `monthly-batch-${payload.batchId}`,
         monthlyBatchId: payload.batchId,
         monthlyItems: items,
@@ -893,7 +914,7 @@ importScripts("background-v044.js", "monthly-price-dom.js");
       await monitorResult(unacknowledged.id);
       return batchReport(await loadState());
     }
-    if (current?.monthlyBatchId === payload.batchId) { await remember(current); return batchReport(current); }
+    if (current?.monthlyBatchId === payload.batchId) return (await remember(current)) || batchReport(current);
     return (await chrome.storage.local.get(BATCH_HISTORY))[BATCH_HISTORY]?.[payload.batchId] || { batchId: payload.batchId, state: "MISSING", items: [] };
   }
 
@@ -913,7 +934,7 @@ importScripts("background-v044.js", "monthly-price-dom.js");
       const sourceUrl = source?.url || SHOPLING_SOURCE_URL;
       if (current?.monthlyToken) await remember(current);
       const batches = buildBatches([{ goodsKey: item.goodsKey }]);
-      const state = { version: "0.5.23", runId: `monthly-${payload.token}`, monthlyToken: payload.token, monthlyGoodsKey: item.goodsKey,
+      const state = { version: "0.5.24", runId: `monthly-${payload.token}`, monthlyToken: payload.token, monthlyGoodsKey: item.goodsKey,
         monthlySubmitOnly: item.transmission.completionBasis === "SHOPLING_SUBMIT",
         monthlyNeedsSellingStatus: item.transmission.completionBasis !== "SHOPLING_SUBMIT" && item.plan.saleStatusTransition?.target === "B",
         monthlyRestoreSoldOut: item.transmission.completionBasis !== "SHOPLING_SUBMIT" && item.plan.saleStatusTransition?.restoreAfterTransmission === true,
@@ -939,7 +960,7 @@ importScripts("background-v044.js", "monthly-price-dom.js");
     void (async () => {
       try {
         const payload = message.payload || {};
-        if (message.type === "MONTHLY_PRICE_PING") return sendResponse({ ok: true, version: "0.5.23" });
+        if (message.type === "MONTHLY_PRICE_PING") return sendResponse({ ok: true, version: "0.5.24" });
         if (message.type === "MONTHLY_PRICE_LOGIN_OPEN" || message.type === "MONTHLY_PRICE_LOGIN_STATUS") {
           return sendResponse({ ok: true, loginState: await loginWindow(sender, message.type === "MONTHLY_PRICE_LOGIN_OPEN", payload.expired === true) });
         }

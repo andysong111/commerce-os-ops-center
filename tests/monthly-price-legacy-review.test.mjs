@@ -146,3 +146,18 @@ test('receipt runs recover only a scoped pre-search stop and do not replay write
   await h.call([],{preSearchReport:proof});
   assert.deepEqual(h.log.map(entry=>entry.event),['RECEIPT_PRICE_STOPPED_BEFORE_SEARCH']);
 });
+
+test('a closed source mismatch restores only the matching unsent item to its verified saved price',async()=>{
+  const h=harness();
+  h.item.transmission={...h.item.transmission,batchId:nextBatchId,completionBasis:'SHOPLING_SUBMIT',result:'BATCH_TERMINAL_REVIEW_REQUIRED'};
+  const proof={itemId,goodsKey,batchId:nextBatchId,token:h.token,fingerprint:h.plan.fingerprint,state:'PARTIAL_FAILURE',closedBeforePriceSubmit:true,
+    priceOutcome:'FAILED',optionOutcome:'STOPPED',failureCodes:['V024_PRICE_SOURCE'],submitReceipts:[]};
+  for(const patch of [{closedBeforePriceSubmit:false},{token:'other'},{optionOutcome:'SUCCEEDED'},{failureCodes:[]},{submitReceipts:[{}]}]){
+    await h.call([],{preSearchReport:{...proof,...patch}});
+    assert.equal(h.item.state,'RESENDING');
+  }
+  await h.call([],{preSearchReport:proof});
+  assert.equal(h.item.state,'VERIFIED');
+  assert.equal(h.item.write_index,h.plan.writes.length);
+  assert.deepEqual(h.log.map(entry=>entry.event),['RECEIPT_PRICE_SOURCE_STOPPED_BEFORE_SUBMIT']);
+});

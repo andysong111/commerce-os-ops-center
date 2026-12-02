@@ -48,14 +48,17 @@ export async function reviewLegacyMonthlyTransmission(payload: Record<string, un
 
     if (item.transmission.completionBasis === "SHOPLING_SUBMIT") {
       const report = payload.preSearchReport as Record<string, unknown> | undefined;
+      const closedSourceMismatch = report?.closedBeforePriceSubmit === true &&
+        report.priceOutcome === "FAILED" && report.optionOutcome === "STOPPED" &&
+        Array.isArray(report.failureCodes) && report.failureCodes.includes("V024_PRICE_SOURCE");
       if (!report || !item.transmission.batchId || item.transmission.result !== "BATCH_TERMINAL_REVIEW_REQUIRED" ||
-          report.state !== "PARTIAL_FAILURE" || report.stoppedBeforeSearch !== true ||
+          report.state !== "PARTIAL_FAILURE" || (report.stoppedBeforeSearch !== true && !closedSourceMismatch) ||
           report.itemId !== item.id || report.goodsKey !== item.goods_key || report.batchId !== item.transmission.batchId ||
           report.token !== item.transmission.token || report.fingerprint !== item.plan.fingerprint ||
           !Array.isArray(report.submitReceipts) || report.submitReceipts.length !== 0) {
         return { ...response(item), marketReview: null, requeued: false };
       }
-      await auditMonthlyPrice(item, "RECEIPT_PRICE_STOPPED_BEFORE_SEARCH", { previousBatchId: item.transmission.batchId, fingerprint: item.plan.fingerprint });
+      await auditMonthlyPrice(item, closedSourceMismatch ? "RECEIPT_PRICE_SOURCE_STOPPED_BEFORE_SUBMIT" : "RECEIPT_PRICE_STOPPED_BEFORE_SEARCH", { previousBatchId: item.transmission.batchId, fingerprint: item.plan.fingerprint });
       item.state = "VERIFIED";
       item.transmission = null;
       item.error_code = null;

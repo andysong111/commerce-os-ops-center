@@ -258,7 +258,7 @@ try{
   extraItems=[];
   await page.getByText(/^이전 전송 기록 ·/).click();
   await page.getByRole('button',{name:/이전 전송 기록 확인·이어가기 \(1건\)/}).click();
-  await page.getByText(/송신 기록 확인 완료 · 검색 전 중단으로 송신 대기 복구 0건 · 이미 정상 0건 · 실제 미반영 재전송 1건/).waitFor({state:'attached'});
+  await page.getByText(/송신 기록 확인 완료 · 송신 전 중단으로 대기 복구 0건 · 이미 정상 0건 · 실제 미반영 재전송 1건/).waitFor({state:'attached'});
   assert.deepEqual(events,['reviewLegacyTransmission','resendReport']);
   bridge=await page.evaluate(()=>window.bridgeEvents);
   assert.equal(bridge.filter(x=>x.command==='MARKET_READ').length,1);
@@ -271,7 +271,7 @@ try{
   await page.goto(url);await page.evaluate(goodsKey=>{window.bridgeMarketReadFailures[goodsKey]=1;},item.goodsKey);
   await page.getByText(/^이전 전송 기록 ·/).click();
   await page.getByRole('button',{name:/이전 전송 기록 확인·이어가기 \(2건\)/}).click();
-  await page.getByText(/송신 기록 확인 완료 · 검색 전 중단으로 송신 대기 복구 0건 · 이미 정상 0건 · 실제 미반영 재전송 1건 · 확인 보류 1건 · 조회 실패 1건/).waitFor({state:'attached'});
+  await page.getByText(/송신 기록 확인 완료 · 송신 전 중단으로 대기 복구 0건 · 이미 정상 0건 · 실제 미반영 재전송 1건 · 확인 보류 1건 · 조회 실패 1건/).waitFor({state:'attached'});
   assert.equal(item.errorCode,'MONTHLY_PRICE_MARKET_RESULT_REVIEW_REQUIRED');
   assert.equal(reviewAfterFailure.state,'TRANSMITTED');
   bridge=await page.evaluate(()=>window.bridgeEvents);
@@ -298,9 +298,10 @@ try{
   // Real DOM parsers in Chromium. The source price-setting page and the
   // registered-shop page are separate evidence surfaces.
   const listPage = await browser.newPage();
-  const mallSelect = '<select id="price"><option>최종전송 판매가</option><option value="J">쇼핑몰별 판매가</option></select>';
+  const mallSelect = '<select id="price" name="tsmt_sale_price_tp"><option value="J">최종전송 판매가</option><option value="P">상품 판매가</option><option value="E">쇼핑몰별 판매가(미세팅시 최종전송판매가)</option></select>';
   const mallRadio = '<label><input type="radio" name="price" checked>최종전송판매가</label><label><input id="price" type="radio" name="price" value="J">쇼핑몰별판매가</label>';
-  for (const [control, expected] of [[mallSelect,true],[mallRadio,true],[mallSelect + mallRadio,false],['',false]]) {
+  let capturedSource;
+  for (const [control, expected] of [[mallSelect,true],[mallRadio,true],[mallSelect + mallRadio,false],[mallSelect.replace('value="E"','value="P"'),false],['',false]]) {
     await listPage.goto('about:blank');
     await listPage.setContent('<p>쇼핑몰상품수정 상품 수정전송</p><form><label><input id="all_srch_no_term_btn" type="checkbox">전체</label>' +
       control + '<label>검색항목<select><option>샵플링상품코드</option></select><input id="search" type="text"></label><button>검색</button></form>');
@@ -308,7 +309,7 @@ try{
       window.events = [];
       HTMLFormElement.prototype.submit = function () { window.events.push({type:'fixture_submit'}); };
       window.chrome ??= {};
-      window.chrome.runtime = {onMessage:{addListener(listener){window.assign = listener;}},sendMessage:async msg => { window.events.push(msg); }};
+      window.chrome.runtime = {onMessage:{addListener(listener){window.assign = listener;}},sendMessage:async msg => { window.events.push(msg); return {ok:true}; }};
     });
     await listPage.addScriptTag({path:path.join(root,'public/shopling-a21-price-option-resend/content-a21.js')});
     await listPage.evaluate(() => window.assign({type:'A21_LIST_ASSIGNMENT',jobId:'price-test',mode:'PRICE',goodsKeys:['114992'],stage:'OPENING'}, {}, () => {}));
@@ -317,12 +318,69 @@ try{
     assert.equal(result.value, expected ? '114992' : '');
     assert.equal(result.events.filter(e => e.type === 'fixture_submit').length, expected ? 1 : 0);
     if (control === mallRadio) assert.equal(result.checked,true);
-    if (expected) assert.equal(result.selected,'J');
+    if (control === mallSelect) {
+      await listPage.evaluate(() => {
+        document.body.insertAdjacentHTML('beforeend','<p>총 조회수 : 1 건</p><table><tr><td><input type="checkbox"></td><td>114992</td></tr></table><button type="button" id="modify">상품 수정전송</button>');
+        document.querySelector('#modify').onclick = () => window.events.push({type:'fixture_popup'});
+        window.assign({type:'A21_LIST_ASSIGNMENT',jobId:'price-test',mode:'PRICE',goodsKeys:['114992'],stage:'SEARCH_SUBMITTED'}, {}, () => {});
+      });
+      await listPage.waitForFunction(() => window.events.some(e => e.type === 'fixture_popup'));
+      capturedSource = await listPage.evaluate(() => window.events.find(e => e.stage === 'POPUP_OPENING')?.mallPriceSource);
+      assert.equal(capturedSource,'E');
+    }
+    if (expected) assert.equal(result.selected,control === mallRadio ? 'J' : 'E');
     else assert.ok(result.events.some(e => e.code === 'A21_MALL_PRICE_SOURCE_NOT_FOUND'));
   }
   await listPage.close();
   console.log('Verified A21 dropdown and radio search, plus ambiguous and missing price controls.');
 
+  // The native function is a local recorder. The fixture serves the complete popup without contacting Shopling.
+  const extensionRoot = path.join(root,'public/shopling-a21-price-option-resend');
+  const manifest = JSON.parse(readFileSync(path.join(extensionRoot,'manifest.json'),'utf8'));
+  const mainScript = manifest.content_scripts.find(entry => entry.world === 'MAIN').js[0];
+  const radio = (name,value,label) => `<label><input type="radio" name="${name}" value="${value}">${label}</label>`;
+  const general = ['item_nm','price','ctg','img','fee','desc','keyword','paysvc','dlvyinfo'];
+  for (const [mode,expected,hidden,swapAtPermit,success] of [
+    ['PRICE',capturedSource,['E'],false,true], ['PRICE','J',['J'],false,true],
+    ['PRICE',capturedSource,['J'],false,false], ['PRICE',undefined,['E'],false,false],
+    ['PRICE',capturedSource,['E','P'],false,false], ['PRICE',capturedSource,[],false,false],
+    ['PRICE',capturedSource,['E'],true,false], ['OPTION',undefined,[],false,true],
+  ]) {
+    const popup = await browser.newPage();
+    const fixture = radio('modify_tp','goods_normal','일반내용수정') + radio('modify_tp','goods_stock','옵션송신') +
+      radio('trsmt_env_mody_opt','1','옵션송신') + general.map(field => radio('trsmt_env_mody_'+field,'Y','수정') + radio('trsmt_env_mody_'+field,'','수정안함')).join('') +
+      hidden.map(value => `<input type="hidden" name="tsmt_sale_price_tp" value="${value}">`).join('') +
+      '<input type="hidden" name="prod_join_chk[]" value="101">';
+    await popup.route('**/*',route => route.fulfill({contentType:'text/html',body:fixture}));
+    await popup.goto('http://fixture.invalid/prodlinkage/goods_mallMdfy_trsmt.phtml');
+    await popup.evaluate(({mode,expected,swapAtPermit}) => {
+      window.events = [];
+      window.goods_mallMdfy_submit_sp = () => window.events.push({type:'native',price:document.querySelector('input[name="trsmt_env_mody_price"]:checked')?.value, option:document.querySelector('input[name="trsmt_env_mody_opt"]:checked')?.value});
+      window.chrome ??= {};
+      let claimed = false;
+      window.chrome.runtime = {onMessage:{addListener(){}},sendMessage:async msg => {
+        window.events.push(msg);
+        if (msg.type === 'A21_POPUP_CLAIM_V020') {
+          if (claimed) return {ok:false};
+          claimed = true;
+          return {ok:true,assignment:{jobId:'price-test',mode,mallPriceSource:expected}};
+        }
+        if (msg.stage === 'SUBMIT_CLICKED' && swapAtPermit) document.querySelector('[name="tsmt_sale_price_tp"]').value = 'J';
+        return {ok:true};
+      }};
+    },{mode,expected,swapAtPermit});
+    await popup.addScriptTag({path:path.join(extensionRoot,mainScript)});
+    await popup.addScriptTag({path:path.join(extensionRoot,'content-a21-v0522.js')});
+    await popup.waitForFunction(() => window.events.some(e => e.stage === 'RESULT_WAIT' || e.type === 'A21_JOB_FAILURE'));
+    const events = await popup.evaluate(() => window.events);
+    assert.equal(events.filter(e => e.type === 'native').length,success ? 1 : 0);
+    if (success) {
+      assert.equal(events.find(e => e.type === 'native')[mode === 'OPTION' ? 'option' : 'price'],mode === 'OPTION' ? '1' : 'Y');
+      assert.ok(events.some(e => e.stage === 'RESULT_WAIT' && e.submitInvoked));
+    } else assert.ok(events.some(e => e.code === (swapAtPermit ? 'V024_MAIN_SUBMIT_FAILED' : 'V024_PRICE_SOURCE')));
+    await popup.close();
+  }
+  console.log('A21 list-to-popup selling price source and native submit guard verified.');
   const shop=await browser.newPage();
   await shop.route(/^https:\/\/(?:a|kt)\.shopling\.co\.kr\//,route=>{
     const requestUrl=new URL(route.request().url());

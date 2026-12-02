@@ -249,14 +249,18 @@
       visible(radio) && !radio.disabled && (isMallPrice(radio.nextSibling?.textContent) ||
         [...(radio.labels || [])].some(label => isMallPrice(label.textContent))));
     if (choices.length + radios.length !== 1) return false;
-    if (!choices.length) return setControl(radios[0], true);
+    if (!choices.length) {
+      const radio = radios[0];
+      return ["J", "E"].includes(radio.value) && setControl(radio, true) && radio.checked ? radio.value : null;
+    }
     const { select, option } = choices[0];
+    if (select.name !== "tsmt_sale_price_tp" || option.value !== "E") return null;
     if (!option.selected) {
       select.selectedIndex = option.index;
       select.dispatchEvent(new Event("input", { bubbles: true }));
       select.dispatchEvent(new Event("change", { bubbles: true }));
     }
-    return select.isConnected && select.selectedOptions[0] === option;
+    return select.isConnected && select.selectedOptions[0] === option ? option.value : null;
   }
 
   function searchResultEvidence() {
@@ -327,7 +331,7 @@
   }
 
   async function stage(jobId, nextStage, extra = {}) {
-    await chrome.runtime.sendMessage({ type: "A21_STAGE", jobId, stage: nextStage, ...extra }).catch(() => null);
+    return chrome.runtime.sendMessage({ type: "A21_STAGE", jobId, stage: nextStage, ...extra }).catch(() => null);
   }
 
   function encodeAssignment(message) {
@@ -426,7 +430,8 @@
       return;
     }
     if (total <= 0) return fail(assignment.jobId, "A21_EMPTY_RESULT", "검색 결과가 0건이어서 전송하지 않았습니다.");
-    if (!selectMallSpecificPriceSource()) return fail(assignment.jobId, "A21_MALL_PRICE_SOURCE_RESET", "검색 후 쇼핑몰별판매가 선택이 유지되지 않아 전송을 차단했습니다.");
+    const mallPriceSource = selectMallSpecificPriceSource();
+    if (!mallPriceSource) return fail(assignment.jobId, "A21_MALL_PRICE_SOURCE_RESET", "검색 후 쇼핑몰별판매가 선택이 유지되지 않아 전송을 차단했습니다.");
     const { matched, seen, target } = findResultRows(assignment.goodsKeys);
     const missing = [...target].filter((key) => !seen.has(key));
     if (missing.length) return fail(assignment.jobId, "A21_GOODSKEY_RESULT_MISSING", `검색 결과에 GOODSKEY ${missing.slice(0, 8).join(", ")}${missing.length > 8 ? " 외" : ""}가 없습니다.`);
@@ -435,7 +440,8 @@
     const checked = matched.filter((item) => item.checkbox.checked).length;
     if (checked !== total) return fail(assignment.jobId, "A21_ROW_SELECTION_MISMATCH", `${total}건 중 ${checked}건만 선택되어 전송을 차단했습니다.`);
     markWorker(assignment);
-    await stage(assignment.jobId, "POPUP_OPENING", { selectedRowCount: checked, totalResultCount: total, message: `${checked}개 쇼핑몰 행 선택 완료` });
+    const opening = await stage(assignment.jobId, "POPUP_OPENING", { mallPriceSource, selectedRowCount: checked, totalResultCount: total, message: `${checked}개 쇼핑몰 행 선택 완료` });
+    if (!opening?.ok) return;
     if (!clickModifySend()) return fail(assignment.jobId, "A21_MODIFY_SEND_BUTTON_NOT_FOUND", "상품 수정전송 버튼을 찾지 못했습니다.");
   }
 

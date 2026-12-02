@@ -1,11 +1,11 @@
 (() => {
   if (globalThis.__commerceOsA21PopupV024Loaded) return;
   globalThis.__commerceOsA21PopupV024Loaded = true;
-  const VERSION = "0.2.4";
+  const VERSION = "0.5.24";
   const CLAIM_MESSAGE = "A21_POPUP_CLAIM_V020";
   const TARGET_PATH = "/prodlinkage/goods_mallMdfy_trsmt.phtml";
-  const REQUEST_EVENT = "commerce-os-a21-v024-main-submit-request";
-  const RESPONSE_EVENT = "commerce-os-a21-v024-main-submit-response";
+  const REQUEST_EVENT = "commerce-os-a21-price-v0524-main-submit-request";
+  const RESPONSE_EVENT = "commerce-os-a21-price-v0524-main-submit-response";
   const DELIVERY_NAME = "trsmt_env_mody_dlvyinfo";
   const GENERAL_NAMES = [
     "trsmt_env_mody_item_nm",
@@ -28,14 +28,14 @@
     node = document.createElement("div");
     node.id = "commerce-os-a21-v024-status";
     node.style.cssText = "position:fixed;right:12px;top:12px;z-index:2147483647;max-width:420px;padding:10px 12px;border-radius:10px;background:#0f172a;color:#fff;font:12px/1.4 Arial,sans-serif;box-shadow:0 8px 24px rgba(15,23,42,.25)";
-    node.textContent = "Commerce OS v0.2.4 · 송신 작업 연결 대기";
+    node.textContent = "Commerce OS v0.5.24 · 송신 작업 연결 대기";
     document.documentElement.appendChild(node);
     return node;
   }
 
   function status(text, tone = "dark") {
     const node = overlay();
-    node.textContent = `Commerce OS v0.2.4 · ${text}`;
+    node.textContent = `Commerce OS v0.5.24 · ${text}`;
     node.style.background = tone === "ok" ? "#047857" : tone === "bad" ? "#b91c1c" : tone === "warn" ? "#b45309" : "#0f172a";
   }
 
@@ -166,12 +166,12 @@
     return verifyRadio("modify_tp", value);
   }
 
-  async function configurePrice() {
+  async function configurePrice(mallPriceSource) {
     status("판매가 전송 form 설정 중");
     if (!await chooseMode("goods_normal")) return { ok: false, code: "V024_PRICE_MODE", message: "modify_tp=goods_normal 선택 실패" };
     const source = hiddenValues("tsmt_sale_price_tp");
-    if (!source.length || source.some((value) => value !== "J")) {
-      return { ok: false, code: "V024_PRICE_SOURCE", message: `tsmt_sale_price_tp가 J가 아닙니다: ${source.join(",") || "없음"}` };
+    if (!["E", "J"].includes(mallPriceSource) || !source.length || source.some(value => value !== mallPriceSource)) {
+      return { ok: false, code: "V024_PRICE_SOURCE", message: `목록의 쇼핑몰별 판매가(${mallPriceSource || "미확인"})와 팝업 기준이 다릅니다: ${source.join(",") || "없음"}` };
     }
     for (const name of GENERAL_NAMES) {
       const expected = name === "trsmt_env_mody_price" ? "Y" : "";
@@ -187,7 +187,7 @@
         message: `배송정보 '수정안함' 라디오를 실제 화면 기준으로 고정하지 못했습니다: ${JSON.stringify(delivery.diagnostics)}`,
       };
     }
-    if (!verifyPrice()) return { ok: false, code: "V024_PRICE_VERIFY", message: "판매가만 수정 + 배송정보 수정안함 검증 실패" };
+    if (!verifyPrice(mallPriceSource)) return { ok: false, code: "V024_PRICE_VERIFY", message: "판매가만 수정 + 배송정보 수정안함 검증 실패" };
     return { ok: true, deliveryEvidence: delivery.evidence };
   }
 
@@ -200,10 +200,10 @@
     return { ok: true };
   }
 
-  function verifyPrice() {
+  function verifyPrice(mallPriceSource) {
     if (!verifyRadio("modify_tp", "goods_normal")) return false;
     const source = hiddenValues("tsmt_sale_price_tp");
-    if (!source.length || source.some((value) => value !== "J")) return false;
+    if (!["E", "J"].includes(mallPriceSource) || !source.length || source.some(value => value !== mallPriceSource)) return false;
     if (!GENERAL_NAMES.every((name) => verifyRadio(name, name === "trsmt_env_mody_price" ? "Y" : ""))) return false;
     return verifyDeliveryUnchanged().ok;
   }
@@ -226,7 +226,7 @@
     return chrome.runtime.sendMessage({ type: "A21_STAGE", jobId, stage: nextStage, message, ...fields }).catch(() => null);
   }
 
-  function mainSubmit(mode) {
+  function mainSubmit(mode, mallPriceSource) {
     return new Promise((resolve) => {
       const nonce = `a21-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
       let settled = false;
@@ -240,7 +240,7 @@
         resolve(body);
       };
       document.addEventListener(RESPONSE_EVENT, onResponse);
-      document.dispatchEvent(new CustomEvent(REQUEST_EVENT, { detail: JSON.stringify({ nonce, mode }) }));
+      document.dispatchEvent(new CustomEvent(REQUEST_EVENT, { detail: JSON.stringify({ nonce, mode, mallPriceSource }) }));
       setTimeout(() => {
         if (settled) return;
         cleanup();
@@ -257,9 +257,9 @@
       if (!isExactPopupUrl()) return sendFailure(assignment.jobId, "V024_POPUP_URL", `송신 URL 불일치: ${location.href}`);
       if (!payloadExists()) return sendFailure(assignment.jobId, "V024_PAYLOAD", "prod_join_chk[] 대상값이 없어 송신 차단");
       status(`${assignment.mode === "PRICE" ? "판매가" : "옵션"} assignment 수신`);
-      const configured = assignment.mode === "PRICE" ? await configurePrice() : await configureOption();
+      const configured = assignment.mode === "PRICE" ? await configurePrice(assignment.mallPriceSource) : await configureOption();
       if (!configured.ok) return sendFailure(assignment.jobId, configured.code, configured.message);
-      const valid = assignment.mode === "PRICE" ? verifyPrice() : verifyOption();
+      const valid = assignment.mode === "PRICE" ? verifyPrice(assignment.mallPriceSource) : verifyOption();
       if (!valid) return sendFailure(assignment.jobId, "V024_PRE_SUBMIT_VERIFY", "송신 직전 form 상태 검증 실패");
 
       const delivery = assignment.mode === "PRICE" ? verifyDeliveryUnchanged() : { ok: true, evidence: "" };
@@ -278,15 +278,15 @@
         const forced = forceDeliveryUnchanged();
         if (!forced.ok) return sendFailure(assignment.jobId, "V024_DELIVERY_CHANGED", "송신 직전 배송정보 수정안함 상태를 복구하지 못해 차단했습니다.");
       }
-      const stillValid = assignment.mode === "PRICE" ? verifyPrice() : verifyOption();
+      const stillValid = assignment.mode === "PRICE" ? verifyPrice(assignment.mallPriceSource) : verifyOption();
       if (!stillValid) return sendFailure(assignment.jobId, "V024_CONFIG_CHANGED", "대기 중 form 상태가 바뀌어 송신 차단");
 
       status("MAIN world Shopling 원본 함수 호출", "warn");
       const permit = await sendStage(assignment.jobId, "SUBMIT_CLICKED", `${assignment.mode === "PRICE" ? "판매가" : "옵션"} · MAIN world 원본 송신 호출`, {
-        submitMode: assignment.mode, payloadCount: document.getElementsByName("prod_join_chk[]").length,
+        mallPriceSource: assignment.mallPriceSource, submitMode: assignment.mode, payloadCount: document.getElementsByName("prod_join_chk[]").length,
       });
       if (!permit?.ok) return;
-      const response = await mainSubmit(assignment.mode);
+      const response = await mainSubmit(assignment.mode, assignment.mallPriceSource);
       if (!response?.ok) return sendFailure(assignment.jobId, "V024_MAIN_SUBMIT_FAILED", `MAIN world 송신 실패: ${response?.error || "응답 없음"}`);
       if (assignment.mode === "PRICE" && response.deliveryInfoUnchanged !== true) {
         return sendFailure(assignment.jobId, "V024_DELIVERY_GUARD", "MAIN world에서 배송정보 수정안함 실화면 검증을 통과하지 못했습니다.");

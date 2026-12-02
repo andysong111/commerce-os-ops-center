@@ -497,7 +497,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
               batchReports.set(originalBatchId, rows);
             }
             const row = batchReports.get(originalBatchId)?.find(entry => entry.itemId === initial.id);
-            if (!active() || row?.stoppedBeforeSearch !== true) continue;
+            if (!active() || (row?.stoppedBeforeSearch !== true && row?.closedBeforePriceSubmit !== true)) continue;
             const result = await api({ action: "reviewLegacyTransmission", itemId: initial.id, runId, nextBatchId: batchId, preSearchReport: row });
             if (result.item?.state === "VERIFIED") {
               recovered += 1;
@@ -594,7 +594,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
         const remaining = data.items.filter((item) => item.state === "RESENDING" && item.errorCode === "MONTHLY_PRICE_MARKET_RESULT_REVIEW_REQUIRED").length;
         const relist = data.items.filter((item) => item.state === "RESENDING" && item.errorCode === "MONTHLY_PRICE_RELIST_REQUIRED").length;
         setError([...terminalFailureCodes, ...(lastReadError ? [lastReadError] : [])].join(", "));
-        setProgress(`송신 기록 확인 완료 · 검색 전 중단으로 송신 대기 복구 ${recovered}건 · 이미 정상 ${matched}건 · 실제 미반영 재전송 ${retryItems.length}건 · 확인 보류 ${remaining}건${readFailed ? ` · 조회 실패 ${readFailed}건` : ""} · 재등록 필요 ${relist}건`);
+        setProgress(`송신 기록 확인 완료 · 송신 전 중단으로 대기 복구 ${recovered}건 · 이미 정상 ${matched}건 · 실제 미반영 재전송 ${retryItems.length}건 · 확인 보류 ${remaining}건${readFailed ? ` · 조회 실패 ${readFailed}건` : ""} · 재등록 필요 ${relist}건`);
       }
     } catch (cause) {
       if (generation.current === current) setError(cause instanceof Error ? cause.message : "MONTHLY_PRICE_FAILED");

@@ -14,6 +14,8 @@ For runnable web UI changes, perform real browser verification when the environm
 
 If browser, database, external-service, credential, or environment access is unavailable, state that limitation explicitly. Never claim a verification step was performed when it was not.
 
+샵플링 수정 전에는 관련 과거 장애, 해결 커밋과 회귀 테스트를 함께 확인한다. 이전 해결책의 화면·필드 가정이 현재 운영 화면에서도 맞는지 확인하고, 달라진 계약은 실제 동작 경로의 회귀 사례에 남긴다.
+
 ## Regression tests are permanent assets
 Treat every discovered bug, production incident, data mismatch, edge case, and repeated operator mistake as an opportunity to increase the repository's permanent verification assets.
 
