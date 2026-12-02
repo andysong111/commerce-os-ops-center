@@ -326,7 +326,8 @@ async function bindPopup(jobId) {
           runId: latest.runId,
           jobId: current.id,
           mode: current.mode,
-        }, current.monthlySubmitOnly ? "content-a21-v0522.js" : "content-a21-v020.js");
+          mallPriceSource: current.mallPriceSource,
+        }, "content-a21-v0522.js");
       } catch (error) {
         await failJob(current.id, "V020_POPUP_CONTENT", error instanceof Error ? error.message : String(error));
       }
@@ -573,7 +574,8 @@ chrome.runtime.onInstalled.addListener((details) => {
 const submitPermitsInFlight = new Set();
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!String(message?.type || "").startsWith("A21_")) return false;
-  const permitId = message.type === "A21_STAGE" && message.stage === "SUBMIT_CLICKED" ? message.jobId : null;
+  const permitId = message.type === "A21_STAGE" && ["POPUP_OPENING", "SUBMIT_CLICKED"].includes(message.stage)
+    ? `${message.jobId}:${message.stage}` : null;
   if (permitId && submitPermitsInFlight.has(permitId)) { sendResponse({ ok: false }); return false; }
   if (permitId) submitPermitsInFlight.add(permitId);
   void (async () => {
@@ -586,10 +588,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const state = await loadState();
         const job = state?.jobs?.find((item) => item.id === String(message.jobId));
         if (state && job && job.status === "RUNNING") {
+          if (message.stage === "POPUP_OPENING") {
+            if (sender.tab?.id !== job.workerTabId || sender.frameId !== job.workerFrameId ||
+                job.stage !== "SEARCH_SUBMITTED" || Number.isInteger(job.popupTabId)) return sendResponse({ ok: false });
+            if (job.mode === "PRICE") {
+              if (!["E", "J"].includes(message.mallPriceSource)) return sendResponse({ ok: false });
+              job.mallPriceSource = message.mallPriceSource;
+            }
+          }
           if (job.monthlySubmitOnly && (job.submitStarted || ["POPUP_CONFIG", "SUBMIT_CLICKED", "RESULT_WAIT"].includes(message.stage))) {
             if (sender.tab?.id !== job.popupTabId || sender.frameId !== job.popupFrameId || !isTargetPopup(sender.url)) return sendResponse({ ok: false });
             if (message.stage === "SUBMIT_CLICKED" && !job.submitStarted && job.stage === "POPUP_CONFIG" &&
-                message.submitMode === job.mode && message.payloadCount === job.selectedRowCount && job.selectedRowCount > 0) {
+                message.submitMode === job.mode && message.payloadCount === job.selectedRowCount && job.selectedRowCount > 0 &&
+                (job.mode !== "PRICE" || (["E", "J"].includes(job.mallPriceSource) && message.mallPriceSource === job.mallPriceSource))) {
               job.submitStarted = true;
               job.submitStartedAt = now();
               setTimeout(() => void monitorResult(job.id), 30_100);
@@ -642,7 +653,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         job.stage = "POPUP_CONFIG";
         job.message = `${job.mode === "PRICE" ? "판매가" : "옵션"} 송신창 self-claim 완료`;
         await saveState(state);
-        return sendResponse({ ok: true, assignment: { runId: state.runId, jobId: job.id, mode: job.mode } });
+        return sendResponse({ ok: true, assignment: { runId: state.runId, jobId: job.id, mode: job.mode, mallPriceSource: job.mallPriceSource } });
       }
       return sendResponse({ ok: false, error: "unsupported_message" });
     } catch (error) {

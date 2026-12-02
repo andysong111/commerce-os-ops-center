@@ -193,7 +193,7 @@ test('purchase receipt sends one product at a time and a market rejection after 
 test('the native submit permit and acknowledgment belong to one popup and frame, including simultaneous clicks', async () => {
   const key = 'commerceOsShoplingA21PriceOptionResendV020';
   const job = { id:'purchase-price-1', goodsKeys:[goodsKey], mode:'PRICE', monthlySubmitOnly:true, status:'RUNNING',
-    stage:'POPUP_CONFIG', selectedRowCount:2, popupTabId:13, popupFrameId:0 };
+    stage:'SEARCH_SUBMITTED', workerTabId:7, workerFrameId:1, selectedRowCount:0, popupTabId:null };
   let storage = { [key]:{ state:'RUNNING', jobs:[job] } }, listener;
   const noop = { addListener(){} };
   const context = { URL, setTimeout(){}, chrome:{ tabs:{ onUpdated:noop }, runtime:{ onInstalled:noop, onMessage:{addListener(fn){listener=fn;}} },
@@ -201,7 +201,15 @@ test('the native submit permit and acknowledgment belong to one popup and frame,
   vm.createContext(context);
   vm.runInContext(file('background-v020.js'),context);
   const sender={tab:{id:13},frameId:0,url:'https://kt.shopling.co.kr/prodlinkage/goods_mallMdfy_trsmt.phtml'};
-  const send=(stage,source=sender,extra={})=>new Promise(resolve=>listener({type:'A21_STAGE',jobId:job.id,stage,submitMode:'PRICE',payloadCount:2,...extra},source,resolve));
+  const send=(stage,source=sender,extra={})=>new Promise(resolve=>listener({type:'A21_STAGE',jobId:job.id,stage,submitMode:'PRICE',mallPriceSource:'E',payloadCount:2,...extra},source,resolve));
+  const list={tab:{id:7},frameId:1,url:'https://kt.shopling.co.kr/prodlinkage/goods_mallMdfy.phtml'};
+  const opening=(from,code)=>send('POPUP_OPENING',from,{mallPriceSource:code,selectedRowCount:2,totalResultCount:2});
+  assert.equal((await opening({...list,frameId:0},'E')).ok,false);
+  assert.equal((await opening(list,'P')).ok,false);
+  const opened=await Promise.all([opening(list,'E'),opening(list,'E')]);
+  assert.equal(opened.filter(reply=>reply.ok).length,1);
+  const claim=await new Promise(resolve=>listener({type:'A21_POPUP_CLAIM_V020'},{...sender,tab:{...sender.tab,openerTabId:7}},resolve));
+  assert.equal(claim.assignment.mallPriceSource,'E');
   assert.equal((await send('SUBMIT_CLICKED',{...sender,frameId:1})).ok,false);
   assert.equal((await send('SUBMIT_CLICKED',{...sender,tab:{id:99}})).ok,false);
   const permits=await Promise.all([send('SUBMIT_CLICKED'),send('SUBMIT_CLICKED')]);
@@ -431,4 +439,26 @@ test('November receipt batch proves an unopened price and option pair, never a m
   delete price.submitStartedAt;
   w.current.jobs.pop();
   assert.equal((await report()).stoppedBeforeSearch,undefined);
+});
+
+test('price-source rejection recovers only the original closed popup before any submit', async () => {
+  const w = batchWorker(1);
+  w.items[0].transmission.completionBasis = 'SHOPLING_SUBMIT';
+  await w.send('MONTHLY_PRICE_BATCH_START');
+  w.current.state = 'PARTIAL_FAILURE';
+  const [price, option] = w.current.jobs;
+  Object.assign(price,{status:'FAILED',stage:'FAILED',error:'V024_PRICE_SOURCE',popupTabId:18,popupFrameId:0,selectedRowCount:5});
+  Object.assign(option,{status:'STOPPED',stage:'BLOCKED_BY_PRIOR_PHASE'});
+  const report = async () => (await w.send('MONTHLY_PRICE_BATCH_STATUS',{batchId:w.batchId})).report.items[0];
+  w.context.chrome.tabs.query = async () => [{id:18}];
+  assert.equal((await report()).closedBeforePriceSubmit,undefined);
+  w.context.chrome.tabs.query = async () => { throw new Error('unavailable'); };
+  assert.equal((await report()).closedBeforePriceSubmit,undefined);
+  w.context.chrome.tabs.query = async () => [];
+  assert.equal((await report()).closedBeforePriceSubmit,true);
+  price.submitStarted = true;
+  assert.equal((await report()).closedBeforePriceSubmit,undefined);
+  delete price.submitStarted;
+  option.submitReceipt = {submitInvoked:true};
+  assert.equal((await report()).closedBeforePriceSubmit,undefined);
 });
