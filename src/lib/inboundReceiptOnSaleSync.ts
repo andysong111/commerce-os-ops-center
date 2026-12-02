@@ -71,13 +71,24 @@ async function dispatch(job: Job, draftId: string, turn: ShoplingTurn) {
   turn.observeStock(job);
   const started = Date.now();
   const result = await new Promise<NonNullable<ReturnType<typeof resultFrom>>>((resolve) => {
+    // Read only the persisted terminal receipt. A resume must never issue another START.
+    const readOriginal = () => window.postMessage({ type: "COMMERCE_OS_READ_INBOUND_RECEIPT",
+      draftId, jobId: job.jobId, barcode: job.barcode }, location.origin);
     const done = (value: NonNullable<ReturnType<typeof resultFrom>>) => {
-      clearTimeout(timer); window.removeEventListener("message", listen); resolve(value);
+      clearTimeout(timer); clearInterval(replay);
+      window.removeEventListener("pageshow", readOriginal);
+      window.removeEventListener("online", readOriginal);
+      window.removeEventListener("message", listen); resolve(value);
     };
     const listen = (event: MessageEvent) => {
+      if (event.source === window && event.origin === location.origin && event.data?.type === "COMMERCE_OS_INBOUND_RECEIPT_SAVED" &&
+          event.data.draftId === draftId && event.data.jobId === job.jobId && event.data.barcode === job.barcode) readOriginal();
       const r = resultFrom(event);
       if (r && r.jobId === job.jobId && r.barcode === job.barcode && r.finishedAt >= started) done(r);
     };
+    const replay = window.setInterval(readOriginal, 12000);
+    window.addEventListener("pageshow", readOriginal);
+    window.addEventListener("online", readOriginal);
     const timer = window.setTimeout(() => done({ jobId: job.jobId, barcode: job.barcode, outcome: "UNCERTAIN", finishedAt: Date.now(),
       message: "접수 응답 대기시간 경과 · 원래 전송 결과 확인 필요", evidence: {} }), 31 * 60 * 1000);
     window.addEventListener("message", listen);
