@@ -31,10 +31,11 @@ export async function GET() {
   if (contentSource.split(contentAnchor).length !== 2) throw new Error("SEO_CLEANUP_CONTENT_MISMATCH");
   files[content] = strToU8(contentSource.replace(contentAnchor, "preserveSenderWindow, requiresResult: ['submit_armed','submit_clicked'].includes(state.stage) || state.outcome === 'sent',"));
   replace("if (ids.length) setTimeout(() => void closeWindowIds(ids), 350);",
-    "if (!preserveSender) await scheduleSeoCleanup(meta, assignment, requiresResult).catch(() => {});");
+    "if (!preserveSender) await scheduleSeoCleanup(meta, {...assignment,tabIds:[...(assignment.tabIds || []),sender?.tab?.id]}, requiresResult).catch(() => {});");
+  replace("await closeParallelWorker(runId, goodsKey, null, false);\n  } else if (outcome", "await closeParallelWorker(runId, goodsKey, {tab}, false);\n  } else if (outcome");
   // A mixed or failed marketplace response is already recorded by this point.
   replace("} else if (outcome === 'confirm_needed' && assignment) {\n    await mutateWorkerMeta",
-    "} else if (outcome === 'confirm_needed' && assignment) {\n    await scheduleSeoCleanup(meta, assignment).catch(() => {});\n    await mutateWorkerMeta");
+    "} else if (outcome === 'confirm_needed' && assignment) {\n    await scheduleSeoCleanup(meta, {...assignment,tabIds:[...(assignment.tabIds || []),tab.id]}).catch(() => {});\n    await mutateWorkerMeta");
   replace("try { await chrome.windows.remove(workerWindowId); } catch", "try { await chrome.tabs.remove(duplicate.id); } catch", 2);
   replace("await chrome.windows.remove(windowId).catch(() => null);",
     "/* Stopping cannot prove a submit is finished. Keep its exact evidence window. */");

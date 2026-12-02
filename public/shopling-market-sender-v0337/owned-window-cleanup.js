@@ -49,7 +49,7 @@ async function sweepSeoWindows() {
           for (const child of tabs.filter(tab => tab.openerTabId === tree[i].id && !tree.includes(tab))) tree.push(child);
         }
         const allowed = tree.every(tab => tab.id !== liveMeta?.controlTabId && tab.windowId !== liveMeta?.controlWindowId && tab.id !== t.control && tab.windowId !== t.controlWindow &&
-          !tab.pendingUrl && tab.status === "complete" && (tab === root && tab.url === t.rootUrl ||
+          (tab === root || t.tabIds.includes(tab.id)) && !tab.pendingUrl && tab.status === "complete" && (tab === root && tab.url === t.rootUrl ||
            ["form", "result"].includes(seoTabRole(tab))));
         if (!allowed) continue;
         if (t.requiresResult && !tree.some(tab => seoTabRole(tab) === "result")) continue;
@@ -77,7 +77,7 @@ async function scheduleSeoCleanup(meta, assignment, requiresResult = true) {
   const root = (await chrome.storage.session.get(rootKey))[rootKey];
   if (!root || root.root !== assignment.rootTabId || root.window !== assignment.rootWindowId || assignment.serverRecovered) return;
   await chrome.storage.session.set({ [seoCleanupPrefix + root.root]: {
-    ...root, rootKey, requiresResult, run: meta.runId, goodsKey: assignment.goodsKey, control: meta.controlTabId, controlWindow: meta.controlWindowId,
+    ...root, rootKey, requiresResult, tabIds: assignment.tabIds || [], run: meta.runId, goodsKey: assignment.goodsKey, control: meta.controlTabId, controlWindow: meta.controlWindowId,
   } });
   await chrome.alarms.create(seoCleanupAlarm, { periodInMinutes: 1 });
   void sweepSeoWindows().catch(() => {});

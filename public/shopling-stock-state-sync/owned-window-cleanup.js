@@ -18,8 +18,21 @@ const stockWindowCleanup = (() => {
     } catch { return ""; }
   }
 
-  function finishedDocument(expected) {
+  function finishedDocument(expected, expectedKeys) {
     if (document.readyState !== "complete") return false;
+    if (expectedKeys) {
+      const keys = new Set();
+      for (const table of document.querySelectorAll("table")) {
+        let column = -1;
+        for (const row of table.rows) {
+          const cells = Array.from(row.cells, cell => cell.textContent.trim());
+          const header = cells.indexOf("상품번호");
+          if (header >= 0) column = header;
+          else if (column >= 0 && /^\d+$/.test(cells[column] || "")) keys.add(cells[column]);
+        }
+      }
+      if (!keys.size || !expectedKeys.length || [...keys].some(key => !expectedKeys.includes(key))) return false;
+    }
     const text = (document.body?.innerText || "").normalize("NFKC");
     if (/상품\s*(?:상태\s*변경|옵션\s*(?:수정)?|수정)\s*전송이\s*완료되었습니다|(?:옵션|상품판매상태)\s*송신이\s*완료되었습니다/.test(text)) return true;
     if (!Number.isSafeInteger(expected) || expected < 1 || !/전송\s*결과입니다/.test(text) ||
@@ -43,7 +56,7 @@ const stockWindowCleanup = (() => {
         worker.ownerKey !== job.jobId + ":" + (job.executionId || job.jobId) ||
         worker.ownershipPolicy !== "HF76_PREPARED_ACK_FRESH_A21_WORKER") return;
     const result = entry.evidence.exactOwnerResultTabId;
-    const ticket = { popup, result, list: worker.tabId, window: worker.windowId, expected: proof.payloadCount };
+    const ticket = { popup, result, keys: String(proof.goodsKeyQuery || "").split(",").filter(Boolean), list: worker.tabId, window: worker.windowId, expected: proof.payloadCount };
     const records = { [prefix + "popup:" + popup]: ticket };
     if (workerDone) records[prefix + "list:" + worker.tabId] = { list: worker.tabId, window: worker.windowId };
     await chrome.storage.session.set(records);
@@ -83,7 +96,7 @@ const stockWindowCleanup = (() => {
     if (!t.settled || result.id !== t.popup) {
       if (![popupPath, resultPath, "blank"].includes(pathOf(result))) return false;
       const frames = await chrome.scripting.executeScript({ target: { tabId: result.id, allFrames: true },
-        func: finishedDocument, args: [t.expected ?? null] });
+        func: finishedDocument, args: [t.expected ?? null, result.id !== t.popup && result.id !== t.result ? t.keys : null] });
       if (!frames.some(row => row.result === true)) return false;
       if (result.id !== t.popup) {
         if (!await remove(result, [resultPath, "blank"])) return false;

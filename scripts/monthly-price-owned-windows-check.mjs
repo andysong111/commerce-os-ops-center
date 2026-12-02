@@ -66,7 +66,7 @@ for (const [endpoint,version] of [
         }else{
           const runId="fixture",goodsKey="123456",controlTabId=0;
           await chrome.storage.session.set({[seoCleanupRoot(runId,goodsKey)]:{root:root.id,window:root.windowId,rootUrl:root.url}});
-          await scheduleSeoCleanup({runId,controlTabId,controlWindowId:-1},{goodsKey,rootTabId:root.id,rootWindowId:root.windowId});
+          await scheduleSeoCleanup({runId,controlTabId,controlWindowId:-1},{goodsKey,rootTabId:root.id,rootWindowId:root.windowId,tabIds:[root.id,popup.id]});
         }
       },{ids,price});
       for(let i=0;i<40;i++){

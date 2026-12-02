@@ -72,11 +72,14 @@ test("SEO only closes the cloned worker tree after settled frames, and preserves
   const b=browser([tab(1,list),tab(2,page,1),tab(4,list,undefined,1),tab(5,page,4)]);
   Object.assign(b.env,{getWorkerMeta:async()=>({}),assignmentArray:()=>[],isShoplingResultUrl:url=>url===page,isAdminControlUrl:()=>true});
   const api=vm.runInContext(read("shopling-market-sender-v0337/owned-window-cleanup.js")+"\n({scheduleSeoCleanup,sweepSeoWindows})",b.env);
-  const meta={runId:"r",controlTabId:4,controlWindowId:9},a={goodsKey:"101",rootTabId:1,rootWindowId:1};
+  const meta={runId:"r",controlTabId:4,controlWindowId:9},a={goodsKey:"101",rootTabId:1,rootWindowId:1,tabIds:[1,2]};
   await api.scheduleSeoCleanup(meta,a);assert.equal(Object.keys(b.storage).length,0);
   b.storage["seo-owned-root:r:101"]={root:1,window:1,rootUrl:list};
   await api.scheduleSeoCleanup(meta,{...a,serverRecovered:true});assert.equal(Object.keys(b.storage).length,1);
   await api.scheduleSeoCleanup(meta,a);await pause();assert.deepEqual(b.removed,[]);
-  b.tabs.get(2).done=true;await api.sweepSeoWindows();
+  b.tabs.get(2).done=true;
+  b.tabs.set(6,tab(6,page,1)); // A manual result with the same URL is outside the assignment.
+  await api.sweepSeoWindows();assert.deepEqual(b.removed,[]);
+  b.tabs.delete(6);await api.sweepSeoWindows();
   assert.deepEqual(b.removed,[2,1]);assert.deepEqual([...b.tabs.keys()],[4,5]);
 });
