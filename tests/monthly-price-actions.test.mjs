@@ -61,6 +61,7 @@ test('receipt draft checks selling again at dispatch and requires both original 
   const batchId = '55555555-5555-4555-8555-555555555555';
   const { transmission } = await h.call('resendClaim', { batchId });
   assert.equal(transmission.completionBasis, 'SHOPLING_SUBMIT');
+  h.item.plan.saleStatusTransition = {before:'C',target:'B',restoreAfterTransmission:true};
   const report = { state: 'SUCCEEDED', token: transmission.token, fingerprint: transmission.fingerprint, goodsKey, batchId, priceAndOption: true };
   const receipts = ['PRICE','OPTION'].map((mode, i) => ({ mode, goodsKey, popupTabId: i+1, frameId: 0, submitInvoked: true, footerConfirmed: true, marketFailureCount: 1 }));
   for (const bad of [[], [receipts[0]], [receipts[0], { ...receipts[1], goodsKey: '999999' }], [receipts[0], { ...receipts[1], footerConfirmed: false }]]) {
@@ -70,6 +71,8 @@ test('receipt draft checks selling again at dispatch and requires both original 
   await h.call('resendReport', { report: { ...report, submitReceipts: receipts } });
   assert.equal(h.item.state,'TRANSMITTED');
   assert.equal(h.item.transmission.result, 'SHOPLING_PRICE_OPTION_SUBMITTED');
+  assert.ok(!h.log.includes('SALE_STATUS_RESTORED'));
+  assert.ok(h.state.raw.every(row => row.sale_status !== 'C'));
 });
 test('resend claim persists a validated batch id for refresh-safe grouped transmission',async()=>{
   const h=harness();await h.call('prepare');while(h.item.state==='PREPARED')await h.call('write');await h.call('verify');

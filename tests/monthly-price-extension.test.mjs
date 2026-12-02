@@ -160,7 +160,10 @@ function batchWorker(count=450) {
 
 test('purchase receipt sends one product at a time and a market rejection after Shopling submit never queues a retry',async()=>{
   const w = batchWorker(2);
-  for (const item of w.items) item.transmission.completionBasis = 'SHOPLING_SUBMIT';
+  for (const item of w.items) {
+    item.transmission.completionBasis = 'SHOPLING_SUBMIT';
+    item.plan.saleStatusTransition = {target:'B',restoreAfterTransmission:true};
+  }
   await w.send('MONTHLY_PRICE_BATCH_START');
   for (const [index, item] of w.items.entries()) {
     for (const [phase, mode] of ['PRICE','OPTION'].entries()) {
@@ -407,4 +410,25 @@ test('v0.5.15 registered-mall readback uses a dedicated command and never reuses
   assert.match(dom,/REGISTERED_SHOP_TABLE/);
   assert.match(dom,/registered_shop_table/);
   assert.match(dom,/searchParams\.get\("mode"\) === "price_chg"/);
+});
+
+
+test('November receipt batch proves an unopened price and option pair, never a missing or submitted popup', async () => {
+  const w = batchWorker(1);
+  w.items[0].transmission.completionBasis = 'SHOPLING_SUBMIT';
+  await w.send('MONTHLY_PRICE_BATCH_START');
+  w.current.state = 'PARTIAL_FAILURE';
+  const [price, option] = w.current.jobs;
+  Object.assign(price, {status:'FAILED',stage:'FAILED',error:'A21_MALL_PRICE_SOURCE_NOT_FOUND'});
+  Object.assign(option, {status:'STOPPED',stage:'BLOCKED_BY_PRIOR_PHASE'});
+  const report = async () => (await w.send('MONTHLY_PRICE_BATCH_STATUS',{batchId:w.batchId})).report.items[0];
+  assert.equal((await report()).stoppedBeforeSearch,true);
+  price.popupTabId = 12;
+  assert.equal((await report()).stoppedBeforeSearch,undefined);
+  price.popupTabId = null;
+  price.submitStartedAt = Date.now();
+  assert.equal((await report()).stoppedBeforeSearch,undefined);
+  delete price.submitStartedAt;
+  w.current.jobs.pop();
+  assert.equal((await report()).stoppedBeforeSearch,undefined);
 });

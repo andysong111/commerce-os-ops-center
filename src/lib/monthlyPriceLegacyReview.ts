@@ -46,6 +46,22 @@ export async function reviewLegacyMonthlyTransmission(payload: Record<string, un
       return { ...response(item), marketReview: null, requeued: false };
     }
 
+    if (item.transmission.completionBasis === "SHOPLING_SUBMIT") {
+      const report = payload.preSearchReport as Record<string, unknown> | undefined;
+      if (!report || !item.transmission.batchId || item.transmission.result !== "BATCH_TERMINAL_REVIEW_REQUIRED" ||
+          report.state !== "PARTIAL_FAILURE" || report.stoppedBeforeSearch !== true ||
+          report.itemId !== item.id || report.goodsKey !== item.goods_key || report.batchId !== item.transmission.batchId ||
+          report.token !== item.transmission.token || report.fingerprint !== item.plan.fingerprint ||
+          !Array.isArray(report.submitReceipts) || report.submitReceipts.length !== 0) {
+        return { ...response(item), marketReview: null, requeued: false };
+      }
+      await auditMonthlyPrice(item, "RECEIPT_PRICE_STOPPED_BEFORE_SEARCH", { previousBatchId: item.transmission.batchId, fingerprint: item.plan.fingerprint });
+      item.state = "VERIFIED";
+      item.transmission = null;
+      item.error_code = null;
+      return { ...response(item), marketReview: null, requeued: false };
+    }
+
     const observed = monthlyValidateObservation(payload.observation, item.goods_key);
     const live = await readMonthlyLiveProduct(item.goods_key);
     verifyMonthlyPricePlan(item.plan, item.candidate, live, observed);
