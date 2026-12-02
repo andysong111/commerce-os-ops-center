@@ -7,6 +7,14 @@ const receiptSerial = (() => {
   const key=token=>"receipt-serial-v1:"+token;
   const read=async token=>(await chrome.storage.local.get(key(token)))[key(token)];
   const save=s=>chrome.storage.local.set({[key(s.token)]:s});
+  const originKey=id=>"receipt-serial-origin:"+id;
+  const childKey=(token,id)=>"receipt-serial-child:"+token+":"+id;
+  // Chrome can clear openerTabId as soon as the submitting window closes.
+  chrome.webNavigation.onCreatedNavigationTarget.addListener(async ({sourceTabId,sourceFrameId,tabId})=>{
+    const key=originKey(sourceTabId);
+    const origin=(await chrome.storage.session.get(key))[key];
+    if(origin && origin.frame===sourceFrameId)await chrome.storage.session.set({[childKey(origin.token,tabId)]:true});
+  });
   const hostOK=url=>{try{return ["https://kt.shopling.co.kr","https://a.shopling.co.kr"].includes(new URL(url).origin);}catch{return false;}};
   const resultHost=url=>hostOK(url) || /^https:\/\/oapi4\.shopling\.co\.kr\//.test(url || "");
   const isPath=(url,path)=>hostOK(url) && new URL(url).pathname.toLowerCase()===path.toLowerCase();
@@ -80,7 +88,8 @@ const receiptSerial = (() => {
   }
   async function result(s){
     const tabs=await chrome.tabs.query({});
-    const candidates=tabs.filter(t=>(t.id===s.popup || t.openerTabId===s.popup) && resultHost(t.url));
+    const records=await chrome.storage.session.get(tabs.map(t=>childKey(s.token,t.id)));
+    const candidates=tabs.filter(t=>(t.id===s.popup || t.openerTabId===s.popup || records[childKey(s.token,t.id)]) && resultHost(t.url));
     const found=new Map(), contributing=[];
     let ended=false;
     for(const t of candidates){
@@ -155,6 +164,7 @@ const receiptSerial = (() => {
       const configured=await execute(s.popup,popupFn,["configure",mode,s.source,q.ids],s.frame);
       if(configured==null)return {state:"WAITING",phase:"configure"};
       if(configured!==true)throw Error("원래 송신창의 선택을 확인할 수 없습니다.");
+      await chrome.storage.session.set({[originKey(s.popup)]:{token:s.token,frame:s.frame}});
       s.phase="result";await save(s); // Durable before the only external submit. A lost response is reconciled without replay.
       await execute(s.popup,popupFn,["submit",mode,s.source,q.ids],s.frame).catch(()=>null);
     }
@@ -165,8 +175,9 @@ const receiptSerial = (() => {
         for(const id of new Set([...completed.tabs,s.popup,s.list])){
           const owned=await tab(id);
           if(owned && ((id===s.list && isPath(owned.url,listPath)) ||
-            (resultHost(owned.url) && (completed.tabs.includes(id) || isPath(owned.url,popupPath)) && (owned.openerTabId===s.list || owned.openerTabId===s.popup))))await chrome.tabs.remove(id).catch(()=>{});
+            (resultHost(owned.url) && (completed.tabs.includes(id) || (id===s.popup && isPath(owned.url,popupPath))))))await chrome.tabs.remove(id).catch(()=>{});
         }
+        await chrome.storage.session.remove([originKey(s.popup),...completed.tabs.map(id=>childKey(s.token,id))]);
         return {state:"DONE",receipt:s.receipt};
       }
     }

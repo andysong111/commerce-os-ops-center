@@ -13,7 +13,8 @@ const browser=await chromium.launch({headless:true,...(process.env.RECEIPT_QA_CH
 const context=await browser.newContext(), pages=new Map(), tabs=new Map(), persisted={},dataKey="120122";
 const links=Array.from({length:401},(_,i)=>({id:String(3374932+i),key:dataKey,mall:"SMALL_00116",label:"셀파"}));
 let serial=0, submits=0, lastResult=0, current, mode, owner, receipts=[];
-const opened=[];
+const opened=[],session={};
+let targetCreated;
 async function page(id,url,html,opener){
   const p=await context.newPage();await p.route("**/*",r=>r.fulfill({contentType:"text/html; charset=utf-8",body:html}));await p.goto(url);
   pages.set(id,p);tabs.set(id,{id,url,status:"complete",openerTabId:opener});
@@ -39,6 +40,9 @@ async function createList(){
       assert.equal(actualMode,mode);assert.deepEqual(selected,ids);
       lastResult=++serial;
       const rp=await page(lastResult,"https://oapi4.shopling.co.kr/prod_a/prod_status_trsmt.phtml","<body></body>",pid);
+      await targetCreated({sourceTabId:pid,sourceFrameId:0,tabId:lastResult});
+      tabs.get(lastResult).openerTabId=undefined;
+      tabs.delete(pid); // Native form closes after creating the result window.
       await rp.evaluate(({header,selected})=>{document.body.innerHTML="<table>"+header+selected.map((id,i)=>"<tr><td>1</td><td>"+id+"</td><td>120122</td><td>x</td><td>"+(i?"판매중성공":"판매중실패")+"</td></tr>").join("")+"</table>";},{header:resultHeader,selected});submits++;
     });
     await popup.evaluate(()=>{
@@ -64,9 +68,12 @@ async function createList(){
   },{header,links});
   return tabs.get(id);
 }
-const chrome={storage:{local:{get:async k=>({[k]:structuredClone(persisted[k])}),set:async body=>Object.assign(persisted,structuredClone(body))}},
+const chrome={storage:{session:{
+ get:async keys=>Object.fromEntries([].concat(keys).map(k=>[k,session[k]])),
+ set:async body=>Object.assign(session,body),remove:async keys=>keys.forEach(k=>delete session[k])
+ },local:{get:async k=>({[k]:structuredClone(persisted[k])}),set:async body=>Object.assign(persisted,structuredClone(body))}},
  tabs:{create:createList,get:async id=>tabs.get(id),query:async()=>Array.from(tabs.values()),remove:async id=>{tabs.delete(id);await pages.get(id)?.close();}},
- webNavigation:{getAllFrames:async({tabId})=>[{frameId:0,url:tabs.get(tabId).url}]},
+ webNavigation:{onCreatedNavigationTarget:{addListener:f=>{targetCreated=f;}},getAllFrames:async({tabId})=>[{frameId:0,url:tabs.get(tabId).url}]},
  scripting:{executeScript:async({target,func,args=[]})=>[{frameId:0,result:await pages.get(target.tabId).evaluate(({source,args})=>(0,eval)("("+source+")")(...args),{source:func.toString(),args})}]}};
 const state=()=>({done:false,priorTransmission:false,serialActive:true,scope:"s",next:current.stage,serial:{batch:serialCursor(current,receipts).batch,owner}});
 function boot(){return vm.runInNewContext(worker+"\nreceiptSerial",{chrome,URL,URLSearchParams,fetch:async()=>({ok:true,json:async()=>state()}),loadState:async()=>null,setTimeout,console});}
