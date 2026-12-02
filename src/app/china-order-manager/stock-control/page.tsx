@@ -84,6 +84,8 @@ export default async function InventoryStockControlPage({
             <summary className="cursor-pointer">이전 배포로 복구할 때</summary>
             <p>
               운영 페이지를 이전 버전으로 복구한 뒤 사용할 확장입니다.{" "}
+              <a className="underline" href="/api/shopling-stock-state-sync/download-hf103">v0.6.63 다운로드</a> ·{" "}
+              <a className="underline" href="/api/shopling-stock-state-sync/download-hf102">v0.6.62 다운로드</a> ·{" "}
               <a className="underline" href="/api/shopling-stock-state-sync/download-hf101">v0.6.61 다운로드</a>
             </p>
           </details>
