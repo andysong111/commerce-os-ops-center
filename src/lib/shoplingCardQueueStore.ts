@@ -18,7 +18,7 @@ export async function updateCardQueue(req: CardRequest) {
     if (holder?.kind === "market" && holder.id !== req.id && req.action === "take") {
       const original = await db.from("shopling_market_auto_orchestrations").select("state")
         .eq("id", holder.id.slice("market:".length)).maybeSingle();
-      if (!original.error && ["completed", "completed_with_exceptions", "exception", "cancelled"].includes(original.data?.state)) {
+      if (!original.error && ["completed", "completed_with_exceptions", "exception", "cancelled"].includes(String((original.data as { state?: string } | null)?.state))) {
         base = advanceCardQueue(current, { ...holder, action: "leave" }, Date.now()).queue;
       }
     }
