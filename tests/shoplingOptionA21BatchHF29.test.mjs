@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 const stockRoot = "public/shopling-stock-state-sync";
-const canonicalPath = "public/shopling-a21-price-option-resend/content-a21.js";
+const canonicalPath = "public/shopling-stock-state-sync/fixtures/a21-list-base.js";
 
 test("HF29 batches OPTION A21 goods keys without changing pre-A21 API mutation", async () => {
   const source = await readFile(`${stockRoot}/background-v071.js`, "utf8");

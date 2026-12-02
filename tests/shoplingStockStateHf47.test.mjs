@@ -43,7 +43,7 @@ function hf14PopupEvidenceFixture(source) {
 
 test("HF47 BDE7-3 fixture blocks 상품 수정전송 when POPUP_OPENING is not acknowledged", async () => {
   const raw = await readFile(
-    "public/shopling-a21-price-option-resend/content-a21.js",
+    "public/shopling-stock-state-sync/fixtures/a21-list-base.js",
     "utf8",
   );
   const patched = patchShoplingStockHf47CanonicalWorker(
@@ -102,7 +102,7 @@ test("HF47 BDE7-3 fixture blocks 상품 수정전송 when POPUP_OPENING is not a
 });
 test("HF47 keeps the acknowledged normal path and retries only the ledger message", async () => {
   const raw = await readFile(
-    "public/shopling-a21-price-option-resend/content-a21.js",
+    "public/shopling-stock-state-sync/fixtures/a21-list-base.js",
     "utf8",
   );
   const patched = patchShoplingStockHf47CanonicalWorker(

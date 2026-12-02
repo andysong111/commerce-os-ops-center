@@ -75,7 +75,7 @@ function extractFunction(source, signature) {
 async function patchedScripts() {
   const [rawWorker, rawOption, rawSingle, rawSingleBatch, rawOptionBatch] =
     await Promise.all([
-      readFile("public/shopling-a21-price-option-resend/content-a21.js", "utf8"),
+      readFile("public/shopling-stock-state-sync/fixtures/a21-list-base.js", "utf8"),
       readFile("public/shopling-stock-state-sync/background-v053.js", "utf8"),
       readFile("public/shopling-stock-state-sync/background-v056.js", "utf8"),
       readFile("public/shopling-stock-state-sync/background-v057.js", "utf8"),

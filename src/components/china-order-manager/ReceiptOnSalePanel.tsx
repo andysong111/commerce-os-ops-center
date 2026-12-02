@@ -82,6 +82,6 @@ export function ReceiptOnSalePanel({ draftId, rows, setRows }: {
       <button type="button" className="rounded border border-slate-500 px-3 py-2" disabled={busy} onClick={() => { setNotice(""); void refresh(); }}>결과 새로고침</button>
     </div>
     <p aria-live="polite" className="mt-2">{notice || (rows === null ? "입고 전송 원장 조회 중" : "")}</p>
-    <a className="text-cyan-200 underline" href="/api/shopling-stock-state-sync/download-hf103">판매중 전송 확장 v0.6.63 받기</a>
+    <a className="text-cyan-200 underline" href="/api/shopling-stock-state-sync/download-hf104">판매중 전송 확장 v0.6.64 받기</a>
   </section>;
 }

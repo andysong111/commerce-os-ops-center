@@ -60,10 +60,10 @@ export default async function InventoryStockControlPage({
                 창고 위치·수용능력
               </Link>
               <Link
-                href="/api/shopling-stock-state-sync/download-hf102"
+                href="/api/shopling-stock-state-sync/download-hf104"
                 className="rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-black text-white hover:bg-slate-800"
               >
-                재고상태 자동화 확장 v0.6.62 다운로드
+                재고상태 자동화 확장 v0.6.64 다운로드
               </Link>
             </div>
           )
@@ -73,7 +73,7 @@ export default async function InventoryStockControlPage({
       {!isFocusedCorrection ? (
         <div className="rounded-2xl border border-slate-200 bg-slate-50 px-5 py-4 text-sm leading-6 text-slate-700">
           <strong className="text-slate-950">확장 설치:</strong> 위의
-          <strong> v0.6.62 다운로드</strong> → ZIP 압축 해제 → Chrome
+          <strong> v0.6.64 다운로드</strong> → ZIP 압축 해제 → Chrome
           주소창에
           <code className="mx-1 rounded bg-white px-2 py-1 font-mono text-xs">
             chrome://extensions
@@ -84,6 +84,8 @@ export default async function InventoryStockControlPage({
             <summary className="cursor-pointer">이전 배포로 복구할 때</summary>
             <p>
               운영 페이지를 이전 버전으로 복구한 뒤 사용할 확장입니다.{" "}
+              <a className="underline" href="/api/shopling-stock-state-sync/download-hf103">v0.6.63 다운로드</a> ·{" "}
+              <a className="underline" href="/api/shopling-stock-state-sync/download-hf102">v0.6.62 다운로드</a> ·{" "}
               <a className="underline" href="/api/shopling-stock-state-sync/download-hf101">v0.6.61 다운로드</a>
             </p>
           </details>

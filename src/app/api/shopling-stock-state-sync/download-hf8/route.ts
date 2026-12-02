@@ -21,10 +21,10 @@ export async function GET(request: Request) {
 
   const entries = unzipSync(new Uint8Array(await baseResponse.arrayBuffer()));
   const root = path.join(process.cwd(), "public", "shopling-stock-state-sync");
-  const canonicalRoot = path.join(process.cwd(), "public", "shopling-a21-price-option-resend");
+  const canonicalRoot = path.join(process.cwd(), "public", "shopling-stock-state-sync", "fixtures");
 
   const background = await readFile(path.join(root, BACKGROUND_FILE), "utf8");
-  const canonicalList = await readFile(path.join(canonicalRoot, "content-a21.js"), "utf8");
+  const canonicalList = await readFile(path.join(canonicalRoot, "a21-list-base.js"), "utf8");
   new Function(background);
   new Function(canonicalList);
 
@@ -106,7 +106,7 @@ export async function GET(request: Request) {
       files: Object.keys(entries),
       zipBytes: zip.byteLength,
       canonicalListLiteralCopyVerified: canonicalPackaged === canonicalList,
-      canonicalListSource: "shopling-a21-price-option-resend/content-a21.js",
+      canonicalListSource: "shopling-stock-state-sync/fixtures/a21-list-base.js",
       canonicalListPackagedAs: CANONICAL_LIST_FILE,
       canonicalListSha256,
       backgroundAdapter: BACKGROUND_FILE,

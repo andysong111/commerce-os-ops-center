@@ -57,7 +57,7 @@ test("HF48 routes the real BDE7-3 OPTION acknowledgement away from the SINGLE li
   const [rawWorker, rawOptionBackground, rawSingleBackground] =
     await Promise.all([
       readFile(
-        "public/shopling-a21-price-option-resend/content-a21.js",
+        "public/shopling-stock-state-sync/fixtures/a21-list-base.js",
         "utf8",
       ),
       readFile("public/shopling-stock-state-sync/background-v053.js", "utf8"),
