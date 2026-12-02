@@ -19,7 +19,9 @@ const stockWindowCleanup = (() => {
   }
 
   function finishedDocument(expected, expectedKeys) {
-    if (document.readyState !== "complete") return false;
+    if (document.readyState !== "complete") return "loading";
+    const text = (document.body?.innerText || "").normalize("NFKC");
+    if (/처리중입니다|잠시만\s*기다려주시기/.test(text)) return "loading";
     if (expectedKeys) {
       const keys = new Set();
       for (const table of document.querySelectorAll("table")) {
@@ -33,7 +35,6 @@ const stockWindowCleanup = (() => {
       }
       if (!keys.size || !expectedKeys.length || [...keys].some(key => !expectedKeys.includes(key))) return false;
     }
-    const text = (document.body?.innerText || "").normalize("NFKC");
     if (/상품\s*(?:상태\s*변경|옵션\s*(?:수정)?|수정)\s*전송이\s*완료되었습니다|(?:옵션|상품판매상태)\s*송신이\s*완료되었습니다/.test(text)) return true;
     if (!Number.isSafeInteger(expected) || expected < 1 || !/전송\s*결과입니다/.test(text) ||
         /처리중입니다|잠시만\s*기다려주시기/.test(text)) return false;
@@ -97,7 +98,7 @@ const stockWindowCleanup = (() => {
       if (![popupPath, resultPath, "blank"].includes(pathOf(result))) return false;
       const frames = await chrome.scripting.executeScript({ target: { tabId: result.id, allFrames: true },
         func: finishedDocument, args: [t.expected ?? null, result.id !== t.popup && result.id !== t.result ? t.keys : null] });
-      if (!frames.some(row => row.result === true)) return false;
+      if (!frames.some(row => row.result === true) || frames.some(row => row.result === "loading")) return false;
       if (result.id !== t.popup) {
         if (!await remove(result, [resultPath, "blank"])) return false;
         await chrome.storage.session.set({ [key]: { ...t, settled: true } });

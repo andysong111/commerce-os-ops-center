@@ -76,8 +76,12 @@ async function scheduleSeoCleanup(meta, assignment, requiresResult = true) {
   const rootKey = seoCleanupRoot(meta.runId, assignment.goodsKey);
   const root = (await chrome.storage.session.get(rootKey))[rootKey];
   if (!root || root.root !== assignment.rootTabId || root.window !== assignment.rootWindowId || assignment.serverRecovered) return;
-  await chrome.storage.session.set({ [seoCleanupPrefix + root.root]: {
-    ...root, rootKey, requiresResult, tabIds: assignment.tabIds || [], run: meta.runId, goodsKey: assignment.goodsKey, control: meta.controlTabId, controlWindow: meta.controlWindowId,
+  const key = seoCleanupPrefix + root.root;
+  const previous = (await chrome.storage.session.get(key))[key];
+  const same = previous?.rootKey === rootKey ? previous : null;
+  await chrome.storage.session.set({ [key]: {
+    ...root, rootKey, requiresResult: requiresResult || same?.requiresResult === true,
+    tabIds: [...new Set([...(same?.tabIds || []), ...(assignment.tabIds || [])])], run: meta.runId, goodsKey: assignment.goodsKey, control: meta.controlTabId, controlWindow: meta.controlWindowId,
   } });
   await chrome.alarms.create(seoCleanupAlarm, { periodInMinutes: 1 });
   void sweepSeoWindows().catch(() => {});

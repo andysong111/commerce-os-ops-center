@@ -99,6 +99,11 @@ for (const [endpoint,version] of [
     },ids);
     assert.ok(await worker.evaluate(async id=>!!await chrome.tabs.get(id),ids.popup));
     await worker.evaluate(async id=>chrome.scripting.executeScript({target:{tabId:id},func:()=>{
+      document.body.textContent="처리중입니다. 상품 상태 변경 전송이 완료되었습니다.";
+    }}),ids.result);
+    await worker.evaluate(()=>stockWindowCleanup.sweep());
+    assert.ok(await worker.evaluate(async id=>!!await chrome.tabs.get(id),ids.result));
+    await worker.evaluate(async id=>chrome.scripting.executeScript({target:{tabId:id},func:()=>{
       document.body.textContent="쇼핑몰 상품상태 변경 전송 결과입니다. 총건수:2 성공건수:1 실패건수:1 상품 상태 변경 전송이 완료되었습니다.";
     }}),ids.result);
     for(let i=0;i<40;i++){
