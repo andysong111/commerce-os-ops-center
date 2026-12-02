@@ -235,6 +235,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
       let historyMissingSkipped = 0;
       let waitingForOnSale = 0;
       let interruptedAt = "";
+      let interruption: Error | undefined;
       const newBatchId = crypto.randomUUID();
       const newBatchItems: Item[] = [];
       const existingBatchIds = new Set<string>();
@@ -292,6 +293,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
             waitingForOnSale++;
             continue;
           }
+          interruption = new Error(code);
           interruptedAt = `${item.goodsKey} · ${describe(code)}`;
           if (generation.current === current) {
             setError(code);
@@ -454,6 +456,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
             ? `자동 처리 종료 · 배치 전체와 개별 결과가 다른 ${inconsistentTerminalRows}건은 완료 처리하지 않고 실제 마켓가격 확인 대상으로 보류`
           : `가격조정 결과 · 차시 누적 전송 종료 ${transmitted}상품 · 전송결과 확인 ${data.items.filter(deferredMarketResult).length}상품`);
       }
+      if (batch && interruption) throw interruption;
       return !interruptedAt && active();
     } catch (cause) {
       if (generation.current === current) setError(cause instanceof Error ? cause.message : "MONTHLY_PRICE_FAILED");
@@ -462,19 +465,29 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
       if (generation.current === current) { running.current = false; setBusy(false); }
     }
   }
-  async function runReceiptCycle() {
-    if (!draftId || !snapshot.run || coordinator.current || running.current || stockBusy) return;
-    const runId = snapshot.run.id;
+  async function runReceiptCycle(resume = false) {
+    if (!draftId || !receiptRows?.length || coordinator.current || running.current || stockBusy) return;
+    const scope = (rows: ReceiptOnSaleRow[]) => JSON.stringify(rows.map(row =>
+      [row.barcode, row.receiptId, row.quantity]).sort((a, b) => String(a[0]).localeCompare(String(b[0]))));
+    const chosen = scope(receiptRows);
+    let intent = "";
     const abort = new AbortController();
     coordinator.current = abort;
     setCoordinating(true);
     try {
       await navigator.locks.request(autoKey, { ifAvailable: true }, async lock => {
         if (!lock) { setProgress("다른 업무센터 탭에서 이번 차시를 처리 중입니다."); return; }
-        sessionStorage.setItem(autoKey, runId);
-        await bridgeReady();
+        let data = await refreshRun(snapshot.run?.id);
+        if (!data.run && !resume) data = await api({ action: "start" }) as Snapshot;
+        if (!data.run || abort.signal.aborted) return;
+        setSnapshot(data);
+        const runId = data.run.id;
+        intent = JSON.stringify({ runId, scope: chosen });
+        if (resume && localStorage.getItem(autoKey) !== intent) return;
         let rows = await readInboundOnSale(draftId);
-        let data = await refreshRun(runId);
+        if (scope(rows) !== chosen) throw new Error("확정 입고 목록이 변경됐습니다. 현재 차시의 B코드를 다시 확인해 주세요.");
+        localStorage.setItem(autoKey, intent);
+        await bridgeReady();
         const accepted = () => new Set(rows.filter(row => row.state === "ACCEPTED").map(row => row.barcode));
         // Reconcile already claimed transmissions before issuing any new claim.
         if (data.items.some(item => item.state === "RESENDING" && !deferredMarketResult(item))) {
@@ -482,7 +495,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
         }
         if (abort.signal.aborted) return;
         if (rows.some(row => row.canRecheck)) await reviewInboundOnSale(draftId, rows, abort.signal);
-        const stock = await runInboundReceiptOnSaleSync(draftId, setProgress, undefined, abort.signal, setReceiptRows);
+        const stock = await runInboundReceiptOnSaleSync(draftId, setProgress, receiptRows.map(row => row.barcode), abort.signal, setReceiptRows);
         rows = stock.rows;
         if (abort.signal.aborted) return;
         setReceiptRows(rows);
@@ -497,10 +510,11 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
           rows = await readInboundOnSale(draftId);
           setReceiptRows(rows);
           if (!rows.some(row => row.state === "STARTED") && rows.some(row => row.canStart)) {
-            rows = (await runInboundReceiptOnSaleSync(draftId, setProgress, undefined, abort.signal, setReceiptRows)).rows;
+            rows = (await runInboundReceiptOnSaleSync(draftId, setProgress, receiptRows.map(row => row.barcode), abort.signal, setReceiptRows)).rows;
           }
         }
         if (abort.signal.aborted) return;
+        if (scope(rows) !== chosen) throw new Error("판매중 전송 중 확정 입고 목록이 변경됐습니다.");
         data = await api({ action: "resumePreflight", runId }) as Snapshot;
         if (abort.signal.aborted) return;
         if (!await applyChanges(true, { data, accepted: accepted(), existingOnly: false })) return;
@@ -510,7 +524,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
         const done = counts.filter(row => row.complete).length;
         setProgress("실입고 B코드 " + done + "/" + counts.length + "개 송신 완료" +
           (done < counts.length ? " · 남은 사유는 B코드별 진행 내역에서 확인하세요." : ""));
-        sessionStorage.removeItem(autoKey);
+        localStorage.removeItem(autoKey);
         recoveryAttempts.current = 0;
       });
     } catch (cause) {
@@ -519,7 +533,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
         const attempt = ++recoveryAttempts.current;
         setProgress("연결을 다시 확인한 뒤 저장된 단계부터 이어갑니다 (" + attempt + "/3).");
         window.setTimeout(() => {
-          if (!abort.signal.aborted && sessionStorage.getItem(autoKey) === runId) void resumeCycle.current();
+          if (!abort.signal.aborted && intent && localStorage.getItem(autoKey) === intent) void resumeCycle.current(true);
         }, 5000 * attempt);
       } else if (!abort.signal.aborted) setError(message);
     } finally {
@@ -530,9 +544,9 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
   const recoveryAttempts = useRef(0);
   useEffect(() => { resumeCycle.current = runReceiptCycle; });
   useEffect(() => {
-    if (!draftId || !ready || !snapshot.run || sessionStorage.getItem(autoKey) !== snapshot.run.id) return;
-    void resumeCycle.current();
-  }, [autoKey, draftId, ready, snapshot.run?.id]);
+    if (!draftId || !ready || !snapshot.run || !receiptRows?.length || !localStorage.getItem(autoKey)) return;
+    void resumeCycle.current(true);
+  }, [autoKey, draftId, ready, snapshot.run?.id, Boolean(receiptRows?.length)]);
 
   async function reviewLegacyTransmissions() {
     if (running.current) return;
@@ -790,7 +804,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
       <details><summary className="cursor-pointer">실입고 B코드별 진행 내역 · 완료 {coverage.filter(row => row.complete).length}/{coverage.length}개</summary>
         <ul className="mt-2 max-h-48 overflow-auto">{coverage.map(row => <li key={row.barcode} className="py-1">{row.barcode} · {row.message}</li>)}</ul>
       </details>
-      {snapshot.run && coverage.some(row => !row.complete) && <button type="button" disabled={busy || stockBusy || coordinating || !ready}
+      {coverage.some(row => !row.complete) && <button type="button" disabled={busy || stockBusy || coordinating || !ready}
         className="mt-2 rounded bg-cyan-300 px-3 py-2 font-bold text-slate-950 disabled:opacity-40" onClick={() => void runReceiptCycle()}>
         {coordinating ? "실입고 상품 순차 전송 중…" : "실입고 전체 판매중·가격 전송"}</button>}
     </div>}
@@ -843,7 +857,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
     </details>}
     {!ready && <p className="mt-2 text-xs text-amber-200">입고확정과 배송대행 실제비용 저장 후 실행할 수 있습니다. 실제 원가 근거는 실행 시 다시 검증합니다.</p>}
     </fieldset>
-    {(busy || coordinating) && <button type="button" onClick={() => { coordinator.current?.abort(); sessionStorage.removeItem(autoKey); running.current = false; setProgress("다음 작업 중지 요청 · 이미 전송한 작업은 결과 확인이 필요합니다."); }} className="mt-2 text-xs underline text-slate-300">이후 작업 중지</button>}
+    {(busy || coordinating) && <button type="button" onClick={() => { coordinator.current?.abort(); localStorage.removeItem(autoKey); running.current = false; setProgress("다음 작업 중지 요청 · 이미 전송한 작업은 결과 확인이 필요합니다."); }} className="mt-2 text-xs underline text-slate-300">이후 작업 중지</button>}
     <div role="status" aria-live="polite" className="mt-3 text-xs leading-5 text-cyan-100">{progress}</div>
     {snapshot.run && <p className="mt-2 text-xs leading-5 text-slate-300">대상 {snapshot.items.length} · 예상변경 준비 {preparedCount} · 대기 {queuedCount} · 샵플링 반영 확인 {count(["VERIFIED", "RESENDING", "TRANSMITTED"])} · 현재가 유지 {count(["HELD"])} · 확인 필요 {count(["BLOCKED", "UNCERTAIN", "WRITING"])} · 전송결과 확인 {transmissionReviewCount} · 재등록 필요 {relistRequiredCount} · 구형 중복 종료 {retiredLegacyCount} · 전송 종료 {count(["TRANSMITTED"])}</p>}
     {bCodeRows.length > 0 && (

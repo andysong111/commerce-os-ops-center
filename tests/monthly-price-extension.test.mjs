@@ -201,9 +201,9 @@ test('the native submit permit and acknowledgment belong to one popup and frame,
   vm.createContext(context);
   vm.runInContext(file('background-v020.js'),context);
   const sender={tab:{id:13},frameId:0,url:'https://kt.shopling.co.kr/prodlinkage/goods_mallMdfy_trsmt.phtml'};
-  const send=(stage,source=sender,extra={})=>new Promise(resolve=>listener({type:'A21_STAGE',jobId:job.id,stage,submitMode:'PRICE',mallPriceSource:'E',payloadCount:2,...extra},source,resolve));
+  const send=(stage,source=sender,extra={})=>new Promise(resolve=>listener({type:'A21_STAGE',jobId:job.id,stage,submitMode:'PRICE',mallPriceSource:'E',payloadCount:2,joinIds:['101','102'],...extra},source,resolve));
   const list={tab:{id:7},frameId:1,url:'https://kt.shopling.co.kr/prodlinkage/goods_mallMdfy.phtml'};
-  const opening=(from,code)=>send('POPUP_OPENING',from,{mallPriceSource:code,selectedRowCount:2,totalResultCount:2});
+  const opening=(from,code)=>send('POPUP_OPENING',from,{mallPriceSource:code,selectedRowCount:2,totalResultCount:2,selectedJoinIds:['101','102']});
   assert.equal((await opening({...list,frameId:0},'E')).ok,false);
   assert.equal((await opening(list,'P')).ok,false);
   const opened=await Promise.all([opening(list,'E'),opening(list,'E')]);
@@ -214,6 +214,7 @@ test('the native submit permit and acknowledgment belong to one popup and frame,
   assert.equal(storage[key].jobs[0].selectedRowCount,2);
   const claim=await new Promise(resolve=>listener({type:'A21_POPUP_CLAIM_V020'},{...sender,tab:{...sender.tab,openerTabId:7}},resolve));
   assert.equal(claim.assignment.mallPriceSource,'E');
+  assert.deepEqual(Array.from(claim.assignment.selectedJoinIds),['101','102']);
   assert.equal((await send('SUBMIT_CLICKED',{...sender,frameId:1})).ok,false);
   assert.equal((await send('SUBMIT_CLICKED',{...sender,tab:{id:99}})).ok,false);
   const permits=await Promise.all([send('SUBMIT_CLICKED'),send('SUBMIT_CLICKED')]);

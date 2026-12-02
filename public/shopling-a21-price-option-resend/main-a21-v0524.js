@@ -151,6 +151,8 @@
     const mode = String(request?.mode || "");
     if (!nonce) return;
 
+    if (request.selectedJoinIds && JSON.stringify(request.selectedJoinIds) !== JSON.stringify(hiddenValues("prod_join_chk[]").sort()))
+      return respond(nonce, { ok: false, error: "original_popup_rows_changed" });
     const validation = validate(mode, request.mallPriceSource);
     if (!validation.ok) return respond(nonce, validation);
 

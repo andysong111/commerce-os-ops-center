@@ -1,6 +1,6 @@
 (() => {
-  if (globalThis.__commerceOsA21PopupV024Loaded) return;
-  globalThis.__commerceOsA21PopupV024Loaded = true;
+  if (globalThis.__commerceOsA21PopupV0525Loaded) return;
+  globalThis.__commerceOsA21PopupV0525Loaded = true;
   const VERSION = "0.5.25";
   const CLAIM_MESSAGE = "A21_POPUP_CLAIM_V020";
   const TARGET_PATH = "/prodlinkage/goods_mallMdfy_trsmt.phtml";
@@ -226,7 +226,7 @@
     return chrome.runtime.sendMessage({ type: "A21_STAGE", jobId, stage: nextStage, message, ...fields }).catch(() => null);
   }
 
-  function mainSubmit(mode, mallPriceSource) {
+  function mainSubmit(mode, mallPriceSource, selectedJoinIds) {
     return new Promise((resolve) => {
       const nonce = `a21-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
       let settled = false;
@@ -240,7 +240,7 @@
         resolve(body);
       };
       document.addEventListener(RESPONSE_EVENT, onResponse);
-      document.dispatchEvent(new CustomEvent(REQUEST_EVENT, { detail: JSON.stringify({ nonce, mode, mallPriceSource }) }));
+      document.dispatchEvent(new CustomEvent(REQUEST_EVENT, { detail: JSON.stringify({ nonce, mode, mallPriceSource, selectedJoinIds }) }));
       setTimeout(() => {
         if (settled) return;
         cleanup();
@@ -282,11 +282,12 @@
       if (!stillValid) return sendFailure(assignment.jobId, "V024_CONFIG_CHANGED", "대기 중 form 상태가 바뀌어 송신 차단");
 
       status("MAIN world Shopling 원본 함수 호출", "warn");
+      const joinIds = [...document.getElementsByName("prod_join_chk[]")].map(input => input.value).sort();
       const permit = await sendStage(assignment.jobId, "SUBMIT_CLICKED", `${assignment.mode === "PRICE" ? "판매가" : "옵션"} · MAIN world 원본 송신 호출`, {
-        mallPriceSource: assignment.mallPriceSource, submitMode: assignment.mode, payloadCount: document.getElementsByName("prod_join_chk[]").length,
+        joinIds, mallPriceSource: assignment.mallPriceSource, submitMode: assignment.mode, payloadCount: document.getElementsByName("prod_join_chk[]").length,
       });
       if (!permit?.ok) return;
-      const response = await mainSubmit(assignment.mode, assignment.mallPriceSource);
+      const response = await mainSubmit(assignment.mode, assignment.mallPriceSource, assignment.selectedJoinIds);
       if (!response?.ok) return sendFailure(assignment.jobId, "V024_MAIN_SUBMIT_FAILED", `MAIN world 송신 실패: ${response?.error || "응답 없음"}`);
       if (assignment.mode === "PRICE" && response.deliveryInfoUnchanged !== true) {
         return sendFailure(assignment.jobId, "V024_DELIVERY_GUARD", "MAIN world에서 배송정보 수정안함 실화면 검증을 통과하지 못했습니다.");

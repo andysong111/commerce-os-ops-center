@@ -441,7 +441,9 @@
     const checked = matched.filter((item) => item.checkbox.checked).length;
     if (checked !== total) return fail(assignment.jobId, "A21_ROW_SELECTION_MISMATCH", `${total}건 중 ${checked}건만 선택되어 전송을 차단했습니다.`);
     markWorker(assignment);
-    const opening = await stage(assignment.jobId, "POPUP_OPENING", { mallPriceSource, selectedRowCount: checked, totalResultCount: total, message: `${checked}개 쇼핑몰 행 선택 완료` });
+    const joinIds = matched.map(item => item.checkbox.value).sort();
+    const selectedJoinIds = joinIds.every(id => /^\d+$/.test(id)) && new Set(joinIds).size === checked ? joinIds : undefined;
+    const opening = await stage(assignment.jobId, "POPUP_OPENING", { selectedJoinIds, mallPriceSource, selectedRowCount: checked, totalResultCount: total, message: `${checked}개 쇼핑몰 행 선택 완료` });
     if (!opening?.ok) return;
     if (!clickModifySend()) return fail(assignment.jobId, "A21_MODIFY_SEND_BUTTON_NOT_FOUND", "상품 수정전송 버튼을 찾지 못했습니다.");
   }

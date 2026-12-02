@@ -216,7 +216,7 @@ async function sendToFrame(tabId, frameId, message, file) {
   for (let attempt = 0; attempt < 30; attempt += 1) {
     try {
       const probe = await chrome.tabs.sendMessage(tabId, { type: "A21_IDENTIFY" }, Number.isInteger(frameId) ? { frameId } : undefined).catch(() => null);
-      if (!probe?.ok) {
+      if (!probe?.ok || (file === "content-a21-v0522.js" && probe.version !== "0.5.25")) {
         await chrome.scripting.executeScript({
           target: Number.isInteger(frameId) ? { tabId, frameIds: [frameId] } : { tabId },
           files: [file],
@@ -350,7 +350,7 @@ async function bindOriginalPopup(jobId) {
           runId: latest.runId,
           jobId: current.id,
           mode: current.mode,
-          mallPriceSource: current.mallPriceSource,
+          mallPriceSource: current.mallPriceSource, selectedJoinIds: current.selectedJoinIds,
         };
       });
       if (!assignment) return;
@@ -458,7 +458,7 @@ async function wakeReceiptPopup() {
           if (latest?.runId !== state.runId || latest.state !== "RUNNING" || current?.status !== "RUNNING" ||
               current.stage !== "SEARCH_SUBMITTED" || current.submitStarted || current.submitReceipt || current.popupTabId != null) return false;
           Object.assign(current, { stage: "POPUP_OPENING", popupTabId: popup.id, popupWindowId: popup.windowId,
-            selectedRowCount: src.ids.length, totalResultCount: src.ids.length, mallPriceSource: src.source, updatedAt: now() });
+            selectedJoinIds: src.ids, selectedRowCount: src.ids.length, totalResultCount: src.ids.length, mallPriceSource: src.source, updatedAt: now() });
           await saveState(latest);
           return true;
         });
@@ -738,6 +738,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 job.stage !== "SEARCH_SUBMITTED" || Number.isInteger(job.popupTabId)) return sendResponse({ ok: false });
             // Even a legacy journal rolled back to SEARCH_SUBMITTED cannot authorize a second popup.
             if (job.monthlySubmitOnly && (await newPopupCandidates(state, job)).length) return sendResponse({ ok: false });
+            if (message.selectedJoinIds !== undefined) {
+              const ids = message.selectedJoinIds;
+              if (!Array.isArray(ids) || !ids.length || ids.length !== message.selectedRowCount || ids.length > MAX_VISIBLE_RESULTS ||
+                  new Set(ids).size !== ids.length || !ids.every(id => typeof id === "string" && /^\d+$/.test(id))) return sendResponse({ ok: false });
+              job.selectedJoinIds = [...ids].sort();
+            }
             if (job.mode === "PRICE") {
               if (!["E", "J"].includes(message.mallPriceSource)) return sendResponse({ ok: false });
               job.mallPriceSource = message.mallPriceSource;
@@ -747,6 +753,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             if (sender.tab?.id !== job.popupTabId || sender.frameId !== job.popupFrameId || !isTargetPopup(sender.url)) return sendResponse({ ok: false });
             if (message.stage === "SUBMIT_CLICKED" && !job.submitStarted && job.stage === "POPUP_CONFIG" &&
                 message.submitMode === job.mode && message.payloadCount === job.selectedRowCount && job.selectedRowCount > 0 &&
+                (!job.selectedJoinIds || JSON.stringify(message.joinIds) === JSON.stringify(job.selectedJoinIds)) &&
                 (job.mode !== "PRICE" || (["E", "J"].includes(job.mallPriceSource) && message.mallPriceSource === job.mallPriceSource))) {
               job.submitStarted = true;
               job.submitStartedAt = now();
@@ -808,7 +815,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         job.stage = "POPUP_CONFIG";
         job.message = `${job.mode === "PRICE" ? "판매가" : "옵션"} 송신창 self-claim 완료`;
         await saveState(state);
-        return sendResponse({ ok: true, assignment: { runId: state.runId, jobId: job.id, mode: job.mode, mallPriceSource: job.mallPriceSource } });
+        return sendResponse({ ok: true, assignment: { runId: state.runId, jobId: job.id, mode: job.mode, mallPriceSource: job.mallPriceSource, selectedJoinIds: job.selectedJoinIds } });
       }
       return sendResponse({ ok: false, error: "unsupported_message" });
     } catch (error) {

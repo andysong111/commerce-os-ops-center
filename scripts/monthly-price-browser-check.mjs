@@ -175,7 +175,16 @@ try{
   assert.deepEqual(events,['receiptRefresh','resumePreflight','write','write','verify','resendClaim','resendReport']);
   await page.getByText(/실입고 B코드별 진행 내역/).click();
   await page.getByText(/ABC1-1 · 가격 연결 확인 999999/).waitFor();
-  assert.equal(await page.evaluate(()=>Object.keys(sessionStorage).filter(k=>k.startsWith('commerce:receipt-transmit:')).length),0);
+  assert.equal(await page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('commerce:receipt-transmit:')).length),0);
+  // After reopening an explicitly started run, an already-sent product has no new transmission permit.
+  await page.evaluate(({runId, receipts}) => localStorage.setItem(
+    'commerce:receipt-transmit:fast-purchase-draft:0123456789abcdef',
+    JSON.stringify({runId,scope:JSON.stringify(receipts.map(row=>[row.barcode,row.receiptId,row.quantity]))})), {runId,receipts});
+  events=[];
+  await page.reload();
+  await page.getByRole('status').getByText(/실입고 B코드 1\/2개 송신 완료/).waitFor();
+  assert.deepEqual(events,['receiptRefresh','resumePreflight']);
+  assert.equal(await page.evaluate(()=>window.bridgeEvents.filter(e=>e.command==='BATCH_START').length),0);
   scenario='happy';
   extraItems=[];
   started=false; item=makeItem(); events=[];
