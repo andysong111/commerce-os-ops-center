@@ -670,7 +670,10 @@ importScripts("background-v044.js", "monthly-price-dom.js");
       }
       throw new Error("MONTHLY_PRICE_PRICE_TABLE_MISSING");
     } finally {
-      if (Number.isInteger(tab?.id)) await chrome.tabs.remove(tab.id).catch(() => null);
+      if (Number.isInteger(tab?.id)) {
+        const live = await chrome.tabs.get(tab.id).catch(() => null);
+        if (live?.url === url && !live.pendingUrl) await chrome.tabs.remove(tab.id).catch(() => null);
+      }
     }
   }
 
@@ -822,8 +825,13 @@ importScripts("background-v044.js", "monthly-price-dom.js");
       }
       throw new Error(`MONTHLY_PRICE_REGISTERED_MALL_VIEW_TIMEOUT:${lastDiagnostic}`);
     } finally {
-      for (const tabId of [...owned]) {
-        if (Number.isInteger(tabId)) await chrome.tabs.remove(tabId).catch(() => null);
+      for (const tabId of [...owned].reverse()) {
+        const tab = await chrome.tabs.get(tabId).catch(() => null);
+        if (!tab || tab.pendingUrl || !isShoplingNavigationUrl(tab.url)) continue;
+        const page = new URL(tab.url);
+        const rootPage = tabId === root.id && page.searchParams.get("commerce_os_monthly_market_goods") === goodsKey;
+        const childPage = owned.has(tab.openerTabId) && /^\/(?:prod|prod_a|prodlinkage)\//i.test(page.pathname);
+        if (rootPage || childPage) await chrome.tabs.remove(tabId).catch(() => null);
       }
     }
   }
@@ -886,7 +894,7 @@ importScripts("background-v044.js", "monthly-price-dom.js");
       const sourceUrl = source?.url || SHOPLING_SOURCE_URL;
       if (current?.monthlyToken || current?.monthlyBatchId) await remember(current);
       const state = {
-        version: "0.5.26",
+        version: "0.5.27",
         runId: `monthly-batch-${payload.batchId}`,
         monthlyBatchId: payload.batchId,
         monthlyItems: items,
@@ -980,7 +988,7 @@ importScripts("background-v044.js", "monthly-price-dom.js");
       const sourceUrl = source?.url || SHOPLING_SOURCE_URL;
       if (current?.monthlyToken) await remember(current);
       const batches = buildBatches([{ goodsKey: item.goodsKey }]);
-      const state = { version: "0.5.26", runId: `monthly-${payload.token}`, monthlyToken: payload.token, monthlyGoodsKey: item.goodsKey,
+      const state = { version: "0.5.27", runId: `monthly-${payload.token}`, monthlyToken: payload.token, monthlyGoodsKey: item.goodsKey,
         monthlySubmitOnly: item.transmission.completionBasis === "SHOPLING_SUBMIT",
         monthlyNeedsSellingStatus: item.transmission.completionBasis !== "SHOPLING_SUBMIT" && item.plan.saleStatusTransition?.target === "B",
         monthlyRestoreSoldOut: item.transmission.completionBasis !== "SHOPLING_SUBMIT" && item.plan.saleStatusTransition?.restoreAfterTransmission === true,
@@ -1006,7 +1014,7 @@ importScripts("background-v044.js", "monthly-price-dom.js");
     void (async () => {
       try {
         const payload = message.payload || {};
-        if (message.type === "MONTHLY_PRICE_PING") return sendResponse({ ok: true, version: "0.5.26" });
+        if (message.type === "MONTHLY_PRICE_PING") return sendResponse({ ok: true, version: "0.5.27" });
         if (message.type === "MONTHLY_PRICE_LOGIN_OPEN" || message.type === "MONTHLY_PRICE_LOGIN_STATUS") {
           return sendResponse({ ok: true, loginState: await loginWindow(sender, message.type === "MONTHLY_PRICE_LOGIN_OPEN", payload.expired === true) });
         }

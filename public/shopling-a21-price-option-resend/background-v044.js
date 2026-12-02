@@ -351,6 +351,18 @@ importScripts("background-v041.js");
       await saveStateV044(state);
 
       if (stableMs >= STABLE_MS) {
+        const resultTab = await chrome.tabs.get(probe.tabId).catch(() => null);
+        if (resultTab && !resultTab.pendingUrl && isManagedPricePage(resultTab.url) &&
+            (resultTab.id === job.popupTabId || resultTab.openerTabId === job.popupTabId)) {
+          await withAssignmentState(async () => {
+            const latest = await loadStateV044();
+            const current = latest?.jobs?.find(row => row.id === jobId);
+            if (latest?.state !== "RUNNING" || current?.status !== "RUNNING" || current.stage !== "RESULT_WAIT" ||
+                current.popupTabId !== job.popupTabId || current.resultTabId !== resultTab.id) return;
+            current.confirmedResultUrl = resultTab.url;
+            await saveStateV044(latest);
+          });
+        }
         await detachAllV044();
         if (job.monthlyScope && typeof globalThis.commerceOsMonthlyHandleDefinitiveResult === "function") {
           const handled = await globalThis.commerceOsMonthlyHandleDefinitiveResult(jobId, {
