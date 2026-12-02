@@ -196,20 +196,25 @@ test('the native submit permit and acknowledgment belong to one popup and frame,
     stage:'SEARCH_SUBMITTED', workerTabId:7, workerFrameId:1, selectedRowCount:0, popupTabId:null };
   let storage = { [key]:{ state:'RUNNING', jobs:[job] } }, listener;
   const noop = { addListener(){} };
-  const context = { URL, setTimeout(){}, chrome:{ tabs:{ onUpdated:noop }, runtime:{ onInstalled:noop, onMessage:{addListener(fn){listener=fn;}} },
+  const context = { URL, setTimeout(){}, chrome:{ tabs:{ onUpdated:noop,query:async()=>[] }, runtime:{ onInstalled:noop, onMessage:{addListener(fn){listener=fn;}} },
     storage:{local:{get:async()=>structuredClone(storage),set:async update=>{storage=structuredClone(update);}}} } };
   vm.createContext(context);
   vm.runInContext(file('background-v020.js'),context);
   const sender={tab:{id:13},frameId:0,url:'https://kt.shopling.co.kr/prodlinkage/goods_mallMdfy_trsmt.phtml'};
-  const send=(stage,source=sender,extra={})=>new Promise(resolve=>listener({type:'A21_STAGE',jobId:job.id,stage,submitMode:'PRICE',mallPriceSource:'E',payloadCount:2,...extra},source,resolve));
+  const send=(stage,source=sender,extra={})=>new Promise(resolve=>listener({type:'A21_STAGE',jobId:job.id,stage,submitMode:'PRICE',mallPriceSource:'E',payloadCount:2,joinIds:['101','102'],...extra},source,resolve));
   const list={tab:{id:7},frameId:1,url:'https://kt.shopling.co.kr/prodlinkage/goods_mallMdfy.phtml'};
-  const opening=(from,code)=>send('POPUP_OPENING',from,{mallPriceSource:code,selectedRowCount:2,totalResultCount:2});
+  const opening=(from,code)=>send('POPUP_OPENING',from,{mallPriceSource:code,selectedRowCount:2,totalResultCount:2,selectedJoinIds:['101','102']});
   assert.equal((await opening({...list,frameId:0},'E')).ok,false);
   assert.equal((await opening(list,'P')).ok,false);
   const opened=await Promise.all([opening(list,'E'),opening(list,'E')]);
   assert.equal(opened.filter(reply=>reply.ok).length,1);
+  // Real receipt journal: entry 2459 POPUP_OPENING, followed by stale search entry 2460.
+  assert.equal((await send('SEARCH_SUBMITTED',list,{selectedRowCount:0})).ok,false);
+  assert.equal(storage[key].jobs[0].stage,'POPUP_OPENING');
+  assert.equal(storage[key].jobs[0].selectedRowCount,2);
   const claim=await new Promise(resolve=>listener({type:'A21_POPUP_CLAIM_V020'},{...sender,tab:{...sender.tab,openerTabId:7}},resolve));
   assert.equal(claim.assignment.mallPriceSource,'E');
+  assert.deepEqual(Array.from(claim.assignment.selectedJoinIds),['101','102']);
   assert.equal((await send('SUBMIT_CLICKED',{...sender,frameId:1})).ok,false);
   assert.equal((await send('SUBMIT_CLICKED',{...sender,tab:{id:99}})).ok,false);
   const permits=await Promise.all([send('SUBMIT_CLICKED'),send('SUBMIT_CLICKED')]);
@@ -461,4 +466,61 @@ test('price-source rejection recovers only the original closed popup before any 
   delete price.submitStarted;
   option.submitReceipt = {submitInvoked:true};
   assert.equal((await report()).closedBeforePriceSubmit,undefined);
+});
+
+test('a delayed frame assignment cannot undo a three-row popup opening or click the search again',async()=>{
+  const key='commerceOsShoplingA21PriceOptionResendV020', jobId='receipt-price-8';
+  let storage={ [key]:{runId:'r',state:'RUNNING',jobs:[{id:jobId,status:'RUNNING',monthlySubmitOnly:true,
+    goodsKeys:['1234567'],mode:'PRICE',workerTabId:7,workerFrameId:4,stage:'SEARCH_SUBMITTED'}]} };
+  let listener, ready, release, sent=0;
+  const entered=new Promise(r=>{ready=r;});
+  const gate=new Promise(r=>{release=r;});
+  const noop={addListener(){}};
+  const ctx={URL,setTimeout(){},chrome:{runtime:{onInstalled:noop,onMessage:{addListener(f){listener=f;}}},
+    tabs:{onUpdated:noop,query:async()=>[]},storage:{local:{get:async()=>structuredClone(storage),set:async v=>{storage=structuredClone(v);}}}}};
+  vm.createContext(ctx); vm.runInContext(file('background-v020.js'),ctx);
+  ctx.waitForListFrame=async()=>{ready(); await gate;return 4;};
+  ctx.sendToFrame=async()=>{sent++;};
+  const assigning=ctx.assignWorker(jobId);
+  await entered;
+  const reply=await new Promise(resolve=>listener({type:'A21_STAGE',jobId,stage:'POPUP_OPENING',selectedRowCount:3,
+    totalResultCount:3,mallPriceSource:'E'},{tab:{id:7},frameId:4},resolve));
+  assert.equal(reply.ok,true);
+  release(); await assigning;
+  assert.equal(sent,0);
+  assert.equal(storage[key].jobs[0].stage,'POPUP_OPENING');
+  assert.equal(storage[key].jobs[0].selectedRowCount,3);
+});
+
+test('original popup recovery binds the exact three selected rows once and never opens another popup',async()=>{
+  for(const scenario of ['match','different','multiple','submitted']){
+    const key='commerceOsShoplingA21PriceOptionResendV020';
+    let storage={[key]:{runId:'monthly-r',monthlySubmitOnly:true,state:'RUNNING',jobs:[{id:'j',status:'RUNNING',mode:'PRICE',
+      goodsKeys:['1234567'],workerTabId:7,workerFrameId:4,monthlySubmitOnly:true,stage:'SEARCH_SUBMITTED',updatedAt:Date.now()-15000,
+      submitStarted:scenario==='submitted'}]}};
+    let binds=0,opens=0;
+    const tabs=Array.from({length:scenario==='multiple'?2:1},(_,index)=>({id:13+index,windowId:1,openerTabId:7,url:'https://kt.shopling.co.kr/prodlinkage/goods_mallMdfy_trsmt.phtml'}));
+    const noop={addListener(){}};
+    const ctx={URL,setTimeout(){},chrome:{runtime:{onInstalled:noop,onMessage:noop},tabs:{onUpdated:noop,query:async()=>tabs},
+      scripting:{executeScript:async({target})=>[{result:{source:'E',ids:scenario==='different'&&target.tabId===13?['1','2','4']:['1','2','3']}}]},
+      storage:{local:{get:async()=>structuredClone(storage),set:async v=>{storage=structuredClone(v);}}}}};
+    vm.createContext(ctx);vm.runInContext(file('background-v020.js'),ctx);
+    ctx.bindPopup=()=>{binds++;};ctx.assignWorker=()=>{opens++;};
+    await Promise.all([ctx.wakeReceiptPopup(),ctx.wakeReceiptPopup()]);
+    assert.equal(opens,0);
+    assert.equal(binds,scenario==='match'?1:0);
+    assert.equal(storage[key].jobs[0].popupTabId,scenario==='match'?13:undefined);
+  }
+});
+
+test('one product with no searchable marketplace rows does not stop an independent receipt product',async()=>{
+  const w=batchWorker(2);
+  for(const item of w.items) item.transmission.completionBasis='SHOPLING_SUBMIT';
+  await w.send('MONTHLY_PRICE_BATCH_START');
+  const first=w.current.jobs.find(job=>job.status==='RUNNING');
+  Object.assign(first,{status:'FAILED',stage:'FAILED',error:'A21_EMPTY_RESULT'});
+  await Promise.all([w.context.pump(),w.context.pump()]);
+  assert.equal(w.log.length,2);
+  assert.equal(w.current.jobs.find(job=>job.goodsKeys[0]===first.goodsKeys[0]&&job.mode==='OPTION').status,'STOPPED');
+  assert.equal(w.current.jobs.find(job=>job.status==='RUNNING').goodsKeys[0],w.items[1].goodsKey);
 });

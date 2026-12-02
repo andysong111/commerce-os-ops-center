@@ -414,7 +414,8 @@
     input.value = assignment.goodsKeys.join(",");
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.dispatchEvent(new Event("change", { bubbles: true }));
-    await stage(assignment.jobId, "SEARCH_SUBMITTED", { message: `${assignment.goodsKeys.length}개 GOODSKEY 검색` });
+    const search = await stage(assignment.jobId, "SEARCH_SUBMITTED", { message: `${assignment.goodsKeys.length}개 GOODSKEY 검색` });
+    if (!search?.ok) return;
     if (!clickSearchNear(input)) return fail(assignment.jobId, "A21_SEARCH_BUTTON_NOT_FOUND", "검색 버튼을 찾지 못했습니다.");
   }
 
@@ -440,7 +441,9 @@
     const checked = matched.filter((item) => item.checkbox.checked).length;
     if (checked !== total) return fail(assignment.jobId, "A21_ROW_SELECTION_MISMATCH", `${total}건 중 ${checked}건만 선택되어 전송을 차단했습니다.`);
     markWorker(assignment);
-    const opening = await stage(assignment.jobId, "POPUP_OPENING", { mallPriceSource, selectedRowCount: checked, totalResultCount: total, message: `${checked}개 쇼핑몰 행 선택 완료` });
+    const joinIds = matched.map(item => item.checkbox.value).sort();
+    const selectedJoinIds = joinIds.every(id => /^\d+$/.test(id)) && new Set(joinIds).size === checked ? joinIds : undefined;
+    const opening = await stage(assignment.jobId, "POPUP_OPENING", { selectedJoinIds, mallPriceSource, selectedRowCount: checked, totalResultCount: total, message: `${checked}개 쇼핑몰 행 선택 완료` });
     if (!opening?.ok) return;
     if (!clickModifySend()) return fail(assignment.jobId, "A21_MODIFY_SEND_BUTTON_NOT_FOUND", "상품 수정전송 버튼을 찾지 못했습니다.");
   }

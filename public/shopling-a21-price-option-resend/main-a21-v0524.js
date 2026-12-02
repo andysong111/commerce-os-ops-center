@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.24";
+  const VERSION = "0.5.25";
   const REQUEST_EVENT = "commerce-os-a21-price-v0524-main-submit-request";
   const RESPONSE_EVENT = "commerce-os-a21-price-v0524-main-submit-response";
   const DELIVERY_NAME = "trsmt_env_mody_dlvyinfo";
@@ -151,6 +151,8 @@
     const mode = String(request?.mode || "");
     if (!nonce) return;
 
+    if (request.selectedJoinIds && JSON.stringify(request.selectedJoinIds) !== JSON.stringify(hiddenValues("prod_join_chk[]").sort()))
+      return respond(nonce, { ok: false, error: "original_popup_rows_changed" });
     const validation = validate(mode, request.mallPriceSource);
     if (!validation.ok) return respond(nonce, validation);
 
