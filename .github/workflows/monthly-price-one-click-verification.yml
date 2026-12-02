@@ -5,6 +5,8 @@ on:
   pull_request:
     paths:
       - 'src/lib/monthlyPrice*'
+      - 'src/lib/fixed*Cost*.ts'
+      - 'supabase/migrations/*fixed_selling_cost*.sql'
       - 'src/lib/shoplingCard*'
       - 'src/app/api/shopling-card-queue/**'
       - '**/shopling-card-queue*'
@@ -133,6 +135,7 @@ jobs:
           psql -v ON_ERROR_STOP=1 -c 'create role anon; create role authenticated; create role service_role;'
           psql -v ON_ERROR_STOP=1 -f supabase/migrations/20260921140000_monthly_price_increase_only.sql
           psql -v ON_ERROR_STOP=1 -f tests/monthly-price-database.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/migrations/*_bcode_fixed_selling_cost.sql -f supabase/migrations/*_fixed_selling_cost_guard.sql -f tests/monthly-price-fixed-cost.sql
       - name: Concurrent receipt SEO handoff and capacity
         run: bash tests/receipt-seo-dispatch-database.sh
       - name: Restock SMS receipt scope and single submission

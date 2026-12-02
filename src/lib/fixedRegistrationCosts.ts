@@ -1,0 +1,32 @@
+import { readFixedSellingCosts } from "./fixedSellingCostStore";
+import { loadProductPlanningSnapshot } from "./productDecisionLiveRefresh";
+import type { RegistrationUnitCost } from "./productLaunchTrackerShopling";
+
+export async function loadFixedRegistrationCosts(item: Record<string, unknown>, previousKeys: string[],
+  receipts?: ReadonlyMap<string, RegistrationUnitCost>) {
+  const options: Record<string, unknown>[] = Array.isArray(item.orderOptions) ? item.orderOptions : [];
+  const codeOf = (option: Record<string, unknown>) => String((options.length === 1 && item.barcode) || option.barcode || "").trim().toUpperCase();
+  const rules = await readFixedSellingCosts(options.map(codeOf).filter(Boolean));
+  const costs = new Map<string, RegistrationUnitCost>();
+  let planning: Awaited<ReturnType<typeof loadProductPlanningSnapshot>> | undefined;
+  for (const rule of rules) {
+    const code = rule.barcode;
+    let units = receipts?.get(code)?.unitsPerOrder;
+    if (!units) {
+      const explicit = options.filter(o => codeOf(o) === code && o.unitsPerOrder != null).map(o => Number(o.unitsPerOrder));
+      if (!explicit.length) {
+        planning ??= await loadProductPlanningSnapshot();
+        const listings = planning.products.filter(p => p.barcode === code && p.skuActive !== false)
+          .flatMap(p => p.listings ?? []).filter(l => l.active !== false);
+        const matched = listings.filter(l => previousKeys.includes(String(l.goodsKey)));
+        explicit.push(...(matched.length ? matched : listings).map(l => Number(l.unitsPerOrder)));
+      }
+      const distinct = new Set(explicit);
+      if (distinct.size !== 1) throw new Error(code + "의 개당 판매원가를 적용할 상품 한 건당 판매 수량을 확인해 주세요.");
+      units = explicit[0];
+    }
+    if (!Number.isSafeInteger(units) || units < 1) throw new Error(code + "의 상품 한 건당 판매 수량을 확인해 주세요.");
+    costs.set(code, { unitCostKrw: rule.unit_cost_krw, unitsPerOrder: units });
+  }
+  return costs;
+}

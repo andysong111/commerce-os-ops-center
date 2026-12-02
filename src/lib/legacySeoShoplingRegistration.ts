@@ -4,6 +4,7 @@ import { createSupabaseAdminHeaders } from "@/lib/supabase/admin";
 import { reconcileProductLaunchNormalizedAfterLegacyItems } from "@/lib/productLaunchTrackerNormalizedLegacyReconcile";
 import { readProductLaunchNormalizedItem } from "@/lib/productLaunchTrackerNormalizedStore";
 import { recoverProductLaunchOrderOptionsFromSuccessfulUpload } from "@/lib/productLaunchShoplingHistoricalOptionRecovery";
+import { loadFixedRegistrationCosts } from "@/lib/fixedRegistrationCosts";
 import { buildLegacySeoShoplingPayload } from "@/lib/legacySeoShoplingPayload";
 import { legacySeoShoplingSyncConfirmed } from "@/lib/legacySeoShoplingSyncState";
 import {
@@ -267,7 +268,8 @@ export async function startLegacySeoShoplingRegistration(
 
     const jobId = randomUUID();
     const requestId = `legacy-seo-${Date.now()}-${jobId.slice(0, 8)}`;
-    const basePayload = buildLegacySeoShoplingPayload(item, state.policy, requestId);
+    const fixedCosts = await loadFixedRegistrationCosts(item, existingGoods);
+    const basePayload = buildLegacySeoShoplingPayload(item, state.policy, requestId, fixedCosts);
     const payload = historicalOptionRecovery
       ? { ...basePayload, optionRecovery: historicalOptionRecovery.evidence }
       : basePayload;

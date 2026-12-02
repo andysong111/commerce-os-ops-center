@@ -6,6 +6,7 @@ import {
   needsShoplingSelfCodeRotation,
   rotateShoplingSelfCodeForRetry,
 } from "@/lib/productLaunchShoplingRetry";
+import { loadFixedRegistrationCosts } from "@/lib/fixedRegistrationCosts";
 import { buildProductLaunchShoplingPayload } from "@/lib/productLaunchTrackerShopling";
 import {
   applyProductLaunchStockAvailability,
@@ -546,18 +547,19 @@ async function startRegistrationRun(
       latestPayload = registrationPayload;
     }
 
+    const previousKeys = itemGoodsKeys({shoplingProducts: historyEntry.previousProducts ?? previousSnapshot.shoplingProducts ?? item.shoplingProducts});
     let receiptCosts;
     if (run.run_id.startsWith("seo-run-receipt-")) {
       const {loadReceiptSeoOptionCosts} = await import("./receiptSeoStore");
       const options = array(item.orderOptions);
       const codes = options.map(value => normalizeCode(record(value).barcode || (options.length === 1 ? item.barcode : "")));
-      const previousKeys = itemGoodsKeys({shoplingProducts: historyEntry.previousProducts ?? previousSnapshot.shoplingProducts ?? item.shoplingProducts});
       receiptCosts = await loadReceiptSeoOptionCosts(codes, previousKeys);
     }
     const jobId = randomUUID();
     const requestId = `product-launch-${Date.now()}-${jobId.slice(0, 8)}`;
+    const fixedCosts = await loadFixedRegistrationCosts(item, previousKeys, receiptCosts);
     const basePayload = buildProductLaunchShoplingPayload(
-      applyProductLaunchStockAvailability(item, stockAvailability), state.policy, requestId, receiptCosts,
+      applyProductLaunchStockAvailability(item, stockAvailability), state.policy, requestId, receiptCosts, fixedCosts,
     );
     await persistPreparedItem(
       config,

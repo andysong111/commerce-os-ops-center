@@ -14,7 +14,7 @@ function json(value: unknown, status = 200) { return Response.json(value, { stat
 function publicStatus(value: Awaited<ReturnType<typeof loadMonthlyPriceStatus>>) {
   const run = value.run;
   return { run: run ? { id: run.id, month: run.cycle_month, sourceHash: run.source_hash, createdAt: run.created_at, warnings: run.source_snapshot.warnings, policy: run.policy_version } : null,
-    items: value.items.map((item: MonthlyPriceItem) => ({ id: item.id, goodsKey: item.goods_key, state: item.state, candidate: item.candidate, plan: item.plan, writeIndex: item.write_index, errorCode: item.error_code, transmission: item.transmission, updatedAt: item.updated_at })) };
+    items: value.items.map((item: MonthlyPriceItem) => ({ id: item.id, goodsKey: item.goods_key, state: item.state, fixedPriceCodes: item.fixed_price_codes ?? [], candidate: item.candidate, plan: item.plan, writeIndex: item.write_index, errorCode: item.error_code, transmission: item.transmission, updatedAt: item.updated_at })) };
 }
 function errorResponse(error: unknown) {
   const code = error instanceof Error ? error.message.split(":", 1)[0] : "MONTHLY_PRICE_FAILED";
