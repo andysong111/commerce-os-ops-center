@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { FixedSellingCost } from "@/lib/fixedSellingCostStore";
 
 const endpoint = "/api/china-order-manager/fixed-selling-costs";
@@ -12,6 +12,7 @@ export function FixedSellingCostPanel({ onSaved }: { onSaved: () => Promise<unkn
   const [barcode, setBarcode] = useState("");
   const [amount, setAmount] = useState("");
   const [busy, setBusy] = useState(false);
+  const active = useRef(false);
   const [message, setMessage] = useState("");
   const [confirmRemove, setConfirmRemove] = useState(false);
   function edit(row: FixedSellingCost | null) {
@@ -28,12 +29,16 @@ export function FixedSellingCostPanel({ onSaved }: { onSaved: () => Promise<unkn
     setRows(data.rows);
   }
   async function refresh() {
+    if (active.current) return;
+    active.current = true;
     setBusy(true);
-    try { await loadRows(); edit(null); }
+    try { await loadRows(); }
     catch { setMessage("목록을 불러오지 못했습니다. 새로고침해 주세요."); }
-    finally { setBusy(false); }
+    finally { active.current = false; setBusy(false); }
   }
   async function save(remove: boolean) {
+    if (active.current) return;
+    active.current = true;
     setBusy(true);
     setMessage("");
     try {
@@ -47,12 +52,12 @@ export function FixedSellingCostPanel({ onSaved }: { onSaved: () => Promise<unkn
       setMessage(remove ? barcode + " 고정을 해제했습니다." : data.row.barcode + " 개당 " + data.row.unit_cost_krw.toLocaleString("ko-KR") + "원으로 저장했습니다.");
       try { await onSaved(); } catch { setMessage("설정은 저장했습니다. 차시 진행 내역을 새로고침해 주세요."); }
     } catch (error) { setMessage(error instanceof Error ? error.message : "저장 결과를 확인해 주세요."); }
-    finally { setBusy(false); }
+    finally { active.current = false; setBusy(false); }
   }
   return <details className="mt-3 text-xs text-slate-200" onToggle={event => { if (event.currentTarget.open) void refresh(); }}>
     <summary className="cursor-pointer font-bold">B코드별 판매원가 고정</summary>
     <p className="my-2 leading-5">기존 상품은 판매중·옵션 전송 후 현재 판매가를 유지합니다. 신규 등록은 개당 고정 원가와 판매 수량, 마켓별 가산율로 계산합니다. 고정은 해제할 때까지 모든 차시에 적용됩니다.</p>
-    <button type="button" disabled={busy} onClick={refresh} className="underline">목록 새로고침</button>
+    <button type="button" disabled={busy} onClick={() => { edit(null); void refresh(); }} className="underline">목록 새로고침</button>
     <ul className="my-2 max-h-40 overflow-y-auto">{rows.map(row => <li key={row.barcode}>
       <button type="button" disabled={busy} className="w-full py-1 text-left text-cyan-200" onClick={() => edit(row)}>
         {row.barcode} · {row.product_name} · 개당 {row.unit_cost_krw.toLocaleString("ko-KR")}원 <span className="underline">수정</span>
