@@ -1,5 +1,6 @@
 name: Monthly price one-click verification
 on:
+  workflow_dispatch:
   push:
     branches: [agent/monthly-price-one-click-20260921]
   pull_request:
