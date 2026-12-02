@@ -74,6 +74,14 @@ importScripts("background-v044.js", "monthly-price-dom.js");
     if (jobs.some((job) => ["QUEUED", "RUNNING"].includes(job.status))) return "RUNNING";
     return "MISSING";
   }
+  function stoppedBeforeSearch(state, jobs) {
+    if (!state.monthlySubmitOnly || state.state !== "PARTIAL_FAILURE") return false;
+    if (!["PRICE", "OPTION"].every(mode => jobs.filter(job => job.mode === mode).length === 1)) return false;
+    return jobs.every(job => job.goodsKeys.length === 1 && job.selectedRowCount === 0 &&
+      job.popupTabId == null && job.popupWindowId == null && !job.submitStartedAt && !job.submitReceipt &&
+      ((job.status === "STOPPED" && job.stage === "BLOCKED_BY_PRIOR_PHASE") ||
+       (job.status === "FAILED" && job.error === "A21_MALL_PRICE_SOURCE_NOT_FOUND")));
+  }
   function itemReport(state, meta) {
     const scoped = state.jobs.filter((job) => job.monthlyScope && jobCovers(job, meta.goodsKey));
     const priceOutcome = modeOutcome(state, "PRICE", meta.goodsKey);
@@ -100,6 +108,7 @@ importScripts("background-v044.js", "monthly-price-dom.js");
       itemId: meta.itemId,
       batchId: state.monthlyBatchId || meta.batchId || null,
       state: rollbackPending ? "RUNNING" : relistRequired ? "RELIST_REQUIRED" : reviewRequired ? "PARTIAL_FAILURE" : done ? "SUCCEEDED" : state.state === "STOPPED" ? "STOPPED" : failureCodes.length || state.state === "PARTIAL_FAILURE" ? "PARTIAL_FAILURE" : "RUNNING",
+      ...(stoppedBeforeSearch(state, scoped) ? { stoppedBeforeSearch: true } : {}),
       priceOnly: priceOk && !optionOk,
       priceAndOption: priceOk && optionOk,
       saleStatusActivated: sellingOk,
@@ -809,8 +818,8 @@ importScripts("background-v044.js", "monthly-price-dom.js");
         token: requested.token,
         fingerprint: requested.fingerprint,
         goodsKey: item.goodsKey,
-        needsSellingStatus: item.plan.saleStatusTransition?.target === "B",
-        restoreSoldOut: item.plan.saleStatusTransition?.restoreAfterTransmission === true,
+        needsSellingStatus: item.transmission.completionBasis !== "SHOPLING_SUBMIT" && item.plan.saleStatusTransition?.target === "B",
+        restoreSoldOut: item.transmission.completionBasis !== "SHOPLING_SUBMIT" && item.plan.saleStatusTransition?.restoreAfterTransmission === true,
       });
     }
     return verified;
@@ -833,7 +842,7 @@ importScripts("background-v044.js", "monthly-price-dom.js");
       const sourceUrl = source?.url || SHOPLING_SOURCE_URL;
       if (current?.monthlyToken || current?.monthlyBatchId) await remember(current);
       const state = {
-        version: "0.5.22",
+        version: "0.5.23",
         runId: `monthly-batch-${payload.batchId}`,
         monthlyBatchId: payload.batchId,
         monthlyItems: items,
@@ -904,10 +913,10 @@ importScripts("background-v044.js", "monthly-price-dom.js");
       const sourceUrl = source?.url || SHOPLING_SOURCE_URL;
       if (current?.monthlyToken) await remember(current);
       const batches = buildBatches([{ goodsKey: item.goodsKey }]);
-      const state = { version: "0.5.22", runId: `monthly-${payload.token}`, monthlyToken: payload.token, monthlyGoodsKey: item.goodsKey,
+      const state = { version: "0.5.23", runId: `monthly-${payload.token}`, monthlyToken: payload.token, monthlyGoodsKey: item.goodsKey,
         monthlySubmitOnly: item.transmission.completionBasis === "SHOPLING_SUBMIT",
-        monthlyNeedsSellingStatus: item.plan.saleStatusTransition?.target === "B",
-        monthlyRestoreSoldOut: item.plan.saleStatusTransition?.restoreAfterTransmission === true,
+        monthlyNeedsSellingStatus: item.transmission.completionBasis !== "SHOPLING_SUBMIT" && item.plan.saleStatusTransition?.target === "B",
+        monthlyRestoreSoldOut: item.transmission.completionBasis !== "SHOPLING_SUBMIT" && item.plan.saleStatusTransition?.restoreAfterTransmission === true,
         state: "RUNNING", testMode: false, fingerprint: payload.fingerprint, goodsKeyCount: 1, fullGoodsKeyCount: 1,
         mallCheckCount: item.plan.targets.filter((row) => row.mallKey).length, sourceUrl,
         baselinePopupTabIds: await baselinePopupTabs(), batches, jobs: [], stopped: false, startedAt: Date.now(), updatedAt: Date.now() };
@@ -930,7 +939,7 @@ importScripts("background-v044.js", "monthly-price-dom.js");
     void (async () => {
       try {
         const payload = message.payload || {};
-        if (message.type === "MONTHLY_PRICE_PING") return sendResponse({ ok: true, version: "0.5.22" });
+        if (message.type === "MONTHLY_PRICE_PING") return sendResponse({ ok: true, version: "0.5.23" });
         if (message.type === "MONTHLY_PRICE_LOGIN_OPEN" || message.type === "MONTHLY_PRICE_LOGIN_STATUS") {
           return sendResponse({ ok: true, loginState: await loginWindow(sender, message.type === "MONTHLY_PRICE_LOGIN_OPEN", payload.expired === true) });
         }

@@ -256,9 +256,9 @@ try{
   await mallPriceRow.getByText('1,490원').waitFor();
   assert.equal(events.length,0);
   extraItems=[];
-  await page.getByText(/과거 마켓 전송 기록/).click();
-  await page.getByRole('button',{name:/과거 1건 실제 가격 확인 · 미반영만 재전송/}).click();
-  await page.getByText(/과거 전송결과 정리 완료 · 이미 정상 0건 · 실제 미반영 재전송 1건/).waitFor({state:'attached'});
+  await page.getByText(/^이전 전송 기록 ·/).click();
+  await page.getByRole('button',{name:/이전 전송 기록 확인·이어가기 \(1건\)/}).click();
+  await page.getByText(/송신 기록 확인 완료 · 검색 전 중단으로 송신 대기 복구 0건 · 이미 정상 0건 · 실제 미반영 재전송 1건/).waitFor({state:'attached'});
   assert.deepEqual(events,['reviewLegacyTransmission','resendReport']);
   bridge=await page.evaluate(()=>window.bridgeEvents);
   assert.equal(bridge.filter(x=>x.command==='MARKET_READ').length,1);
@@ -269,9 +269,9 @@ try{
   const reviewAfterFailure={...makeItem(),id:secondItemId,goodsKey:'1234568',state:'RESENDING',errorCode:'MONTHLY_PRICE_MARKET_RESULT_REVIEW_REQUIRED',transmission:{token:'88888888-8888-4888-8888-888888888888',fingerprint}};
   extraItems=[reviewAfterFailure];
   await page.goto(url);await page.evaluate(goodsKey=>{window.bridgeMarketReadFailures[goodsKey]=1;},item.goodsKey);
-  await page.getByText(/과거 마켓 전송 기록/).click();
-  await page.getByRole('button',{name:/과거 2건 실제 가격 확인 · 미반영만 재전송/}).click();
-  await page.getByText(/과거 전송결과 정리 완료 · 이미 정상 0건 · 실제 미반영 재전송 1건 · 확인 보류 1건 · 조회 실패 1건/).waitFor({state:'attached'});
+  await page.getByText(/^이전 전송 기록 ·/).click();
+  await page.getByRole('button',{name:/이전 전송 기록 확인·이어가기 \(2건\)/}).click();
+  await page.getByText(/송신 기록 확인 완료 · 검색 전 중단으로 송신 대기 복구 0건 · 이미 정상 0건 · 실제 미반영 재전송 1건 · 확인 보류 1건 · 조회 실패 1건/).waitFor({state:'attached'});
   assert.equal(item.errorCode,'MONTHLY_PRICE_MARKET_RESULT_REVIEW_REQUIRED');
   assert.equal(reviewAfterFailure.state,'TRANSMITTED');
   bridge=await page.evaluate(()=>window.bridgeEvents);
@@ -292,11 +292,35 @@ try{
   item.state='RESENDING';item.errorCode='MONTHLY_PRICE_RELIST_REQUIRED';item.transmission={token,fingerprint};
   await page.goto(url);
   assert.equal(await page.getByRole('button',{name:/미완료 가격조정 이어가기|이전 실행 재확인·이어가기/}).count(),0);
-  await page.getByText(/과거 마켓 전송 기록/).click();
+  await page.getByText(/^이전 전송 기록 ·/).click();
   await page.getByText(/마켓 전송 실패 1건 · 후속 처리 보류/).waitFor();
   scenario='happy';item=makeItem();started=false;events=[];await page.goto(url+'?ready=0');assert.equal(await page.getByRole('button',{name:/예상 가격 확인/}).isDisabled(),true);
   // Real DOM parsers in Chromium. The source price-setting page and the
   // registered-shop page are separate evidence surfaces.
+  const listPage = await browser.newPage();
+  const mallSelect = '<select id="price"><option>최종전송 판매가</option><option value="J">쇼핑몰별 판매가</option></select>';
+  const mallRadio = '<label><input type="radio" name="price" checked>최종전송판매가</label><label><input id="price" type="radio" name="price" value="J">쇼핑몰별판매가</label>';
+  for (const [control, expected] of [[mallSelect,true],[mallRadio,true],[mallSelect + mallRadio,false],['',false]]) {
+    await listPage.goto('about:blank');
+    await listPage.setContent('<p>쇼핑몰상품수정 상품 수정전송</p><form><label><input id="all_srch_no_term_btn" type="checkbox">전체</label>' +
+      control + '<label>검색항목<select><option>샵플링상품코드</option></select><input id="search" type="text"></label><button>검색</button></form>');
+    await listPage.evaluate(() => {
+      window.events = [];
+      HTMLFormElement.prototype.submit = function () { window.events.push({type:'fixture_submit'}); };
+      window.chrome.runtime = {onMessage:{addListener(listener){window.assign = listener;}},sendMessage:async msg => { window.events.push(msg); }};
+    });
+    await listPage.addScriptTag({path:path.join(root,'public/shopling-a21-price-option-resend/content-a21.js')});
+    await listPage.evaluate(() => window.assign({type:'A21_LIST_ASSIGNMENT',jobId:'price-test',mode:'PRICE',goodsKeys:['114992'],stage:'OPENING'}, {}, () => {}));
+    await listPage.waitForFunction(() => window.events.some(e => ['fixture_submit','A21_JOB_FAILURE'].includes(e.type)));
+    const result = await listPage.evaluate(() => ({value:document.querySelector('#search').value, selected:document.querySelector('#price')?.value, events:window.events}));
+    assert.equal(result.value, expected ? '114992' : '');
+    assert.equal(result.events.filter(e => e.type === 'fixture_submit').length, expected ? 1 : 0);
+    if (expected) assert.equal(result.selected,'J');
+    else assert.ok(result.events.some(e => e.code === 'A21_MALL_PRICE_SOURCE_NOT_FOUND'));
+  }
+  await listPage.close();
+  console.log('Verified A21 dropdown and radio search, plus ambiguous and missing price controls.');
+
   const shop=await browser.newPage();
   await shop.route(/^https:\/\/(?:a|kt)\.shopling\.co\.kr\//,route=>{
     const requestUrl=new URL(route.request().url());

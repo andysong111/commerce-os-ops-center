@@ -476,6 +476,8 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
 
       const batchId = crypto.randomUUID();
       const retryItems: Item[] = [];
+      const batchReports = new Map<string, Record<string, unknown>[]>();
+      let recovered = 0;
       let matched = 0;
       let readFailed = 0;
       let lastReadError = "";
@@ -485,6 +487,24 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
         const initial = targets[index];
         setProgress(`과거 전송결과 확인 ${index + 1}/${targets.length} · ${initial.candidate.productName} · 실제 등록 쇼핑몰 판매가 조회`);
         try {
+          if (initial.transmission?.completionBasis === "SHOPLING_SUBMIT") {
+            const originalBatchId = initial.transmission.batchId;
+            if (!originalBatchId) continue;
+            setProgress(`송신 기록 확인 ${index + 1}/${targets.length} · ${initial.candidate.productName}`);
+            if (!batchReports.has(originalBatchId)) {
+              const { report } = await monthlyPriceBridge("BATCH_STATUS", { batchId: originalBatchId }, 10000);
+              const rows = report?.batchId === originalBatchId && report.state === "PARTIAL_FAILURE" && Array.isArray(report.items) ? report.items : [];
+              batchReports.set(originalBatchId, rows);
+            }
+            const row = batchReports.get(originalBatchId)?.find(entry => entry.itemId === initial.id);
+            if (!active() || row?.stoppedBeforeSearch !== true) continue;
+            const result = await api({ action: "reviewLegacyTransmission", itemId: initial.id, runId, nextBatchId: batchId, preSearchReport: row });
+            if (result.item?.state === "VERIFIED") {
+              recovered += 1;
+              if (active()) update({ ...initial, ...result.item });
+            }
+            continue;
+          }
           const observation = (await monthlyPriceBridge("MARKET_READ", { goodsKey: initial.goodsKey }, 65000)).observation;
           if (!active()) break;
           const result = await api({
@@ -574,7 +594,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
         const remaining = data.items.filter((item) => item.state === "RESENDING" && item.errorCode === "MONTHLY_PRICE_MARKET_RESULT_REVIEW_REQUIRED").length;
         const relist = data.items.filter((item) => item.state === "RESENDING" && item.errorCode === "MONTHLY_PRICE_RELIST_REQUIRED").length;
         setError([...terminalFailureCodes, ...(lastReadError ? [lastReadError] : [])].join(", "));
-        setProgress(`과거 전송결과 정리 완료 · 이미 정상 ${matched}건 · 실제 미반영 재전송 ${retryItems.length}건 · 확인 보류 ${remaining}건${readFailed ? ` · 조회 실패 ${readFailed}건` : ""} · 재등록 필요 ${relist}건`);
+        setProgress(`송신 기록 확인 완료 · 검색 전 중단으로 송신 대기 복구 ${recovered}건 · 이미 정상 ${matched}건 · 실제 미반영 재전송 ${retryItems.length}건 · 확인 보류 ${remaining}건${readFailed ? ` · 조회 실패 ${readFailed}건` : ""} · 재등록 필요 ${relist}건`);
       }
     } catch (cause) {
       if (generation.current === current) setError(cause instanceof Error ? cause.message : "MONTHLY_PRICE_FAILED");
@@ -713,9 +733,9 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
       </>
     )}
     {(transmissionReviewCount > 0 || relistRequiredCount > 0) && <details className="mt-3 text-xs text-slate-300">
-      <summary className="cursor-pointer">과거 마켓 전송 기록 · {transmissionReviewCount + relistRequiredCount}건</summary>
+      <summary className="cursor-pointer">이전 전송 기록 · {transmissionReviewCount + relistRequiredCount}건</summary>
       {transmissionReviewCount > 0 && <button type="button" onClick={() => void reviewLegacyTransmissions()} disabled={!ready || busy} className="my-2 underline disabled:opacity-40">
-        {busy ? "실제 마켓가격 확인 중…" : `과거 ${transmissionReviewCount}건 실제 가격 확인 · 미반영만 재전송`}
+        {busy ? "이전 전송 기록 확인 중…" : `이전 전송 기록 확인·이어가기 (${transmissionReviewCount}건)`}
       </button>}
       {relistRequiredCount > 0 && <p>마켓 전송 실패 {relistRequiredCount}건 · 후속 처리 보류</p>}
     </details>}

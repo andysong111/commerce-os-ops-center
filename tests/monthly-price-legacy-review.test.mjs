@@ -36,8 +36,8 @@ function harness() {
     mallKey:'SMALL_00069',status,mallProductCode:code,mallProductName:'fixture mall',
     sellPrice,source:'registered_shop_table',
   });
-  const call=(marketRows)=>api.reviewLegacyMonthlyTransmission({
-    itemId,runId,nextBatchId,
+  const call=(marketRows,extra={})=>api.reviewLegacyMonthlyTransmission({
+    itemId,runId,nextBatchId,...extra,
     observation:{...appliedObservation,observedAt:Date.now(),marketPageUrl:'https://a.shopling.co.kr/prod/prodShopInfo.phtml?mode=modify&prod_id=1234567',marketObservedAt:Date.now(),marketEvidence:'REGISTERED_SHOP_TABLE',marketRows},
   });
   return {item,plan,mall,token,log,market,call,set liveRows(value){liveRows=value;}};
@@ -128,4 +128,21 @@ test('legacy market review can recover a proven missing batch only after fresh m
   assert.notEqual(h.item.transmission.token,h.token);
   assert.notEqual(h.item.transmission.batchId,missingBatchId);
   assert.equal(h.log.at(-1).event,'LEGACY_MARKET_PRICE_MISMATCH_REQUEUE');
+});
+
+
+test('receipt runs recover only a scoped pre-search stop and do not replay writes or complete from a matching price', async () => {
+  const h = harness();
+  h.item.transmission = {...h.item.transmission, batchId:nextBatchId, completionBasis:'SHOPLING_SUBMIT', result:'BATCH_TERMINAL_REVIEW_REQUIRED'};
+  const proof = {itemId,goodsKey,batchId:nextBatchId,token:h.token,fingerprint:h.plan.fingerprint,state:'PARTIAL_FAILURE',stoppedBeforeSearch:true,submitReceipts:[]};
+  for (const wrong of [undefined,{...proof,itemId:runId},{...proof,stoppedBeforeSearch:false},{...proof,submitReceipts:[{}]}]) {
+    await h.call([h.market('판매중',h.mall.target.sellPrice)],{preSearchReport:wrong});
+    assert.equal(h.item.state,'RESENDING');
+  }
+  await h.call([],{preSearchReport:proof});
+  assert.equal(h.item.state,'VERIFIED');
+  assert.equal(h.item.transmission,null);
+  assert.equal(h.item.write_index,h.plan.writes.length);
+  await h.call([],{preSearchReport:proof});
+  assert.deepEqual(h.log.map(entry=>entry.event),['RECEIPT_PRICE_STOPPED_BEFORE_SEARCH']);
 });

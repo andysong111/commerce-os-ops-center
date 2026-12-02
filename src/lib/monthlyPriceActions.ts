@@ -114,7 +114,7 @@ export async function monthlyPriceItemAction(payload: Record<string, unknown>) {
         if (item.plan.groupResolution === "EXACT" && resolution.source !== "EXACT") {
           throw new Error("MONTHLY_PRICE_GROUP_CHANGED");
         }
-        if (item.plan.saleStatusTransition && item.write_index === 0) {
+        if (!run.source_snapshot.draftId && item.plan.saleStatusTransition && item.write_index === 0) {
           const status = await ensureMonthlyShoplingSaleStatus(item.goods_key, item.plan.saleStatusTransition.target);
           live = status.rows;
           await auditMonthlyPrice(item, "SALE_STATUS_PREPRICE_READY", {
@@ -184,6 +184,7 @@ export async function monthlyPriceItemAction(payload: Record<string, unknown>) {
       if (item.state === "TRANSMITTED") return response(item);
       if (item.state !== "RESENDING" || !item.plan || !item.transmission || report.token !== item.transmission.token || report.fingerprint !== item.transmission.fingerprint || report.goodsKey !== item.goods_key) throw new Error("MONTHLY_PRICE_TRANSMISSION_SCOPE_INVALID");
       const receiptBased = item.transmission.completionBasis === "SHOPLING_SUBMIT";
+      const statusTransition = receiptBased ? null : item.plan.saleStatusTransition;
       if (receiptBased && report.state === "SUCCEEDED") {
         const receipts = Array.isArray(report.submitReceipts) ? report.submitReceipts.map(monthlyRecord) : [];
         if (receipts.length !== 2 || item.transmission.batchId && report.batchId !== item.transmission.batchId ||
@@ -193,8 +194,8 @@ export async function monthlyPriceItemAction(payload: Record<string, unknown>) {
           receipts[0].popupTabId === receipts[1].popupTabId) throw new Error("MONTHLY_PRICE_SUBMIT_RECEIPT_REQUIRED");
       }
       if (report.relistRequired === true || report.state === "RELIST_REQUIRED") {
-        if (item.plan.saleStatusTransition && report.saleStatusRolledBack === true) {
-          const restored = await ensureMonthlyShoplingSaleStatus(item.goods_key, item.plan.saleStatusTransition.before);
+        if (statusTransition && report.saleStatusRolledBack === true) {
+          const restored = await ensureMonthlyShoplingSaleStatus(item.goods_key, statusTransition.before);
           await auditMonthlyPrice(item, "SALE_STATUS_FAILURE_ROLLBACK", {
             before: restored.before,
             after: restored.after,
@@ -212,11 +213,11 @@ export async function monthlyPriceItemAction(payload: Record<string, unknown>) {
       } else if (
         report.state === "SUCCEEDED" &&
         report.priceAndOption === true &&
-        (!item.plan.saleStatusTransition || report.saleStatusActivated === true) &&
-        (!item.plan.saleStatusTransition?.restoreAfterTransmission || report.saleStatusRestored === true)
+        (!statusTransition || report.saleStatusActivated === true) &&
+        (!statusTransition?.restoreAfterTransmission || report.saleStatusRestored === true)
       ) {
-        if (item.plan.saleStatusTransition?.restoreAfterTransmission) {
-          const restored = await ensureMonthlyShoplingSaleStatus(item.goods_key, item.plan.saleStatusTransition.before);
+        if (statusTransition?.restoreAfterTransmission) {
+          const restored = await ensureMonthlyShoplingSaleStatus(item.goods_key, statusTransition.before);
           await auditMonthlyPrice(item, "SALE_STATUS_RESTORED", {
             before: restored.before,
             after: restored.after,
@@ -233,13 +234,13 @@ export async function monthlyPriceItemAction(payload: Record<string, unknown>) {
           report.state === "SUCCEEDED" &&
           (
             report.priceAndOption !== true ||
-            (item.plan.saleStatusTransition && report.saleStatusActivated !== true) ||
-            (item.plan.saleStatusTransition?.restoreAfterTransmission && report.saleStatusRestored !== true)
+            (statusTransition && report.saleStatusActivated !== true) ||
+            (statusTransition?.restoreAfterTransmission && report.saleStatusRestored !== true)
           )
         )
       ) {
-        if (item.plan.saleStatusTransition && report.saleStatusRolledBack === true) {
-          const restored = await ensureMonthlyShoplingSaleStatus(item.goods_key, item.plan.saleStatusTransition.before);
+        if (statusTransition && report.saleStatusRolledBack === true) {
+          const restored = await ensureMonthlyShoplingSaleStatus(item.goods_key, statusTransition.before);
           await auditMonthlyPrice(item, "SALE_STATUS_FAILURE_ROLLBACK", {
             before: restored.before,
             after: restored.after,
