@@ -60,7 +60,12 @@ export function receiptOnSaleState(target: ReceiptTarget, report: InventoryStock
       return { ...target, state: "ACCEPTED", expectedGoodsKeys, message: failures > 0 ?
         `Shopling 접수 완료 · 마켓 실패 표시 ${failures}건` : "Shopling 전송 접수 확인", canStart: false };
     }
-    return held(archivedReceiptPopup(start, end) ? "원본 송신 기록 확인 · 남은 판매중 전송 확인 필요" : String(end.message || "전송 결과 확인 필요"));
+    if (archivedReceiptPopup(start, end)) {
+      return held(receiptRecord(end.evidence).failureCode === "A21_POPUP_NOT_OPENED_HF53"
+        ? "옵션 전송 접수 완료 · 상품 판매중 전송창이 열리지 않아 보류"
+        : "원본 송신 기록 확인 · 남은 판매중 전송 확인 필요");
+    }
+    return held(String(end.message || "전송 결과 확인 필요"));
   }
   if (start) return { ...target, state: "STARTED", canHold: Date.now() - Date.parse(String(start.occurredAt)) >= 31 * 60_000, message: "시작 기록 있음 · 원래 전송의 접수 결과 확인 대기", canStart: false };
   const older = events.filter(e => e.barcode === target.barcode && e.jobId !== target.jobId);
@@ -118,6 +123,55 @@ function boundToStockChild(key: string, kind: string, query: string, child: stri
   return binding.startsWith(child + ":") && (execution === child || /^\d{13}-[a-z0-9]+$/.test(execution));
 }
 
+// An options batch can finish before the following product-status popup fails to open.
+// Return the last verified options popup for a read-only browser check. The product stays held.
+function settledOptionsBeforeMissingPopup(e: Record<string, unknown>, expected: string[], jobId: string) {
+  if (e.stage !== "A21_LIST" || e.priorA21TransmissionSubmitted !== false || e.retryAllowedAutomatically !== true ||
+      e.originalSubmitReceipt || e.lastMileReceipt ||
+      [e.popupTabIds, e.newResultTabIds].some(ids => ids !== undefined && (!Array.isArray(ids) || ids.length > 0)) ||
+      e.goodsKeyIndex !== 0 || !Array.isArray(e.history) || !Array.isArray(e.completedStockPlanLegs)) return null;
+  if (expected.some(key => !/^(?:OPTION_SEND|PRODUCT_SALE_STATUS_SEND):[0-9]+$/.test(key)) ||
+      new Set(expected).size !== expected.length) return null;
+  const groups = receiptGroups(expected);
+  const index = Number(e.stoppedGroup);
+  const remaining = groups.slice(index);
+  if (!index || !remaining.length || groups.slice(0, index).some(g => g.lane !== "OPTION_SEND") ||
+      remaining.some(g => g.lane !== "PRODUCT_SALE_STATUS_SEND") || !Array.isArray(e.remainingTransmissionGroups) ||
+      remaining.length !== e.remainingTransmissionGroups.length) return null;
+  for (const [i, group] of remaining.entries()) {
+    const declared = receiptRecord(e.remainingTransmissionGroups[i]);
+    const keys = declared.goodsKeys;
+    if (declared.transmissionKind !== group.lane || declared.desiredStatus !== "ON_SALE" ||
+        !Array.isArray(keys) || keys.length !== group.keys.length ||
+        !group.keys.every((key, pos) => keys[pos] === key)) return null;
+  }
+  const child = jobId + "/a21/" + index + "/0";
+  const query = remaining[0].keys.join(",");
+  const history = e.history.map(receiptRecord);
+  const prepared = history.findIndex(entry => entry.preparedAck === true && entry.transmissionKind === remaining[0].lane &&
+    typeof entry.preparedOwnerKey === "string" && boundToStockChild(entry.preparedOwnerKey, "SINGLE", query, child) &&
+    entry.preparedOwnerKey.endsWith(":SINGLE:" + query) && entry.preparedGoodsKeyQuery === query);
+  if (prepared < 0 || !history.slice(prepared).some(entry => entry.canonicalStage === "POPUP_OPENING") ||
+      history.slice(prepared).some(entry => entry.stage === "WAIT_A21_RESULT" || entry.completedGroup || entry.shoplingSubmitInvoked ||
+        entry.lastMileReceipt || entry.originalSubmitReceipt || entry.resultTabId || entry.popupTabId)) return null;
+
+  const optionPlan = expected.filter(key => key.startsWith("OPTION_SEND:"));
+  const legs = e.completedStockPlanLegs.map(receiptRecord);
+  if (!verifiedStockLegs(legs, optionPlan, jobId)) return null;
+  for (const leg of legs) {
+    const detail = receiptRecord(leg.evidence);
+    const proof = receiptRecord(detail.originalSubmitReceipt);
+    if (!String(proof.receiptKey).startsWith(jobId + "/a21/") || leg.transmissionKind !== "OPTION_SEND" ||
+        detail.terminal !== true || detail.rowsBalanced !== true || detail.processingOverlayPresent !== false ||
+        !Number.isSafeInteger(detail.totalCount) || !Number.isSafeInteger(detail.successCount) || !Number.isSafeInteger(detail.failureCount) ||
+        Number(detail.successCount) < 0 || Number(detail.failureCount) < 0 || Number(detail.totalCount) <= 0 ||
+        Number(detail.totalCount) !== Number(detail.successCount) + Number(detail.failureCount) ||
+        detail.totalCount !== proof.payloadCount || !Number.isSafeInteger(proof.invokedAt) || Number(proof.invokedAt) <= 0) return null;
+  }
+  const last = receiptRecord(receiptRecord(legs.at(-1)?.evidence).originalSubmitReceipt);
+  return { tabId: Number(last.popupTabId), frameId: Number(last.popupFrameId), invokedAt: Number(last.invokedAt) };
+}
+
 // The B-code stays held. This identifies the exact archived popup to inspect
 // before giving an unrelated job the browser. It does not authorize a replay.
 export function archivedReceiptPopup(startValue: unknown, terminalValue: unknown) {
@@ -126,7 +180,7 @@ export function archivedReceiptPopup(startValue: unknown, terminalValue: unknown
       start.outcome !== "STARTED" || end.outcome !== "UNCERTAIN" || end.eventId !== start.jobId + ":UNCERTAIN" ||
       start.barcode !== end.barcode || end.desiredStatus !== "ON_SALE" || start.desiredStatus !== "ON_SALE") return null;
   const e = receiptRecord(end.evidence), expected = receiptRecord(start.evidence).expected;
-  if (e.code !== "SHOPLING_HF102_PARTIAL_OR_UNCERTAIN" || e.failureCode !== "HF86_TRUSTED_CLICK_POPUP_TIMEOUT" ||
+  if (e.code !== "SHOPLING_HF102_PARTIAL_OR_UNCERTAIN" || !["HF86_TRUSTED_CLICK_POPUP_TIMEOUT", "A21_POPUP_NOT_OPENED_HF53"].includes(String(e.failureCode)) ||
       e.retrySafe !== false || e.stockPlanComplete !== false || e.browserMutationStarted !== true ||
       e.continueRemainingBcodesAfterFailure !== true || !Array.isArray(e.coalescedJobIds) ||
       e.coalescedJobIds.length !== 1 || e.coalescedJobIds[0] !== start.jobId || e.coalescedTransmission !== false ||
@@ -135,6 +189,7 @@ export function archivedReceiptPopup(startValue: unknown, terminalValue: unknown
   const child = start.jobId + "/a21/" + e.stoppedGroup + "/" + e.goodsKeyIndex;
   const group = receiptGroups(expected)[Number(e.stoppedGroup)];
   if (!group || e.sharedA21OwnerJobId !== child) return null;
+  if (e.failureCode === "A21_POPUP_NOT_OPENED_HF53") return settledOptionsBeforeMissingPopup(e, expected, start.jobId);
   const kind = group.lane === "OPTION_SEND" ? "OPTION" : "SINGLE";
   let popup: { tabId: number; frameId: number; invokedAt: number } | null = null;
   for (const row of e.history) {
@@ -153,12 +208,17 @@ export function archivedReceiptPopup(startValue: unknown, terminalValue: unknown
 // Every listing in the signed single-B-code plan needs its original A21 submit receipt.
 export function receiptOnSaleProof(evidence: unknown, expected: string[], jobId: string) {
   const e = receiptRecord(evidence);
-  if (e.stockPlanComplete !== true || !expected.length || !Array.isArray(e.stockStateGroupReceipts)) return false;
+  return e.stockPlanComplete === true && Array.isArray(e.stockStateGroupReceipts) &&
+    verifiedStockLegs(e.stockStateGroupReceipts, expected, jobId);
+}
+
+function verifiedStockLegs(legs: unknown[], expected: string[], jobId: string) {
+  if (!expected.length || !legs.length) return false;
   const groups = receiptGroups(expected);
   let groupIndex = 0, offset = 0;
   let format: "child" | "legacy" | undefined;
   const seen = new Set<string>(), popups = new Set<number>();
-  for (const raw of e.stockStateGroupReceipts) {
+  for (const raw of legs) {
     const leg = receiptRecord(raw), proof = receiptRecord(receiptRecord(leg.evidence).originalSubmitReceipt);
     const keys = leg.goodsKeys;
     const kind = leg.transmissionKind === "OPTION_SEND" ? "OPTION" : "SINGLE";

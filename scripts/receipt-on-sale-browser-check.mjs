@@ -1,5 +1,7 @@
 import { cardQueueFixture, serveCardQueue } from "./fixtures/shopling-card-queue.mjs";
 import { createServer } from 'node:http';
+import { readFileSync } from 'node:fs';
+import { loadModule } from '../tests/monthly-price-module.mjs';
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -16,6 +18,10 @@ function Workspace() {
 }
 createRoot(document.querySelector('main')).render(<Workspace/>);
 `,resolveDir:root,loader:'tsx'},bundle:true,write:false,platform:'browser',format:'iife',jsx:'automatic',alias:{'@':path.join(root,'src')}});
+const core = loadModule('../src/lib/receiptOnSaleCore.ts', {
+  './internalChinaReceiptFollowupCore': loadModule('../src/lib/internalChinaReceiptFollowupCore.ts', {})
+});
+const partial = JSON.parse(readFileSync(new URL('../tests/fixtures/receipt-onsale-bcd8-1-popup.json', import.meta.url)));
 const updateQueue = cardQueueFixture();
 const server = createServer(async (req,res) => {
   if (req.url === "/api/shopling-card-queue") return serveCardQueue(req,res,updateQueue);
@@ -107,7 +113,7 @@ try {
   assert.deepEqual(claims,['BBB2-2','BBA2-1']);
   assert.deepEqual(await page.evaluate(()=>window.posted),[]);assert.deepEqual(errors,[]);
   console.log('PASS · old extension blocked, BBB2-2 lost HTTP 504 claim recovered with exactly one extension START, serial dispatch and reload without resend · zero production writes');
-  for (const scenario of ['continue', 'archived', 'uncertain', 'login-lost', 'worker-unavailable']) {
+  for (const scenario of ['continue', 'archived', 'missing-popup', 'uncertain', 'login-lost', 'worker-unavailable']) {
     await verifyAfterFailure(browser, scenario);
   }
 } finally { await browser?.close();server.close(); }
@@ -115,14 +121,18 @@ try {
 async function verifyAfterFailure(browser, scenario) {
   const page = await browser.newPage();
   page.setDefaultTimeout(9000);
-  const codes = ['BBA4-1', 'BBA4-2', 'BBA4-3'];
+  const codes = scenario === 'missing-popup' ? [partial.start.barcode, 'BCD8-2', 'BCE1-1'] : ['BBA4-1', 'BBA4-2', 'BBA4-3'];
   const rows = codes.map(barcode => ({ barcode, quantity: 30, jobId: 'receipt-onsale:test:' + barcode,
     state: 'PENDING', canStart: true, message: '판매중 전송 대기' }));
+  if (scenario === 'missing-popup') rows[0].jobId = partial.start.jobId;
+  const parked = ['archived', 'missing-popup'].includes(scenario);
   const claims = [], finishes = [];
   const scenarioQueue = cardQueueFixture();
   await page.route("**/api/shopling-card-queue", route => route.fulfill({json:scenarioQueue(route.request().postDataJSON())}));
   await page.route("**/api/shopling-card-queue?inspect=receipt", route => route.fulfill({json:{popup: scenario === "archived" ? {
     jobId: rows[0].jobId, barcode: codes[0], tabId: 301, frameId: 0, invokedAt: Date.now(),
+  } : scenario === 'missing-popup' ? {
+    ...core.archivedReceiptPopup(partial.start, partial.terminal), jobId: rows[0].jobId, barcode: codes[0], invokedAt: Date.now(),
   } : null}}));
   await page.route('**/api/china-order-manager/receipt-on-sale*', async route => {
     const request = route.request();
@@ -134,7 +144,7 @@ async function verifyAfterFailure(browser, scenario) {
       assert.ok(rows.every(r => r.state !== 'STARTED'));
       claims.push(row.barcode);
       row.canStart = false;
-      if (['continue', 'archived'].includes(scenario) && row.barcode === codes[1]) {
+      if ((scenario === 'continue' || parked) && row.barcode === codes[1]) {
         row.state = 'HELD';
         body = { ok: true, job: null, message: '같은 샵플링 상품의 이전 전송 접수 확인 필요' };
       } else {
@@ -145,7 +155,7 @@ async function verifyAfterFailure(browser, scenario) {
       assert.equal(row.state, 'STARTED');
       finishes.push(row.barcode);
       row.state = input.outcome === 'SUCCEEDED' ? 'ACCEPTED' : 'HELD';
-      body = { ok: true, outcome: input.outcome, workerArchived: scenario === 'archived' && row.barcode === codes[0], message: input.message };
+      body = { ok: true, outcome: input.outcome, workerArchived: parked && row.barcode === codes[0], message: input.message };
     }
     await route.fulfill({ json: body });
   });
@@ -155,6 +165,7 @@ async function verifyAfterFailure(browser, scenario) {
     window.sent = [];
     window.addEventListener('message', ({ data }) => {
       if (data.type === "COMMERCE_OS_INSPECT_ARCHIVED_STOCK_POPUP") {
+        window.probed = data.popupTabId;
         window.postMessage({ ...data, type: "COMMERCE_OS_ARCHIVED_STOCK_POPUP_STATUS", ended: true }, location.origin);
       }
       const reply = (type, fields = {}) => window.postMessage({ type: prefix + type, extensionVersion: '0.6.65', ...fields }, location.origin);
@@ -169,7 +180,7 @@ async function verifyAfterFailure(browser, scenario) {
         const job = data.job;
         window.sent.push(job.barcode);
         const finish = (outcome, message) => reply('RESULT_HF27', { jobId: job.jobId, job, outcome, message, finishedAt: Date.now() });
-        if (scenario === 'uncertain' || (scenario === 'archived' && job.barcode === first)) finish('UNCERTAIN', '원래 송신 결과 확인 필요');
+        if (scenario === 'uncertain' || (['archived','missing-popup'].includes(scenario) && job.barcode === first)) finish('UNCERTAIN', '원래 송신 결과 확인 필요');
         else if (job.barcode === first || scenario === 'worker-unavailable') finish('FAILED', 'HF76_FRESH_A21_WORKER_NOT_READY');
         else window.finishIndependent = () => finish('SUCCEEDED', 'Shopling 전송 접수 확인');
       }
@@ -179,7 +190,7 @@ async function verifyAfterFailure(browser, scenario) {
     await page.goto('http://127.0.0.1:' + server.address().port);
     const run = page.getByRole('button', { name: '판매중 전송 이어가기' });
     await run.click();
-    if (['continue', 'archived'].includes(scenario)) {
+    if (scenario === 'continue' || parked) {
       await page.getByText('접수 완료 0건 · 보류 2건 · 결과 대기 1건 · 전송 대기 0건').waitFor();
       assert.equal(await run.isDisabled(), true);
       await page.waitForFunction(() => typeof window.finishIndependent === 'function');
@@ -193,7 +204,8 @@ async function verifyAfterFailure(browser, scenario) {
       assert.deepEqual(claims, scenario === 'worker-unavailable' ? codes.slice(0, 2) : codes.slice(0, 1));
       assert.deepEqual(finishes, claims);
     }
+    if (scenario === 'missing-popup') assert.equal(await page.evaluate(() => window.probed), partial.terminal.evidence.completedStockPlanLegs[0].acceptedPopupTabId);
     assert.deepEqual(await page.evaluate(() => window.sent), finishes);
-    console.log('PASS · BBA4-1 receipt queue · ' + scenario);
+    console.log('PASS · ' + codes[0] + ' receipt queue · ' + scenario);
   } finally { await page.close(); }
 }

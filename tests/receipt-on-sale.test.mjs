@@ -43,6 +43,39 @@ test('archived option worker is recoverable only for its signed group and origin
   assert.equal(core.archivedReceiptPopup(start,{...end,barcode:'other'}),null);
 });
 
+test('BCD8-1 keeps the product held while its 34 completed option rows identify the original popup for queue recovery', () => {
+  const { start, terminal } = JSON.parse(readFileSync(new URL('./fixtures/receipt-onsale-bcd8-1-popup.json', import.meta.url)));
+  const { evidence: e } = terminal, leg = e.completedStockPlanLegs[0];
+  const proof = leg.evidence.originalSubmitReceipt;
+  assert.deepEqual({ ...core.archivedReceiptPopup(start, terminal) },
+    { tabId: proof.popupTabId, frameId: proof.popupFrameId, invokedAt: proof.invokedAt });
+  const target = { jobId: start.jobId, barcode: start.barcode, receiptId: id, quantity: 1, receivedAt: 0, verifiedPhysical: true };
+  const status = core.receiptOnSaleState(target, report, [start, terminal]);
+  assert.equal(status.state, 'HELD');
+  assert.equal(status.canStart, false);
+  assert.match(status.message, /옵션 전송 접수 완료/);
+  assert.equal(core.receiptOnSaleProof(e, start.evidence.expected, start.jobId), false);
+  for (const mutate of [
+    x => { x.priorA21TransmissionSubmitted = null; },
+    x => { x.stage = 'WAIT_A21_RESULT'; },
+    x => { x.failureCode = 'A21_POPUP_CLAIM_TIMEOUT_EXTERNAL_STATE_PRESENT_HF53'; },
+    x => { x.remainingTransmissionGroups[0].goodsKeys.pop(); },
+    x => { x.completedStockPlanLegs[0].goodsKeys.reverse(); },
+    x => { x.completedStockPlanLegs[0].evidence.originalSubmitReceipt.assignmentOwnerKey += ':other'; },
+    x => { x.completedStockPlanLegs[0].evidence.failureCount = 0; },
+    x => { x.completedStockPlanLegs[0].evidence.processingOverlayPresent = true; },
+    x => { x.history = []; },
+    x => { x.history.push({lastMileReceipt: proof}); },
+    x => { x.retryAllowedAutomatically = false; },
+    x => { x.newResultTabIds = [12345]; },
+    x => { x.originalSubmitReceipt = proof; },
+  ]) {
+    const other = structuredClone(terminal);
+    mutate(other.evidence);
+    assert.equal(core.archivedReceiptPopup(start, other), null);
+  }
+});
+
 test('an aged receipt releases only its armed owner after every planned native submit is verified', async () => {
   const expected = ['OPTION_SEND:10001','PRODUCT_SALE_STATUS_SEND:10001'];
   const start = {jobId,barcode,outcome:'STARTED',desiredStatus:'ON_SALE', evidence:{expected}};

@@ -53,7 +53,7 @@ export function watchReceiptOnSaleRecovery(draftId: string, rows: ReceiptOnSaleR
     if (!r || !row || row.barcode !== r.barcode) return;
     const evidence = r.evidence;
     const latePartial = r.outcome === "UNCERTAIN" && evidence?.code === "SHOPLING_HF102_PARTIAL_OR_UNCERTAIN" &&
-      evidence.failureCode === "HF86_TRUSTED_CLICK_POPUP_TIMEOUT";
+      ["HF86_TRUSTED_CLICK_POPUP_TIMEOUT", "A21_POPUP_NOT_OPENED_HF53"].includes(evidence.failureCode);
     if (row.state !== "STARTED" && r.outcome !== "SUCCEEDED" && !latePartial) return;
     const key = r.jobId + ":" + r.outcome;
     if (saving.has(key)) return;
