@@ -25,6 +25,7 @@ type Props = {
   embedded?: boolean;
   formId?: string;
   calculationFormId?: string;
+  stagedHint?: string;
   initialProducts?: ManualSourcingCandidatePreset[];
 };
 
@@ -144,6 +145,7 @@ export function ManualProductIntakeForm({
   embedded = false,
   formId,
   calculationFormId,
+  stagedHint,
   initialProducts = [],
 }: Props) {
   const productSequence = useRef(1);
@@ -543,7 +545,7 @@ export function ManualProductIntakeForm({
       {calculationFormId && stagedCandidates.length ? (
         <section className="mt-5 border-y border-emerald-200 bg-emerald-50 px-3 py-3" aria-label="계산 대기 수동 후보">
           <p className="text-sm font-black text-emerald-950">발주안 계산 준비 완료 · {stagedCandidates.length}개 옵션</p>
-          <p className="mt-1 text-xs font-bold leading-5 text-emerald-900">아래 마지막 ‘준비된 후보로 발주안 계산’을 누르면 모두 계산 대상에 들어갑니다. 예산·MOQ·안전조건에 따라 최종 발주 수량과 포함 옵션 수는 달라질 수 있습니다.</p>
+          <p className="mt-1 text-xs font-bold leading-5 text-emerald-900">{stagedHint ?? "아래 마지막 ‘준비된 후보로 발주안 계산’을 누르면 모두 계산 대상에 들어갑니다. 예산·MOQ·안전조건에 따라 최종 발주 수량과 포함 옵션 수는 달라질 수 있습니다."}</p>
           <div className="mt-2 grid gap-2">{stagedCandidates.map((candidate) => (
             <div key={candidate.conceptId} className="flex items-center justify-between gap-3 text-sm">
               <span className="min-w-0"><strong className="block truncate">{candidate.productName} · {candidate.saleOption}</strong><span className="text-xs text-emerald-800">1688 {candidate.chinaOption} · {candidate.storageSize === "S" ? "소형" : "대형"}</span></span>

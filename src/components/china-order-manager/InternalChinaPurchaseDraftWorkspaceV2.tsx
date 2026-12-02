@@ -332,6 +332,11 @@ export function InternalChinaPurchaseDraftWorkspaceV2({
         ).length;
         if (missingActualPrices === 0) {
           cartRefreshDeadlineRef.current = 0;
+          if (body.draft.manualRun) {
+            setNotice("실제 단가와 운임을 반영했습니다. 직접 선택한 품목과 수량으로 예산을 다시 확인하세요.");
+            router.refresh();
+            return;
+          }
           setNotice("5-1 실제 위안단가·중국내 운임을 모두 반영했습니다. 실제 원가와 예산으로 발주 우선순위·수량을 자동 재계산합니다.");
           void recalculateWithDraftRef.current(body.draft, true);
         } else {
@@ -798,8 +803,9 @@ export function InternalChinaPurchaseDraftWorkspaceV2({
     invalidQuantityBarcodes.length > 0 ||
     regenerating ||
     savingDirectEdits ||
+    (Boolean(draft.manualRun) && !stockBandUpdates.length && !discontinuedBarcodes.length) ||
     hasPendingDirectEdits;
-  const recalculationButtonLabel = regenerating
+  const recalculationButtonLabel = draft.manualRun ? "재고·단종 변경 반영" : regenerating
     ? "재고 저장·발주안 재계산 중..."
     : hasPendingDirectEdits
       ? "먼저 수동 변경 저장"
@@ -1038,6 +1044,10 @@ export function InternalChinaPurchaseDraftWorkspaceV2({
         window.location.origin,
       );
       destination.searchParams.set("recalculationNotice", successMessage);
+      if (sourceDraft.manualRun) {
+        window.location.assign(destination.href);
+        return;
+      }
       router.replace(`${destination.pathname}${destination.search}`);
       router.refresh();
     } catch (error) {
@@ -1201,7 +1211,7 @@ export function InternalChinaPurchaseDraftWorkspaceV2({
             <button type="button" onClick={() => void open1688Workflow("cost-capture")} disabled={automationPreparing !== null || saving || draft.status !== "DRAFT" || !draft.lines.length || hasPendingCostCaptureBlockingEdits} title={hasPendingCostCaptureBlockingEdits ? "수량·제외·추가·단종 변경을 먼저 저장하거나 취소하세요." : stockBandUpdates.length > 0 ? "대략 재고 변경은 보류하고 현재 발주안의 원가·운임만 기록합니다." : "실제 위안단가·중국내 운임만 기록하며 주문·결제는 실행하지 않습니다."} className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm font-black text-amber-950 hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-50">{automationPreparing === "COST" ? "5-1 여는 중..." : "5-1 원가·운임 기록"}</button>
             <button type="button" onClick={() => void open1688Workflow("cart-staging")} disabled={automationPreparing !== null || saving || draft.status !== "DRAFT" || !draft.lines.length || hasPendingRecalculation || missingStockBandCount > 0 || executionLineLimitExceeded || calculations.budgetOverKrw > 0 || calculations.actualPriceCount !== draft.lineCount || optionReviewCount > 0} title={hasPendingRecalculation ? "대기 변경을 먼저 재계산하세요." : missingStockBandCount > 0 || executionLineLimitExceeded ? "대략 재고 선택과 발주안 재계산을 먼저 마치세요." : calculations.budgetOverKrw > 0 ? "예산 초과를 먼저 해결하세요." : calculations.actualPriceCount !== draft.lineCount || optionReviewCount > 0 ? "5-1 원가·운임 기록과 중국옵션 확인을 먼저 마치세요." : undefined} className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-sm font-black text-emerald-950 hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50">{automationPreparing === "CART" ? "5-2 여는 중..." : "5-2 장바구니 담기"}</button>
             <button type="button" onClick={() => void saveDraft()} disabled={saving || draft.status !== "DRAFT"} className="rounded-xl border border-blue-300 bg-white px-4 py-2.5 text-sm font-black text-blue-800 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50">{saving ? "양방향 저장 중..." : "발주초안 저장"}</button>
-            <button type="button" onClick={() => void markOrdered()} disabled={ordering || draft.status !== "DRAFT" || requiredIssues.length > 0 || hasPendingRecalculation || calculations.budgetOverKrw > 0 || missingStockBandCount > 0 || executionLineLimitExceeded} className="rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-black text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40">{draft.status === "ORDERED" ? "실주문 기록완료" : ordering ? "기록 중..." : "1688 주문완료 후 기록"}</button>
+            <button type="button" onClick={() => void markOrdered()} disabled={ordering || !draft.lineCount || draft.status !== "DRAFT" || requiredIssues.length > 0 || hasPendingRecalculation || calculations.budgetOverKrw > 0 || missingStockBandCount > 0 || executionLineLimitExceeded} className="rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-black text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40">{draft.status === "ORDERED" ? "실주문 기록완료" : ordering ? "기록 중..." : "1688 주문완료 후 기록"}</button>
           </div>
         </div>
 
@@ -1421,7 +1431,7 @@ export function InternalChinaPurchaseDraftWorkspaceV2({
           <div className="flex flex-wrap gap-2">
             <button type="button" onClick={stageSelectedQuantitiesToNearestUnit} disabled={draft.status !== "DRAFT" || quantitiesNeedingUnitRounding.length === 0 || regenerating} className="min-h-11 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm font-black text-emerald-800 hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-40">선택 수량 소분단위 맞춤 ({quantitiesNeedingUnitRounding.length}종)</button>
             <button type="button" onClick={stageSelectedProductsForExclusion} disabled={draft.status !== "DRAFT" || selectedExclusionCandidates.length === 0 || regenerating} className="min-h-11 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm font-black text-rose-800 hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-40">선택 상품 초안에서 제외 ({selectedExclusionCandidates.length}종)</button>
-            <button type="button" onClick={releaseSelectedQuantityOverrides} disabled={draft.status !== "DRAFT" || selectedQuantityOverrideCandidates.length === 0 || regenerating} className="min-h-11 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-black text-amber-900 hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-40">선택 수량 고정 해제 ({selectedQuantityOverrideCandidates.length}종)</button>
+            <button type="button" onClick={releaseSelectedQuantityOverrides} disabled={Boolean(draft.manualRun) || draft.status !== "DRAFT" || selectedQuantityOverrideCandidates.length === 0 || regenerating} className="min-h-11 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-black text-amber-900 hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-40">선택 수량 고정 해제 ({selectedQuantityOverrideCandidates.length}종)</button>
             <button type="button" onClick={() => setSelectedRows({})} disabled={selectedBarcodes.length === 0 || regenerating} className="min-h-11 rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-black text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">선택 해제</button>
             <button type="button" onClick={resetPendingRecalculation} disabled={!hasPendingRecalculation || regenerating} className="min-h-11 rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-black text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">대기 변경 취소</button>
             <button type="button" onClick={() => void saveDirectEdits()} disabled={draft.status !== "DRAFT" || !hasPendingDirectEdits || invalidQuantityBarcodes.length > 0 || savingDirectEdits || regenerating} aria-busy={savingDirectEdits} aria-label="재계산 없이 상품 추가 제거 수량 변경 저장" className="min-h-11 rounded-xl bg-emerald-700 px-5 py-3 text-sm font-black text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600">{savingDirectEdits ? "현재 발주안에 저장 중..." : `재계산 없이 변경 저장 (${stagedAdditions.length + excludedBarcodes.length + changedQuantityRows.length}종)`}</button>

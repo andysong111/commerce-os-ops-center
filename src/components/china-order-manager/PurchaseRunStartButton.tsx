@@ -34,6 +34,7 @@ export function PurchaseRunStartButton() {
   const controllerRef = useRef<AbortController | null>(null);
   const [open, setOpen] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [draftMode, setDraftMode] = useState<"automatic" | "manual">("automatic");
   const [cash, setCash] = useState("");
   const [sourcingPercent, setSourcingPercent] = useState("15");
   const [notice, setNotice] = useState("예산 기준을 입력한 뒤 시작하세요.");
@@ -47,6 +48,7 @@ export function PurchaseRunStartButton() {
   }
 
   function openDialog() {
+    setDraftMode("automatic");
     setNotice("예산 기준을 입력한 뒤 시작하세요.");
     setProgress(0);
     setOpen(true);
@@ -82,7 +84,7 @@ export function PurchaseRunStartButton() {
           credentials: "same-origin",
           cache: "no-store",
           signal: controller.signal,
-          body: JSON.stringify({ cashLimitKrw, sourcingBudgetPercent }),
+          body: JSON.stringify({ cashLimitKrw, sourcingBudgetPercent, draftMode }),
         });
         const payload = (await response.json().catch(() => ({}))) as StartPayload;
         setNotice(payload.message || "발주자료를 준비하고 있습니다.");
@@ -113,8 +115,10 @@ export function PurchaseRunStartButton() {
       if (error instanceof DOMException && error.name === "AbortError") return;
       setNotice(error instanceof Error ? error.message : "자료 준비 요청이 일시적으로 중단되었습니다. 다시 누르면 이어서 진행합니다.");
     } finally {
-      if (controllerRef.current === controller) controllerRef.current = null;
-      setStarting(false);
+      if (controllerRef.current === controller) {
+        controllerRef.current = null;
+        setStarting(false);
+      }
     }
   }
 
@@ -130,13 +134,14 @@ export function PurchaseRunStartButton() {
             <div className="flex items-start justify-between gap-4">
               <div>
                 <p className="text-xs font-black tracking-[0.12em] text-blue-700">새 발주차시</p>
-                <h2 id="purchase-run-start-title" className="mt-1 text-2xl font-black text-slate-950">예산 기준을 정하고 시작합니다</h2>
-                <p className="mt-2 text-sm leading-6 text-slate-600">시작하면 최신 판매·클레임·재고·미입고 자료를 자동으로 준비하고 발주초안 화면을 엽니다.</p>
+                <h2 id="purchase-run-start-title" className="mt-1 text-2xl font-black text-slate-950">초안 생성 방식과 예산 선택</h2>
+                <p className="mt-2 text-sm leading-6 text-slate-600">{draftMode === "manual" ? "빈 초안에서 기존 상품과 수량을 직접 고르고 1688 신규상품을 추가합니다. 오늘 시작한 차시가 있으면 이어서 엽니다." : "시작하면 최신 판매·클레임·재고·미입고 자료를 자동으로 준비하고 발주초안 화면을 엽니다."}</p>
               </div>
               <button type="button" onClick={close} aria-label="발주차시 시작 창 닫기" className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-black text-slate-600 hover:bg-slate-50">닫기</button>
             </div>
 
             <form onSubmit={start} className="mt-5 grid gap-4">
+              <fieldset disabled={starting}><legend className="mb-2 text-sm font-black">초안 생성 방식</legend><div className="flex flex-wrap gap-5">{(["automatic", "manual"] as const).map(mode => <label key={mode} className="flex items-center gap-2"><input type="radio" name="draftMode" checked={draftMode === mode} onChange={() => setDraftMode(mode)} />{mode === "automatic" ? "기존 발주로직" : "수동 입력"}</label>)}</div></fieldset>
               <label className="text-sm font-black text-slate-800">
                 이번 발주에 사용할 총현금
                 <input type="text" inputMode="numeric" value={cash} onChange={(event) => setCash(event.target.value)} disabled={starting} placeholder="비우면 누적 가용예산 자동 사용" className="mt-2 block min-h-12 w-full rounded-xl border border-slate-300 px-4 py-3 font-bold text-slate-950 disabled:bg-slate-100" />
@@ -160,7 +165,7 @@ export function PurchaseRunStartButton() {
               )}
 
               <button type="submit" disabled={starting} className="min-h-12 rounded-xl bg-blue-700 px-5 py-3 text-sm font-black text-white hover:bg-blue-800 disabled:cursor-wait disabled:bg-slate-400">
-                {starting ? "최신자료 준비 중..." : "이 기준으로 발주차시 시작"}
+                {starting ? (draftMode === "manual" ? "수동 초안 여는 중..." : "최신자료 준비 중...") : "이 기준으로 발주차시 시작"}
               </button>
             </form>
           </section>

@@ -1,5 +1,7 @@
 export type PurchaseRunStartCandidate = {
   draftId: string;
+  manualRun?: boolean;
+  lineCount?: number;
   cycleStartDate: string;
   createdAt: string;
   updatedAt: string;
@@ -20,7 +22,7 @@ export function sameDayPurchaseRun<T extends PurchaseRunStartCandidate>(
   targetDate: string,
 ) {
   return latest(drafts.filter((draft) =>
-    draft.cycleStartDate === targetDate && draft.openQuantity > 0,
+    draft.cycleStartDate === targetDate && (draft.openQuantity > 0 || (draft.manualRun && draft.lineCount === 0)),
   ));
 }
 
@@ -29,7 +31,7 @@ export function replaceablePriorPurchaseRun<T extends PurchaseRunStartCandidate>
   targetDate: string,
 ) {
   return latest(drafts.filter((draft) =>
-    draft.cycleStartDate < targetDate &&
+    !draft.manualRun && draft.cycleStartDate < targetDate &&
     draft.openQuantity > 0 &&
     draft.orderedQuantity === 0 &&
     draft.receivedQuantity === 0,

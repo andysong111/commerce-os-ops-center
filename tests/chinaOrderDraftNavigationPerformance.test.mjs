@@ -38,7 +38,7 @@ test("the draft page reuses one order-ledger read across draft, budget and adjus
   assert.match(draftPage, /loadInternalChinaPurchaseDraft\(draftId, \{ ledger \}\)/);
   assert.match(
     draftPage,
-    /loadInternalChinaPurchaseBudgetAudit\(draftId, \{ draft: baseDraft, ledger \}\)/,
+    /loadInternalChinaPurchaseBudgetAudit\(draftId,\s*\{\s*draft: loadedDraft,\s*ledger,?\s*\}\)/,
   );
   assert.match(
     draftPage,

@@ -165,9 +165,9 @@ export async function loadInternalChinaPurchaseBudgetAudit(
   const currentMonthAccrualKrw = money(budgetMonthRevenueKrw / 2);
   const cumulativeAccruedBudgetKrw = money(carryoverRead.value?.accruedGrossBudgetKrw);
   const recordedOrderedSpendKrw = money(carryoverRead.value?.recordedSpendKrw);
-  const grossCogsBudgetKrw = carryoverRead.value
+  const grossCogsBudgetKrw = draft.manualRun?.cashLimitKrw ?? (carryoverRead.value
     ? money(carryoverRead.value.availableCashKrw)
-    : currentMonthAccrualKrw;
+    : currentMonthAccrualKrw);
   const paymentFeeMultiplier = draft.paymentFeeMultiplier;
   const purchaseCostMultiplier = DEFAULT_PURCHASE_COST_MULTIPLIER;
   const productOrderBudgetKrw = money(

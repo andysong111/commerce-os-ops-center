@@ -1,3 +1,5 @@
+import { claimPurchaseRunMode, manualPurchaseDraftId } from "@/lib/purchaseRunMode";
+import { inferPurchaseRunCycleBasis } from "@/lib/purchaseRunCycle";
 import { loadFastPurchaseInternalDrafts } from "@/lib/fastPurchaseInternalDraft";
 import {
   applyProductMasterShoplingSalesEvents,
@@ -61,6 +63,7 @@ async function atPreparationStage<T>(
 }
 
 export type PurchaseRunPreparationInput = {
+  draftMode?: "manual" | "automatic";
   targetDate: string;
   cashLimitKrw: number | null;
   sourcingBudgetPercent: number;
@@ -116,7 +119,8 @@ export function normalizePurchaseRunPreparationInput(
   ) {
     throw new Error("PURCHASE_RUN_SOURCING_PERCENT_INVALID");
   }
-  return { targetDate, cashLimitKrw, sourcingBudgetPercent };
+  if (body.draftMode !== undefined && body.draftMode !== "manual" && body.draftMode !== "automatic") throw new Error("PURCHASE_RUN_MODE_INVALID");
+  return { targetDate, cashLimitKrw, sourcingBudgetPercent, draftMode: body.draftMode === "manual" ? "manual" : "automatic" };
 }
 
 function draftBuilderUrl(
@@ -155,6 +159,20 @@ export async function advancePurchaseRunPreparation(
     return blocked("INVENTORY", 0, "기존 발주기록을 확인하지 못했습니다. 잠시 뒤 다시 시도하세요.");
   }
   const existing = sameDayPurchaseRun(ledger.drafts, input.targetDate);
+  if ((!existing && input.draftMode === "manual") || existing?.manualRun) {
+    const draftId = existing?.draftId ?? manualPurchaseDraftId(input.targetDate);
+    if (!existing) {
+      await claimPurchaseRunMode(input.targetDate, {
+        mode: "manual", draftId,
+        cycle: inferPurchaseRunCycleBasis({ targetDate: input.targetDate, drafts: ledger.drafts }),
+        cashLimitKrw: input.cashLimitKrw, sourcingBudgetPercent: input.sourcingBudgetPercent,
+        createdAt: new Date().toISOString(),
+      });
+    }
+    return { state: "READY", stage: "EXISTING_DRAFT", progress: 100,
+      message: existing ? "오늘 시작한 발주차시를 엽니다." : "수동 발주초안을 열었습니다.",
+      draftUrl: `/china-order-manager/drafts/${encodeURIComponent(draftId)}`, builderUrl: null, externalOrderExecuted: false };
+  }
   const previousPurchaseRunStartDate = latestPriorPurchaseRunStartDate(
     ledger.drafts,
     input.targetDate,

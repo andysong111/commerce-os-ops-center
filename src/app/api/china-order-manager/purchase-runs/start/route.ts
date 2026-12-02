@@ -74,7 +74,10 @@ export async function POST(request: Request) {
     const raw = error instanceof Error ? error.message : "PURCHASE_RUN_START_FAILED";
     const code = raw.split(":", 1)[0] || "PURCHASE_RUN_START_FAILED";
     const validationError = code === "PURCHASE_RUN_CASH_INVALID" ||
-      code === "PURCHASE_RUN_SOURCING_PERCENT_INVALID";
+      code === "PURCHASE_RUN_SOURCING_PERCENT_INVALID" || code === "PURCHASE_RUN_MODE_INVALID";
+    if (code === "PURCHASE_RUN_MODE_ALREADY_SELECTED") {
+      return Response.json({ ok: false, code, message: "오늘의 생성 방식이 확정됐습니다. 시작 창에서 해당 차시를 다시 여세요.", externalOrderExecuted: false }, { status: 409, headers: { "cache-control": "no-store" } });
+    }
     const identityConflict = code === "SALES_EVENT_IDENTITY_CONFLICT";
     const retryable = !validationError && transientSourceReadFailure(error, raw);
     const transientStage = transientStageResponse(purchaseRunPreparationErrorStage(error));

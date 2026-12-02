@@ -1,3 +1,4 @@
+import { claimPurchaseRunMode, loadManualPurchaseRun } from "@/lib/purchaseRunMode";
 import {
   storeValidatedMonthlyPurchaseDraft,
   type FastPurchaseInternalDraft,
@@ -63,6 +64,11 @@ export type InlinePurchaseCycleDraftRecalculationRequest = {
 export async function recalculatePurchaseCycleDraftInline(
   input: InlinePurchaseCycleDraftRecalculationRequest,
 ) {
+  const manualRun = await loadManualPurchaseRun(input.replaceDraftId);
+  if (manualRun) {
+    const { assertInternalChinaMonthlyPurchaseOpen } = await import("@/lib/internalChinaMonthlyPurchaseClose");
+    await assertInternalChinaMonthlyPurchaseOpen(manualRun.cycle.cycleStartDate.slice(0, 7));
+  }
   const stockBandUpdates = normalizePurchaseDraftStockBandUpdates(input.stockBandUpdates ?? []);
   const discontinuedBarcodes = normalizePurchaseDraftDiscontinuations(
     input.discontinuedBarcodes ?? [],
@@ -72,7 +78,7 @@ export async function recalculatePurchaseCycleDraftInline(
   try {
     const savedDraftEvidence = input.draftEvidenceLines
       ? await saveInternalChinaPurchaseDraft(input.replaceDraftId, {
-          lines: input.draftEvidenceLines,
+          lines: manualRun ? input.draftEvidenceLines.map(line => ({ ...line, quantity: undefined })) : input.draftEvidenceLines,
         })
       : await loadStoredInternalChinaPurchaseDraftForCost(input.replaceDraftId);
     const lineEvidence = savedDraftEvidence?.lines.map((line) => ({
@@ -117,6 +123,19 @@ export async function recalculatePurchaseCycleDraftInline(
           `PURCHASE_DRAFT_DIRECT_EDIT_BUNDLE_UNIT_INVALID:${row.barcode}:${unit}`,
         );
       }
+    }
+    if (manualRun) {
+      if (requestedExclusions.length) {
+        const { applyInternalChinaPurchaseDraftDirectEdit } = await import("@/lib/internalChinaPurchaseDraftDirectEdit");
+        await applyInternalChinaPurchaseDraftDirectEdit(input.replaceDraftId, {
+          requestId: crypto.randomUUID(), additions: [], quantityChanges: [], excludedBarcodes: requestedExclusions,
+        });
+      }
+      return {
+        draft: { draftId: input.replaceDraftId }, previousDraftId: input.replaceDraftId, supersededLineCount: 0,
+        removedCount: requestedExclusions.length, addedCount: 0, changedCount: 0, manualSelection: true,
+        manualFallbackUsed: false, savedStockBandCount, savedDiscontinuationCount, externalOrderExecuted: false,
+      };
     }
     const persistedAdjustments = await loadPurchaseDraftOperatorAdjustments(
       input.replaceDraftId,
@@ -278,6 +297,7 @@ export async function createPurchaseCyclePreflightDraft(
   if (behavior.startNewRun === true && !request.replaceDraftId) {
     throw new Error("PURCHASE_RUN_REPLACEMENT_REQUIRED");
   }
+  if (request.replaceDraftId && await loadManualPurchaseRun(request.replaceDraftId)) throw new Error("PURCHASE_RUN_MODE_ALREADY_SELECTED");
   const options = purchaseCycleDraftPreflightOptions(request);
   const loadCurrentPlan = async () => {
     let currentReport = await loadPurchaseCyclePreflight(options);
@@ -318,6 +338,7 @@ export async function createPurchaseCyclePreflightDraft(
     preserveExistingSourcingOnly ? null : sourcingPlan,
     { preserveExistingSourcingOnly },
   );
+  if (!request.replaceDraftId || behavior.startNewRun) await claimPurchaseRunMode(request.targetDate, null);
   let sourcing: SourcingBudgetConfirmationResult | {
     ok: false;
     status: "FAILED";
