@@ -9,10 +9,10 @@ function text(value: unknown) {
   return String(value ?? "").trim();
 }
 
-const BRIDGE_PROBE = "commerce-os-shopling-market-auto-probe-v0330";
-const BRIDGE_PROBE_ACK = "commerce-os-shopling-market-auto-probe-ack-v0330";
-const BRIDGE_HANDOFF = "commerce-os-shopling-market-auto-handoff-v0330";
-const BRIDGE_HANDOFF_ACK = "commerce-os-shopling-market-auto-handoff-ack-v0330";
+const BRIDGE_PROBE = "commerce-os-shopling-market-auto-probe-v0351";
+const BRIDGE_PROBE_ACK = "commerce-os-shopling-market-auto-probe-ack-v0351";
+const BRIDGE_HANDOFF = "commerce-os-shopling-market-auto-handoff-v0351";
+const BRIDGE_HANDOFF_ACK = "commerce-os-shopling-market-auto-handoff-ack-v0351";
 export function createHandoffToken() {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
   let binary = "";
@@ -50,7 +50,7 @@ export async function probeExtension() {
   const pending = waitForBridgeAck(BRIDGE_PROBE_ACK, requestId, 1_800);
   window.postMessage({ type: BRIDGE_PROBE, requestId }, window.location.origin);
   const ack = await pending;
-  return ack?.ok === true && text(ack.version) === "0.3.30";
+  return ack?.ok === true && text(ack.version) === "0.3.51";
 }
 
 export async function handoffToExtension(
@@ -64,5 +64,5 @@ export async function handoffToExtension(
     window.location.origin,
   );
   const ack = await pending;
-  return ack?.ok === true;
+  return ack?.ok === true && text(ack.version) === "0.3.51";
 }

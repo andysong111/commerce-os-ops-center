@@ -1,0 +1,40 @@
+name: Shopling Market One Click v0.3.51
+on:
+  pull_request:
+    paths:
+      - 'src/lib/shoplingMarketSerialV0351.ts'
+      - 'src/lib/seoMarketBrowserBridge.ts'
+      - 'src/app/api/shopling-market-group-canary/**/download/route.ts'
+      - 'src/app/seo-bulk-cloud/SeoBulkShoplingOneClickControl.tsx'
+      - 'public/shopling-market-sender-v0337/**'
+      - 'tests/shoplingMarketSerialV0351.test.mjs'
+      - '.github/workflows/shopling-market-oneclick-v0351.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  serial-a18-recovery:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.13.0
+          cache: npm
+      - run: npm ci
+      - name: Verify the generated installer, same-popup recovery, and SEO keyword delivery
+        run: >-
+          npx --yes tsx --test
+          tests/shoplingMarketSerialV0351.test.mjs
+          tests/shoplingMarketSingleCoordinatorV0349.test.mjs
+          tests/shoplingMarketStaleQueueRecoveryV0348.test.mjs
+          tests/shoplingMarketA19LoginLoopV0347.test.mjs
+          tests/shoplingMarketA19KeywordAuditV0346.test.mjs
+          tests/shoplingMarketAdminHostV0345.test.mjs
+          tests/shoplingMarketBridgeManifestV0344.test.mjs
+          tests/seoRequiredKeywords.test.mjs
+          tests/productLaunchShoplingMallSeo.test.mjs
+      - run: npm run typecheck
+      - run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'

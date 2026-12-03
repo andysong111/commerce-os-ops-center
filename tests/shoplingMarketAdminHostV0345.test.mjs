@@ -94,7 +94,7 @@ test("fails closed if the proven host or agent anchors drift", () => {
 
 test("one-click UI keeps the KT-compatible package in the latest safe queue recovery", async () => {
   const source = await readFile(oneClick, "utf8");
-  assert.match(source, /v0350\/download/);
-  assert.match(source, /최신 확장 v0\.3\.50 다운로드/);
-  assert.match(source, /Shopling Market Sender v0\.3\.50/);
+  assert.match(source, /v0351\/download/);
+  assert.match(source, /최신 확장 v0\.3\.51 다운로드/);
+  assert.match(source, /Shopling Market Sender v0\.3\.51/);
 });
