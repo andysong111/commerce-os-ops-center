@@ -28,7 +28,7 @@ export type ShoplingStockSyncOutcome =
 
 export type InventoryStockoutResetEvent = {
   baselineQuantity?: number;
-  openingReceiptId?: string;
+  openingReceiptEventKey?: string;
   eventId: string;
   barcode: string;
   productKind: ShoplingStockProductKind;
@@ -53,7 +53,7 @@ export type ShoplingStockSyncEvent = {
 export type ExactInventoryAfterReset = {
   baselineType?: "STOCKTAKE";
   baselineQuantity?: number;
-  openingReceiptId?: string;
+  openingReceiptEventKey?: string;
   barcode: string;
   productName: string;
   optionName: string | null;
@@ -105,7 +105,7 @@ type StoredOperationRow = {
 };
 
 type ReceiptPoint = {
-  receiptId?: string;
+  sourceEventId?: string;
   barcode: string;
   occurredAt: string;
   delta: number;
@@ -236,7 +236,7 @@ function receiptPointsFromRows(rows: StoredOperationRow[]) {
       ordered: number;
       received: number | null;
       physicalReceipt: boolean;
-      receiptId: string;
+      sourceEventId: string;
     }>
   >();
   for (const row of rows) {
@@ -262,7 +262,7 @@ function receiptPointsFromRows(rows: StoredOperationRow[]) {
       requested: quantity(source.requestedQuantity),
       ordered: quantity(source.orderedQuantity),
       received,
-      receiptId: text(object(row.result_snapshot).receiptId),
+      sourceEventId: text(row.source_event_id),
       physicalReceipt: /^[a-f0-9]{64}$/.test(text(object(row.result_snapshot).pricingVoucherHash)) &&
         received !== null && received > 0 && Number(object(row.result_snapshot).receivedNow) === received,
     });
@@ -289,7 +289,7 @@ function receiptPointsFromRows(rows: StoredOperationRow[]) {
           barcode: value.barcode,
           occurredAt: value.occurredAt,
           delta,
-          ...(value.receiptId ? { receiptId: value.receiptId } : {}),
+          ...(value.sourceEventId ? { sourceEventId: value.sourceEventId } : {}),
           sourceLineId,
         });
       }
@@ -416,9 +416,9 @@ export async function loadInventoryStockControlReport(
     const record = snapshot(row);
     if (record.observationSource !== "RECEIPT") continue;
     const event = resetEventFrom(row), count = record.baselineQuantity;
-    if (!event || typeof count !== "number" || !Number.isSafeInteger(count) || count <= 0 || event.eventId !== "receipt-stock:" + record.receiptId + ":" + event.barcode) {
+    if (!event || typeof count !== "number" || !Number.isSafeInteger(count) || count <= 0 || !text(record.receiptEventKey) || event.eventId !== "receipt-stock:" + record.receiptId + ":" + event.barcode) {
       blockers.push("RECEIPT_STOCK_BASELINE_INVALID");
-    } else stocktakeEvents.push({ ...event, baselineQuantity: count, openingReceiptId: String(record.receiptId) });
+    } else stocktakeEvents.push({ ...event, baselineQuantity: count, openingReceiptEventKey: text(record.receiptEventKey) });
   }
   const supplementalResetEvents = (options.supplementalResetEvents ?? [])
     .map((event) =>
@@ -465,7 +465,7 @@ export async function loadInventoryStockControlReport(
     const receipts = receiptPoints.filter(
       (point) =>
         point.barcode === reset.barcode && point.occurredAt >= reset.occurredAt &&
-        (!reset.openingReceiptId || point.receiptId !== reset.openingReceiptId),
+        (!reset.openingReceiptEventKey || point.sourceEventId !== reset.openingReceiptEventKey),
     );
     const sold = salesEvents.filter(
       (event) =>
@@ -546,7 +546,7 @@ export async function loadInventoryStockControlReport(
       productKind: reset.productKind,
       resetAt: reset.occurredAt,
       resetEventId: reset.eventId,
-      ...(reset.openingReceiptId ? { baselineType: "STOCKTAKE" as const, baselineQuantity: reset.baselineQuantity, openingReceiptId: reset.openingReceiptId } : {}),
+      ...(reset.openingReceiptEventKey ? { baselineType: "STOCKTAKE" as const, baselineQuantity: reset.baselineQuantity, openingReceiptEventKey: reset.openingReceiptEventKey } : {}),
       receivedSinceReset: receipts.reduce(
         (total, point) => total + point.delta,
         0,

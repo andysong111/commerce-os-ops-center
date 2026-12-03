@@ -558,7 +558,7 @@ export async function overlayInventoryStockControlReportWithTail(
     const receipts = receiptPoints.filter(
       (point) =>
         point.barcode === row.barcode && point.occurredAt >= row.resetAt &&
-        (!row.openingReceiptId || point.receiptId !== row.openingReceiptId),
+        (!row.openingReceiptEventKey || point.sourceEventId !== row.openingReceiptEventKey),
     );
     const sales = (tail?.events ?? []).filter(
       (event) =>

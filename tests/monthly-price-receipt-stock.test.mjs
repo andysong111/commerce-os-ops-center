@@ -42,8 +42,8 @@ test("later receipts carry the prior unrounded average for only the remaining un
 });
 test("the stock report counts its opening receipt once, subtracts subsequent sales and adds the next delivery", async () => {
   const at="2026-12-03T00:00:00.000Z", later="2026-12-04T00:00:00.000Z";
-  const take={eventId:"receipt-stock:first:"+barcode, receiptId:"first",barcode,modelNo,occurredAt:at,baselineQuantity:100,observationSource:"RECEIPT",productKind:"SINGLE"};
-  const receipt=(id,time,qty)=>({started_at:time,input_snapshot:{barcode,sourceSystem:"test",sourceLineId:id,occurredAt:time,status:"RECEIVED",orderedQuantity:qty,receivedQuantity:qty},result_snapshot:{receiptId:id,receivedNow:qty}});
+  const take={eventId:"receipt-stock:first:"+barcode, receiptId:"first",receiptEventKey:"key:first",barcode,modelNo,occurredAt:at,baselineQuantity:100,observationSource:"RECEIPT",productKind:"SINGLE"};
+  const receipt=(id,time,qty)=>({source_event_id:"key:"+id,started_at:time,input_snapshot:{barcode,sourceSystem:"test",sourceLineId:id,occurredAt:time,status:"RECEIVED",orderedQuantity:qty,receivedQuantity:qty},result_snapshot:{pricingVoucherHash:null,receivedNow:String(qty)}});
   const data={INVENTORY_STOCKTAKE_BASELINE_EVENT:[{input_snapshot:take}],CHINA_ORDER_COMMITMENT_EVENT:[receipt("first",at,100),receipt("second",later,50)]};
   const db={from(){let op;return {select(){return this},eq(k,v){if(k==="operation_type")op=v;return this},order(){return this},limit:async()=>({data:data[op]??[]})}}};
   const service=load("src/lib/inventoryStockControl.ts",{
@@ -74,10 +74,11 @@ test("receipt transaction prepares a single predecessor claim and exact opening 
     "./inventoryStockSalesTailCoverage":{readSalesBeforeReceipt:async targets=>new Map(targets.map(row=>[row.barcode,2]))},
     "./receiptStockCost":{receiptStockOpening}
   });
-  const op=(id,day)=>({actor_type:"OPS_OPERATOR",input_snapshot:{},result_snapshot:{barcode,receivedNow:100,cumulativeReceived:100,draftId:id,
+  const op=(id,day)=>({source_event_id:"key:"+id,actor_type:"OPS_OPERATOR",input_snapshot:{},result_snapshot:{barcode,receivedNow:100,cumulativeReceived:100,draftId:id,
     receiptCost:{barcode,modelNumber:modelNo,optionName:"단품 그레이",receiptId:id,receivedAt:`2026-12-${day}T00:00:00.000Z`,quantity:100,unitCostKrw:20000}}});
   const row=op("a","05"), [claim,opening]=await service.prepareReceiptStock([row]);
   assert.equal(opening.input_snapshot.baselineQuantity,100);
+  assert.equal(opening.input_snapshot.receiptEventKey,row.source_event_id);
   assert.equal(row.result_snapshot.receiptCost.unitCostKrw,20000);
   assert.equal(row.result_snapshot.stockBasis.openingQuantity,0);
   const [contender]=await service.prepareReceiptStock([op("b","06")]);

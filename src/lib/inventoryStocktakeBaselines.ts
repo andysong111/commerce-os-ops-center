@@ -336,7 +336,7 @@ export async function overlayInventoryStockControlReportWithStocktakeBaselines(
       productKind: baseline.productKind,
       resetAt: baseline.occurredAt,
       resetEventId: baseline.eventId,
-      ...(evidenceCurrent?.openingReceiptId ? { openingReceiptId: evidenceCurrent.openingReceiptId } : {}),
+      ...(evidenceCurrent?.openingReceiptEventKey ? { openingReceiptEventKey: evidenceCurrent.openingReceiptEventKey } : {}),
       receivedSinceReset: receivedSinceBaseline,
       soldSinceReset: soldSinceBaseline,
       exactInventoryQuantity,

@@ -105,10 +105,14 @@ export async function prepareReceiptStock(operations: Operation[]) {
     additional.push({ ...common, operation_type: operation, source_event_id: "receipt-cost-after:" + barcode + ":" + (head?.receiptId ?? "opening"),
       input_snapshot: { receiptId: cost.receiptId, salesObservedBefore: since, soldBeforeReceipt }, result_snapshot: basis });
     if (opening.startBaseline) {
+      const baselineQuantity = opening.openingQuantity + cost.quantity;
+      if (!Number.isSafeInteger(baselineQuantity) || baselineQuantity <= 0 || baselineQuantity > 1_000_000 || !op.source_event_id) {
+        throw new Error("입고 기준 수량과 원본 전표를 확인해 주세요.");
+      }
       const eventId = "receipt-stock:" + cost.receiptId + ":" + barcode;
       const baseline = { barcode, eventId, occurredAt: cost.receivedAt, observationSource: "RECEIPT",
         modelNo: cost.modelNumber, productKind: exact?.productKind ?? (!cost.optionName || cost.optionName === "단품" ? "SINGLE" : "OPTION"),
-        baselineQuantity: opening.openingQuantity + cost.quantity, receiptId: cost.receiptId, note: "실입고 수량 기준점" };
+        baselineQuantity, receiptId: cost.receiptId, receiptEventKey: op.source_event_id, note: "실입고 수량 기준점" };
       additional.push({ ...common, operation_type: "INVENTORY_STOCKTAKE_BASELINE_EVENT", source_event_id: eventId,
         input_snapshot: baseline, result_snapshot: { snapshot: baseline } });
     }
