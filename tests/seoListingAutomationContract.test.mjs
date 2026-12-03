@@ -36,7 +36,7 @@ test("SEO cloud adds the one-click portfolio panel without removing recovery con
   );
   assert.match(
     oneClick,
-    /버튼을 다시 누르지 않아도 자동 재개됩니다/,
+    /기존 작업을 불러옵니다\. 처음에는 확장프로그램에서 1개 시험 전송을 시작하세요/,
   );
   assert.match(oneClick, /SEO 배달준비 재고를 먼저 채우고/);
   assert.match(oneClick, /재고 동기화가 끝난 뒤 하루 1회/);

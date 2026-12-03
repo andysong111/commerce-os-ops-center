@@ -141,22 +141,23 @@ try {
   await page.addInitScript(() => {
     window.addEventListener("message", (event) => {
       const { type, requestId, token } = event.data || {};
-      if (type === "commerce-os-shopling-market-auto-probe-v0330")
+      if (type === "commerce-os-shopling-market-auto-probe-v0351")
         window.postMessage(
           {
-            type: "commerce-os-shopling-market-auto-probe-ack-v0330",
+            type: "commerce-os-shopling-market-auto-probe-ack-v0351",
             requestId,
-            version: "0.3.30",
+            version: "0.3.51",
             ok: true,
           },
           location.origin,
         );
-      if (type === "commerce-os-shopling-market-auto-handoff-v0330") {
+      if (type === "commerce-os-shopling-market-auto-handoff-v0351") {
         window.originalHandoff(token);
         window.postMessage(
           {
-            type: "commerce-os-shopling-market-auto-handoff-ack-v0330",
+            type: "commerce-os-shopling-market-auto-handoff-ack-v0351",
             requestId,
+            version: "0.3.51",
             ok: true,
           },
           location.origin,

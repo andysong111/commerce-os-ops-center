@@ -13,7 +13,7 @@ const AUTO_API = "/api/shopling-market-auto-orchestration";
 const LIFECYCLE_API = "/api/seo-listing-lifecycle";
 const PENDING_STORAGE_KEY = "commerceOs.shoplingMarketAutoHandoff.v0330";
 const LATEST_EXTENSION_DOWNLOAD =
-  "/api/shopling-market-group-canary/v0350/download";
+  "/api/shopling-market-group-canary/v0351/download";
 const POLL_MS = 4_000;
 const HANDOFF_RECOVERY_MS = 15_000;
 
@@ -192,7 +192,7 @@ export default function SeoBulkShoplingOneClickControl() {
     }
     setMessage("");
     setError(
-      "최신 Shopling Market Sender v0.3.50 연결이 필요합니다. 설치 후 Commerce OS와 Shopling 관리자 탭을 새로고침하세요.",
+      "Shopling Market Sender v0.3.51 설치 후 Commerce OS를 새로고침하고 로그인된 Shopling 관리자 탭을 열어 주세요.",
     );
   }, []);
 
@@ -576,7 +576,7 @@ export default function SeoBulkShoplingOneClickControl() {
           `기존 원클릭 작업 ${orchestrationId.slice(0, 8)}이 이미 같은 상품을 처리 중입니다. 새 중복 작업은 만들지 않았습니다${continuationMessage}.`,
         );
         setError(
-          "최신 Shopling Market Sender v0.3.50와 로그인된 Shopling 관리자 탭을 연결하면 기존 작업부터 자동 재개됩니다.",
+          "Shopling Market Sender v0.3.51과 로그인된 Shopling 관리자 탭을 연결하면 기존 작업을 불러옵니다. 처음에는 확장프로그램에서 1개 시험 전송을 시작하세요.",
         );
         await load();
         return true;
@@ -719,7 +719,7 @@ export default function SeoBulkShoplingOneClickControl() {
           `${Number(body.acceptedCount || targets.length)}개 상품의 Shopling 작업을 서버에 등록했습니다. 브라우저 에이전트가 연결되는 즉시 같은 작업을 자동 인계해 마켓전송까지 이어갑니다.`,
         );
         setError(
-          "최신 Shopling Market Sender v0.3.50와 로그인된 Shopling 관리자 탭이 필요합니다. 연결 후에는 버튼을 다시 누르지 않아도 자동 재개됩니다.",
+          "Shopling Market Sender v0.3.51과 로그인된 Shopling 관리자 탭을 연결하면 기존 작업을 불러옵니다. 처음에는 확장프로그램에서 1개 시험 전송을 시작하세요.",
         );
         await load();
         return;
@@ -917,7 +917,7 @@ export default function SeoBulkShoplingOneClickControl() {
                 href={LATEST_EXTENSION_DOWNLOAD}
                 className="rounded-lg border border-emerald-300 bg-white px-3 py-2 text-emerald-800"
               >
-                최신 확장 v0.3.50 다운로드
+                최신 확장 v0.3.51 다운로드
               </a>
               <button
                 type="button"
