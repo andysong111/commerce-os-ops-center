@@ -1,3 +1,4 @@
+import { prepareReceiptStock, pendingReceiptReconciliations } from "./receiptStockStore";
 import { claimInboundReceiptMode } from "@/lib/inboundReceiptMode";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -357,12 +358,14 @@ export async function recordInternalChinaReceipt(input: InternalChinaReceiptInpu
     });
   }
   if (receiptCosts.length !== operations.length) throw new Error("CHINA_RECEIPT_COST_CAPTURE_INCOMPLETE");
-  const storedOperations = [...reconciliationOperations, ...operations];
+  const stockOperations = await prepareReceiptStock(operations);
+  const pendingReconciliations = await pendingReceiptReconciliations(reconciliationOperations);
+  const storedOperations = [...operations, ...pendingReconciliations, ...stockOperations];
   await claimInboundReceiptMode(draftId, "PURCHASE_PAYMENT");
   const { baseUrl, secret } = supabaseConnection();
   const response = await fetch(`${baseUrl}/rest/v1/commerce_operation_runs?on_conflict=source_event_id&select=source_event_id`, {
     method: "POST",
-    headers: { ...createSupabaseAdminHeaders(secret), Prefer: "resolution=ignore-duplicates,return=representation" },
+    headers: { ...createSupabaseAdminHeaders(secret), Prefer: "return=representation" },
     body: JSON.stringify(storedOperations), cache: "no-store",
   });
   const responseBody = await response.text();

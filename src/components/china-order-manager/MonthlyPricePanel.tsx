@@ -770,7 +770,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
         const protectedCost = candidate?.protectedCostKrw ?? 0;
         const basis = changed
           ? item.plan?.pricingBasis === "RECEIVED_COST"
-            ? `입고원가 ${money(candidate?.currentCostKrw ?? 0)} · ${item.plan.productGroup} · ${option.targetFinalSellPrice < option.beforeFinalSellPrice ? "인하" : "인상"}`
+            ? `판매 기준원가 ${money(candidate?.currentCostKrw ?? 0)} · ${item.plan.productGroup} · ${option.targetFinalSellPrice < option.beforeFinalSellPrice ? "인하" : "인상"}`
             : `보호원가 ${money(protectedCost)} · ${item.plan?.productGroup ?? item.candidate.productGroup} 기준`
           : option.policyTargetSellPrice < option.beforeFinalSellPrice
             ? `현재가 보호 · 기준가 ${money(option.policyTargetSellPrice)}`
@@ -812,7 +812,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
   const blockedBCodeCount = bCodeRows.filter((row) => row.tone === "blocked").length;
   return <section id="monthly-price" className="rounded-xl border border-cyan-700 bg-slate-900 p-3" data-testid="monthly-price-panel">
     <div className="flex items-center gap-2"><span className="flex h-6 w-6 items-center justify-center rounded-full bg-cyan-400 text-xs font-black text-slate-950">6</span><h3 className="font-black text-white">입고 후 가격조정{children && " · 판매중 전송 · SEO 대량등록"}</h3></div>
-    <p className="mt-2 text-xs leading-5 text-slate-300">{month} {draftId ? "선택 차시의 입고상품" : "입고상품"}만 처리합니다. {draftId && (!snapshot.run || snapshot.items.some(i => i.candidate.pricingBasis === "RECEIVED_COST")) ? "판매중 전송 후 확정 입고원가의 2배에 판매 단위와 마켓별 가격 정책을 적용합니다. 기존가보다 높으면 인상하고 낮으면 인하합니다." : "기존 차시의 저장된 가격 정책으로 계산합니다."}</p>
+    <p className="mt-2 text-xs leading-5 text-slate-300">{month} {draftId ? "선택 차시의 입고상품" : "입고상품"}만 처리합니다. {draftId && (!snapshot.run || snapshot.items.some(i => i.candidate.pricingBasis === "RECEIVED_COST")) ? "판매중 전송 후 판매 기준원가의 2배에 판매 단위와 마켓별 가격 정책을 적용합니다. 기존가보다 높으면 인상하고 낮으면 인하합니다." : "기존 차시의 저장된 가격 정책으로 계산합니다."}</p>
     <FixedSellingCostPanel onSaved={() => refreshRun(snapshot.run?.id)} />
     {draftId && receiptRows && <div className="mt-3 text-xs">
       <details><summary className="cursor-pointer">실입고 B코드별 진행 내역 · 판매중 접수 {receiptRows.filter(row => row.state === "ACCEPTED").length}/{coverage.length}개 · 판매중·가격 완료 {coverage.filter(row => row.complete).length}/{coverage.length}개</summary>

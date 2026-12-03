@@ -209,7 +209,9 @@ test("receipt engine never receives more than the current open quantity", () => 
   assert.ok(engine.includes("cancelledQuantity: effectiveOrder.ledgerCancelledQuantity"));
   assert.ok(engine.includes("orderEvidence.cancelledReservationBarcodes"));
   assert.ok(engine.includes("actualOrderEvidenceReconciled: true"));
-  assert.ok(engine.includes("const storedOperations = [...reconciliationOperations, ...operations]"));
+  assert.ok(engine.includes("await pendingReceiptReconciliations(reconciliationOperations)"));
+  assert.ok(engine.includes("const storedOperations = [...operations, ...pendingReconciliations, ...stockOperations]"));
+  assert.ok(engine.includes("body: JSON.stringify(storedOperations)"));
 });
 test("receipt engine writes ledger status and product purchase cost without the 1.45 forwarder estimate", () => {
   assert.ok(engine.includes('status: finished ? "RECEIVED" : "PARTIALLY_RECEIVED"'));

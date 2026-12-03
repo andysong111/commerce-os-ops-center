@@ -149,22 +149,20 @@ function syncFrom(row: StoredOperationRow): SyncEvent | null {
 async function readRows(operationType: string) {
   const admin = await createSupabaseAdminClient();
   if (!admin) throw new Error("SUPABASE_ADMIN_NOT_CONFIGURED");
-  const result = await admin
-    .from("commerce_operation_runs")
-    .select("source_event_id,input_snapshot,result_snapshot,started_at,status")
-    .eq("operation_type", operationType)
-    .eq("status", "SUCCEEDED")
-    .order("started_at", { ascending: true })
-    .limit(READ_LIMIT);
-  if (result.error || !Array.isArray(result.data)) {
-    throw new Error(
-      `INVENTORY_STOCKTAKE_READ_FAILED:${operationType}:${result.error?.message ?? "NON_ARRAY_DATA"}`,
-    );
+  const rows: StoredOperationRow[] = [];
+  const pageSize = 500;
+  for (let offset = 0; offset < READ_LIMIT; offset += pageSize) {
+    const query = admin.from("commerce_operation_runs")
+      .select("source_event_id,input_snapshot,result_snapshot,started_at,status")
+      .eq("operation_type", operationType).eq("status", "SUCCEEDED").order("source_event_id");
+    const result = offset === 0 ? await query.limit(pageSize) : await query.range(offset, offset + pageSize - 1);
+    if (result.error || !Array.isArray(result.data)) {
+      throw new Error(`INVENTORY_STOCKTAKE_READ_FAILED:${operationType}:${result.error?.message ?? "NON_ARRAY_DATA"}`);
+    }
+    rows.push(...result.data as StoredOperationRow[]);
+    if (result.data.length < pageSize) return rows;
   }
-  if (result.data.length >= READ_LIMIT) {
-    throw new Error(`INVENTORY_STOCKTAKE_TRUNCATED:${operationType}`);
-  }
-  return result.data as StoredOperationRow[];
+  throw new Error(`INVENTORY_STOCKTAKE_TRUNCATED:${operationType}`);
 }
 
 export async function loadLatestInventoryStocktakeBaselines() {
@@ -338,6 +336,7 @@ export async function overlayInventoryStockControlReportWithStocktakeBaselines(
       productKind: baseline.productKind,
       resetAt: baseline.occurredAt,
       resetEventId: baseline.eventId,
+      ...(evidenceCurrent?.openingReceiptEventKey ? { openingReceiptEventKey: evidenceCurrent.openingReceiptEventKey } : {}),
       receivedSinceReset: receivedSinceBaseline,
       soldSinceReset: soldSinceBaseline,
       exactInventoryQuantity,
@@ -348,6 +347,7 @@ export async function overlayInventoryStockControlReportWithStocktakeBaselines(
       desiredStatus: desired,
       desiredSince: baseline.occurredAt,
       salesCoverageReady,
+      salesObservedBefore: evidenceCurrent?.salesObservedBefore,
       receiptEvidenceCount: evidenceCurrent?.receiptEvidenceCount ?? 0,
       salesEvidenceCount: evidenceCurrent?.salesEvidenceCount ?? 0,
       latestSyncOutcome: latestSync?.outcome ?? null,

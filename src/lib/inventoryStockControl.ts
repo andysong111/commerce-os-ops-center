@@ -27,6 +27,8 @@ export type ShoplingStockSyncOutcome =
   | "UNCERTAIN";
 
 export type InventoryStockoutResetEvent = {
+  baselineQuantity?: number;
+  openingReceiptEventKey?: string;
   eventId: string;
   barcode: string;
   productKind: ShoplingStockProductKind;
@@ -49,6 +51,9 @@ export type ShoplingStockSyncEvent = {
 };
 
 export type ExactInventoryAfterReset = {
+  baselineType?: "STOCKTAKE";
+  baselineQuantity?: number;
+  openingReceiptEventKey?: string;
   barcode: string;
   productName: string;
   optionName: string | null;
@@ -64,6 +69,7 @@ export type ExactInventoryAfterReset = {
   desiredStatus: ShoplingStockDesiredStatus;
   desiredSince: string;
   salesCoverageReady: boolean;
+  salesObservedBefore?: string;
   receiptEvidenceCount: number;
   salesEvidenceCount: number;
   latestSyncOutcome: ShoplingStockSyncOutcome | null;
@@ -99,6 +105,7 @@ type StoredOperationRow = {
 };
 
 type ReceiptPoint = {
+  sourceEventId?: string;
   barcode: string;
   occurredAt: string;
   delta: number;
@@ -229,6 +236,7 @@ function receiptPointsFromRows(rows: StoredOperationRow[]) {
       ordered: number;
       received: number | null;
       physicalReceipt: boolean;
+      sourceEventId: string;
     }>
   >();
   for (const row of rows) {
@@ -254,6 +262,7 @@ function receiptPointsFromRows(rows: StoredOperationRow[]) {
       requested: quantity(source.requestedQuantity),
       ordered: quantity(source.orderedQuantity),
       received,
+      sourceEventId: text(row.source_event_id),
       physicalReceipt: /^[a-f0-9]{64}$/.test(text(object(row.result_snapshot).pricingVoucherHash)) &&
         received !== null && received > 0 && Number(object(row.result_snapshot).receivedNow) === received,
     });
@@ -280,6 +289,7 @@ function receiptPointsFromRows(rows: StoredOperationRow[]) {
           barcode: value.barcode,
           occurredAt: value.occurredAt,
           delta,
+          ...(value.sourceEventId ? { sourceEventId: value.sourceEventId } : {}),
           sourceLineId,
         });
       }
@@ -293,10 +303,11 @@ function recent30ZeroDays(
   resetAt: string,
   timeline: StockTimelinePoint[],
   nowIso: string,
+  openingQuantity = 0,
 ) {
   const nowMs = Date.parse(nowIso);
   const windowStartMs = nowMs - 30 * DAY_MS;
-  let quantityOnHand = 0;
+  let quantityOnHand = openingQuantity;
   let cursorMs = Date.parse(resetAt);
   let zeroMs = 0;
   for (const point of timeline) {
@@ -320,9 +331,10 @@ function recent30ZeroDays(
 function stateTransition(
   resetAt: string,
   timeline: StockTimelinePoint[],
+  openingQuantity = 0,
 ) {
-  let quantityOnHand = 0;
-  let desired: ShoplingStockDesiredStatus = "SOLD_OUT";
+  let quantityOnHand = openingQuantity;
+  let desired: ShoplingStockDesiredStatus = openingQuantity > 0 ? "ON_SALE" : "SOLD_OUT";
   let desiredSince = resetAt;
   for (const point of timeline) {
     quantityOnHand = Math.max(0, quantityOnHand + point.delta);
@@ -368,7 +380,7 @@ export async function loadInventoryStockControlReport(
 ): Promise<InventoryStockControlReport> {
   const generatedAt = new Date().toISOString();
   const blockers: string[] = [];
-  const [resetRows, syncRows, receiptRows, sales, planning] = await Promise.all([
+  const [resetRows, syncRows, receiptRows, sales, planning, stocktakeRows] = await Promise.all([
     readRows(INVENTORY_STOCKOUT_RESET_OPERATION_TYPE).catch((error) => {
       blockers.push(error instanceof Error ? error.message : String(error));
       return [] as StoredOperationRow[];
@@ -393,8 +405,21 @@ export async function loadInventoryStockControlReport(
       blockers.push(error instanceof Error ? error.message : String(error));
       return null;
     }),
+    readRows("INVENTORY_STOCKTAKE_BASELINE_EVENT").catch(error => {
+      blockers.push(String(error));
+      return [] as StoredOperationRow[];
+    }),
   ]);
 
+  const stocktakeEvents: InventoryStockoutResetEvent[] = [];
+  for (const row of stocktakeRows) {
+    const record = snapshot(row);
+    if (record.observationSource !== "RECEIPT") continue;
+    const event = resetEventFrom(row), count = record.baselineQuantity;
+    if (!event || typeof count !== "number" || !Number.isSafeInteger(count) || count <= 0 || !text(record.receiptEventKey) || event.eventId !== "receipt-stock:" + record.receiptId + ":" + event.barcode) {
+      blockers.push("RECEIPT_STOCK_BASELINE_INVALID");
+    } else stocktakeEvents.push({ ...event, baselineQuantity: count, openingReceiptEventKey: text(record.receiptEventKey) });
+  }
   const supplementalResetEvents = (options.supplementalResetEvents ?? [])
     .map((event) =>
       resetEventFrom({
@@ -414,7 +439,7 @@ export async function loadInventoryStockControlReport(
   );
   // Supplemental evidence is evaluated first. A local OPS reset at the same or
   // later timestamp is processed after it and therefore always remains authoritative.
-  const resetEvents = [...supplementalResetEvents, ...localResetEvents];
+  const resetEvents = [...stocktakeEvents, ...supplementalResetEvents, ...localResetEvents];
   const syncEvents = syncRows
     .map(syncEventFrom)
     .filter((event): event is ShoplingStockSyncEvent => Boolean(event));
@@ -439,7 +464,8 @@ export async function loadInventoryStockControlReport(
     const profile = planningByBarcode.get(reset.barcode);
     const receipts = receiptPoints.filter(
       (point) =>
-        point.barcode === reset.barcode && point.occurredAt >= reset.occurredAt,
+        point.barcode === reset.barcode && point.occurredAt >= reset.occurredAt &&
+        (!reset.openingReceiptEventKey || point.sourceEventId !== reset.openingReceiptEventKey),
     );
     const sold = salesEvents.filter(
       (event) =>
@@ -464,7 +490,7 @@ export async function loadInventoryStockControlReport(
       (left, right) =>
         left.occurredAt.localeCompare(right.occurredAt) || left.order - right.order,
     );
-    const transition = stateTransition(reset.occurredAt, timeline);
+    const transition = stateTransition(reset.occurredAt, timeline, reset.baselineQuantity);
     const coverageStartAt = sales?.coverageStartAt ?? null;
     const coverageEndAt = sales?.coverageEndAt ?? null;
     const salesCoverageReady = Boolean(
@@ -520,6 +546,7 @@ export async function loadInventoryStockControlReport(
       productKind: reset.productKind,
       resetAt: reset.occurredAt,
       resetEventId: reset.eventId,
+      ...(reset.openingReceiptEventKey ? { baselineType: "STOCKTAKE" as const, baselineQuantity: reset.baselineQuantity, openingReceiptEventKey: reset.openingReceiptEventKey } : {}),
       receivedSinceReset: receipts.reduce(
         (total, point) => total + point.delta,
         0,
@@ -532,11 +559,12 @@ export async function loadInventoryStockControlReport(
       recent30StockoutDays: recent30ZeroDays(
         reset.occurredAt,
         timeline,
-        generatedAt,
+        generatedAt, reset.baselineQuantity,
       ),
       desiredStatus: transition.desired,
       desiredSince: transition.desiredSince,
       salesCoverageReady,
+      ...(salesCoverageReady && coverageEndAt ? { salesObservedBefore: new Date(Date.parse(coverageEndAt) + 1).toISOString() } : {}),
       receiptEvidenceCount: receipts.length,
       salesEvidenceCount: sold.length,
       latestSyncOutcome: latestSync?.outcome ?? null,

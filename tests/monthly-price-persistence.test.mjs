@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as stockCost from '../src/lib/receiptStockCost.ts';
 import * as core from '../src/lib/monthlyPriceCore.ts';
 import {loadModule} from './monthly-price-module.mjs';
 import {fixture,runId,itemId,candidate} from './monthly-price-fixtures.mjs';
@@ -9,6 +10,7 @@ function sourceHarness() {
   const groups={CHINA_ORDER_COMMITMENT_EVENT:f.receiptRows, INTERNAL_CHINA_FORWARDER_COST_CLOSE:[{result_snapshot:f.close}], INTERNAL_CHINA_PURCHASE_PREP:[{result_snapshot:{snapshot:f.draft}}], INTERNAL_CHINA_PURCHASE_QUANTITY_OVERRIDE:[]};
   const db={from(){let op; const q={select(){return q;},eq(k,v){if(k==='operation_type')op=v;return q;},order(){return q;},range(){return q;},then(yes,no){return Promise.resolve({data:groups[op],error:null}).then(yes,no);}};return q;}};
   const api=loadModule('../src/lib/monthlyPriceSource.ts',{
+    './receiptStockCost': stockCost,
     '@/lib/confirmedInboundPriceSource':{pricingVoucherCosts:async()=>{throw new Error('UNEXPECTED_VOUCHER_SOURCE');}},
     '@/lib/supabase/admin':{createSupabaseAdminClient:async()=>db},
     '@/lib/internalChinaDraftQuantityOverride':{applyInternalChinaActualPurchaseCosts:x=>x,applyInternalChinaQuantityOverrides:x=>x},
@@ -29,6 +31,39 @@ test('source revision changes immutable run key even when affected candidates ar
   await assert.rejects(h.api.assertMonthlyEvidenceUnchanged(a.evidenceVersion),/SOURCE_CHANGED/);
   await h.api.assertMonthlyEvidenceUnchanged(b.evidenceVersion);
 });
+test('sale pricing uses actual arrival order across purchase months and binds previous freight evidence',async()=>{
+  const {api,groups}=sourceHarness(), first=fixture();
+  const original=groups.CHINA_ORDER_COMMITMENT_EVENT[0];
+  const receivedAt='2026-10-01T09:00:00.000Z', modelNumber='AAA508';
+  const earlierArrival=JSON.parse(JSON.stringify(original)
+    .replaceAll(first.draft.draftId,'fast-purchase-draft:00000000000000000009')
+    .replaceAll(original.result_snapshot.receiptId,'00000000-0000-4000-8000-000000000009')
+    .replaceAll('2026-09','2026-10'));
+  const priorId=earlierArrival.result_snapshot.draftId;
+  const base=await api.loadMonthlyPriceSources('2026-09',first.draft.draftId);
+  function attach(row,at,qty,seed,parent) {
+    const r=row.result_snapshot;
+    Object.assign(r.receiptCost,{modelNumber,receivedAt:at});
+    r.cumulativeReceived=r.receivedNow;
+    r.stockBasis={version:1,receiptId:r.receiptId,draftId:r.draftId,cumulativeReceived:r.receivedNow,
+      barcode:r.barcode,modelNo:modelNumber,receivedAt:at,receivedQuantity:r.receivedNow,
+      openingQuantity:qty,openingUnitCostKrw:seed,previousReceiptId:parent,startBaseline:!parent};
+  }
+  attach(earlierArrival,receivedAt,10,5000,null);
+  attach(original,'2026-10-02T09:00:00.000Z',4,null,earlierArrival.result_snapshot.receiptId);
+  groups.CHINA_ORDER_COMMITMENT_EVENT.push(earlierArrival);
+  groups.INTERNAL_CHINA_PURCHASE_PREP.push({result_snapshot:{snapshot:{...first.draft,draftId:priorId,cycleMonth:'2026-10'}}});
+  const priorClose={...first.close,draftId:priorId,cycleMonth:'2026-10',closedAt:receivedAt};
+  groups.INTERNAL_CHINA_FORWARDER_COST_CLOSE.push({result_snapshot:priorClose});
+  const result=await api.loadMonthlyPriceSources('2026-09',first.draft.draftId);
+  const raw=base.costs[0].unitCostKrw;
+  assert.equal(result.costs[0].unitCostKrw,Math.round((4*((5000+raw)/2)+10*raw)/14));
+  assert.equal(result.candidates[0].options[0].currentCostKrw,result.costs[0].unitCostKrw);
+  await api.assertMonthlyEvidenceUnchanged(result.evidenceVersion,result);
+  priorClose.actualCostKrw++;
+  await assert.rejects(api.assertMonthlyEvidenceUnchanged(result.evidenceVersion,result),/SOURCE_CHANGED/);
+});
+
 test('malformed operation response cannot masquerade as empty confirmed receipt history',async()=>{
   const h=sourceHarness();h.groups.INTERNAL_CHINA_PURCHASE_PREP={};
   await assert.rejects(h.api.loadMonthlyPriceSources('2026-09'),/SOURCE_SHAPE_INVALID/);

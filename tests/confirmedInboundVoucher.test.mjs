@@ -189,6 +189,7 @@ test("posting persists every stock event and its price proof atomically and a re
   const table={select(){return this;},eq(){return this;},order(){return this;},range(){return {data:[]};},limit(){return {data:[]};},
     insert(rows){if (rejectWrite) return {error:true}; calls.push("insert");dbRows.push(...rows);return {error:null};}};
   const service=load("src/lib/postConfirmedInboundVoucher.ts",{
+    "./receiptStockStore": { prepareReceiptStock: async () => [] },
     "@/lib/chinaOrderLedger":{CHINA_ORDER_EVENT_OPERATION_TYPE:"CHINA_ORDER_COMMITMENT_EVENT",buildChinaOrderLedgerSummary:()=>({commitments,invalidEventCount:0}),normalizeChinaOrderCommitmentEvent:v=>v},
     "@/lib/confirmedInboundVoucherStore":{loadInboundProposal:async()=>({voucher,evidence,receiptId}),inboundStore:async()=>({from:()=>table}),
       readInboundRecord:async id=>dbRows.find(r=>r.source_event_id===id)?.result_snapshot,postedId:id=>"posted:"+id,verifyPostedInbound:async(_id,_hash,fingerprint)=>assert.equal(fingerprint,physicalHash),lockInboundProposal:async()=>{}},

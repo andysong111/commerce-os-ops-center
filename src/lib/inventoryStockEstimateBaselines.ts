@@ -165,5 +165,9 @@ export async function loadLatestInventoryStockEstimates(barcodes?: string[]) {
       if (result.data.length < READ_PAGE) break;
     }
   }
+  if (latest.size) {
+    const { loadReceiptStockHeads } = await import("./receiptStockStore");
+    for (const code of (await loadReceiptStockHeads([...latest.keys()])).keys()) latest.delete(code);
+  }
   return latest;
 }

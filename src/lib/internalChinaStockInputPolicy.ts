@@ -1,5 +1,6 @@
 export type InternalChinaStockInputMode =
   | "MANUAL"
+  | "AUTO_RECEIPT"
   | "AUTO_SOLD_OUT"
   | "AUTO_NEW_SOURCING";
 

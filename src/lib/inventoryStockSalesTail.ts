@@ -477,9 +477,9 @@ function syncPointFrom(row: StoredOperationRow): SyncPoint | null {
   };
 }
 
-function stateTransition(resetAt: string, timeline: TimelinePoint[]) {
-  let quantityOnHand = 0;
-  let desiredStatus: "SOLD_OUT" | "ON_SALE" = "SOLD_OUT";
+function stateTransition(resetAt: string, timeline: TimelinePoint[], openingQuantity = 0) {
+  let quantityOnHand = openingQuantity;
+  let desiredStatus: "SOLD_OUT" | "ON_SALE" = openingQuantity > 0 ? "ON_SALE" : "SOLD_OUT";
   let desiredSince = resetAt;
   for (const point of timeline) {
     quantityOnHand = Math.max(0, quantityOnHand + point.delta);
@@ -496,10 +496,11 @@ function recent30ZeroDays(
   resetAt: string,
   timeline: TimelinePoint[],
   nowIso: string,
+  openingQuantity = 0,
 ) {
   const nowMs = Date.parse(nowIso);
   const windowStartMs = nowMs - 30 * DAY_MS;
-  let quantityOnHand = 0;
+  let quantityOnHand = openingQuantity;
   let cursorMs = Date.parse(resetAt);
   let zeroMs = 0;
   for (const point of timeline) {
@@ -556,7 +557,8 @@ export async function overlayInventoryStockControlReportWithTail(
 
     const receipts = receiptPoints.filter(
       (point) =>
-        point.barcode === row.barcode && point.occurredAt >= row.resetAt,
+        point.barcode === row.barcode && point.occurredAt >= row.resetAt &&
+        (!row.openingReceiptEventKey || point.sourceEventId !== row.openingReceiptEventKey),
     );
     const sales = (tail?.events ?? []).filter(
       (event) =>
@@ -579,7 +581,7 @@ export async function overlayInventoryStockControlReportWithTail(
       (left, right) =>
         left.occurredAt.localeCompare(right.occurredAt) || left.order - right.order,
     );
-    const transition = stateTransition(row.resetAt, timeline);
+    const transition = stateTransition(row.resetAt, timeline, row.baselineQuantity);
     const relatedSync = syncPoints
       .filter((event) => event.barcode === row.barcode)
       .sort((left, right) => left.occurredAt.localeCompare(right.occurredAt));
@@ -613,10 +615,11 @@ export async function overlayInventoryStockControlReportWithTail(
       receivedSinceReset: receipts.reduce((sum, point) => sum + point.delta, 0),
       soldSinceReset: sales.reduce((sum, event) => sum + event.quantity, 0),
       exactInventoryQuantity: transition.quantityOnHand,
-      recent30StockoutDays: recent30ZeroDays(row.resetAt, timeline, nowIso),
+      recent30StockoutDays: recent30ZeroDays(row.resetAt, timeline, nowIso, row.baselineQuantity),
       desiredStatus: transition.desiredStatus,
       desiredSince: transition.desiredSince,
       salesCoverageReady: true,
+      salesObservedBefore: tail!.coverageEndAt,
       receiptEvidenceCount: receipts.length,
       salesEvidenceCount: sales.length,
       latestSyncOutcome: latestSync?.outcome ?? null,

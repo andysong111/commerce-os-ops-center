@@ -1,3 +1,4 @@
+import { selectReceiptSellingCost, valueReceiptStock, type ReceiptStockBasis } from "./receiptStockCost";
 import { pricingVoucherCosts } from "@/lib/confirmedInboundPriceSource";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import type { InternalChinaPurchaseDraft } from "@/lib/internalChinaPurchaseDraft";
@@ -26,6 +27,31 @@ async function allOperations(operation: string, source?: string) {
   }
   throw new Error("MONTHLY_PRICE_SOURCE_TRUNCATED");
 }
+// Physical deliveries can arrive out of purchase-month order. Include the actual
+// predecessors of the selected receipts even when their draft is dated later.
+function priorStockDrafts(receipts: Record<string, unknown>[], selected: Record<string, unknown>[]) {
+  const byKey = new Map(receipts.map(row => {
+    const r = monthlyRecord(row.result_snapshot);
+    return [String(r.receiptId) + ":" + r.barcode, r];
+  }));
+  const drafts = new Set<unknown>();
+  const seen = new Set<string>();
+  const pending = selected.map(row => monthlyRecord(row.result_snapshot));
+  while (pending.length) {
+    const r = pending.pop()!;
+    const basis = monthlyRecord(r.stockBasis);
+    if (!basis.previousReceiptId || !basis.openingQuantity) continue;
+    const key = String(basis.previousReceiptId) + ":" + r.barcode;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const parent = byKey.get(key);
+    if (!parent) throw new Error("이전 입고의 확정 재고원가를 확인해 주세요.");
+    drafts.add(parent.draftId);
+    pending.push(parent);
+  }
+  return drafts;
+}
+
 export async function loadMonthlyPriceSources(monthInput: unknown, selectedDraft?: string): Promise<MonthlyPriceSources> {
   const month = monthlyMonth(monthInput);
   const [receipts, closes, preps, overrides, planning] = await Promise.all([
@@ -43,6 +69,7 @@ export async function loadMonthlyPriceSources(monthInput: unknown, selectedDraft
   if (!currentReceipts.length) throw new Error("MONTHLY_PRICE_RECEIPT_REQUIRED");
   const scope = [...new Set(currentReceipts.map((row) => String(monthlyRecord(row.result_snapshot).barcode ?? "")))].sort();
   const scopeSet = new Set(scope);
+  const priorDrafts = priorStockDrafts(receipts, currentReceipts);
   const currentCosts: MonthlyCost[] = [], history: MonthlyCost[] = [];
   const invalidCurrent = new Set<string>();
   const warnings: string[] = [];
@@ -60,7 +87,7 @@ export async function loadMonthlyPriceSources(monthInput: unknown, selectedDraft
     if (!relevant) continue;
     const monthOfDraft = String(monthlyRecord(rows[0].result_snapshot).cycleMonth);
     const selected = monthOfDraft === month && (!selection.draftId || selection.draftId === draftId);
-    if (monthOfDraft > month) continue;
+    if (monthOfDraft > month && !priorDrafts.has(draftId)) continue;
     if (rows.some(row => monthlyRecord(row.result_snapshot).pricingVoucherHash)) {
       try {
         const costs = await pricingVoucherCosts(draftId,rows);
@@ -121,16 +148,29 @@ export async function loadMonthlyPriceSources(monthInput: unknown, selectedDraft
       if (selected) rows.forEach((row) => invalidCurrent.add(String(monthlyRecord(row.result_snapshot).barcode)));
     }
   }
+  const bases: ReceiptStockBasis[] = [];
+  for (const row of receipts) {
+    const result = monthlyRecord(row.result_snapshot);
+    if (!scopeSet.has(String(result.barcode)) || (String(result.cycleMonth) > month && !priorDrafts.has(result.draftId)) || !result.stockBasis) continue;
+    const basis = result.stockBasis as ReceiptStockBasis;
+    if (basis.receiptId !== result.receiptId || basis.barcode !== result.barcode || basis.receivedQuantity !== result.receivedNow ||
+        basis.receivedAt !== monthlyRecord(result.receiptCost).receivedAt || basis.modelNo !== monthlyRecord(result.receiptCost).modelNumber)
+      throw new Error("입고 원가 기준점의 상품과 전표를 확인해 주세요.");
+    if (basis.draftId !== result.draftId || basis.cumulativeReceived !== result.cumulativeReceived) throw new Error("입고 기준점의 발주차시를 확인해 주세요.");
+    bases.push(basis);
+  }
+  if (bases.length) sourceProofs.push({ stockBases: bases });
+  const valuedHistory = valueReceiptStock(history, bases);
+  const selectedCosts = new Set(currentCosts);
+  const valuedCurrent = valuedHistory.filter((_, index) => selectedCosts.has(history[index]));
   const current = scope.flatMap((barcode) => {
     if (invalidCurrent.has(barcode)) return [];
-    const choices = currentCosts.filter((row) => row.barcode === barcode);
+    const choices = valuedCurrent.filter((row) => row.barcode === barcode);
     if (!choices.length) return [];
-    // Multiple receipts in the selected month: take the highest confirmed cost,
-    // not an invented weighted average of unknown old and known new stock.
-    return [choices.reduce((a, b) => a.unitCostKrw >= b.unitCostKrw ? a : b)];
+    return [choices.reduce(selectReceiptSellingCost)];
   });
   const costsByCode = new Map(current.map((row) => [row.barcode, row]));
-  const protectedCosts = monthlyProtectedCosts(current, history);
+  const protectedCosts = monthlyProtectedCosts(current, valuedHistory);
   const products = planning.products.filter((product) => product.skuActive !== false);
   const keys = [...new Set(products.filter((p) => scopeSet.has(p.barcode)).flatMap((p) => (p.listings ?? []).filter((l) => l.active !== false).map((l) => String(l.goodsKey ?? ""))).filter((key) => /^\d{5,9}$/.test(key)))].sort();
   const groups = await loadShoplingProductGroupsByGoodsKey(keys);
@@ -140,7 +180,7 @@ export async function loadMonthlyPriceSources(monthInput: unknown, selectedDraft
     if (owners.some(({ product }) => !scopeSet.has(product.barcode))) reason = "MONTHLY_PRICE_SHARED_GOODSKEY_OUTSIDE_MONTH";
     else if (owners.some(({ product }) => !costsByCode.has(product.barcode))) reason = "MONTHLY_PRICE_CONFIRMED_COST_REQUIRED";
     else if (owners.some(({ listing }) => !Number.isSafeInteger(Number(listing.unitsPerOrder)) || Number(listing.unitsPerOrder) < 1)) reason = "MONTHLY_PRICE_UNITS_PER_ORDER_REQUIRED";
-    return { ...(selectedDraft && { pricingBasis: "RECEIVED_COST" as const }), goodsKey, productName: owners[0]?.product.productName || goodsKey, productGroup: groups.get(goodsKey) ?? "",
+    return { ...((selectedDraft || owners.every(({ product }) => costsByCode.get(product.barcode)?.stockValuedAt)) && { pricingBasis: "RECEIVED_COST" as const }), goodsKey, productName: owners[0]?.product.productName || goodsKey, productGroup: groups.get(goodsKey) ?? "",
       inventoryCostBasis: reason === "MONTHLY_PRICE_CONFIRMED_COST_REQUIRED" ? "UNKNOWN_COST" : "LEGACY_MIXED_UNRESOLVED",
       options: owners.map(({ product, listing }) => ({ barcode: product.barcode, optionId: String(listing.optionId ?? ""), productName: product.productName || product.barcode, unitsPerOrder: Number(listing.unitsPerOrder), currentCostKrw: costsByCode.get(product.barcode)?.unitCostKrw ?? 0, protectedCostKrw: protectedCosts.get(product.barcode) ?? 0 })), reason };
   });
@@ -153,13 +193,14 @@ export async function loadMonthlyPriceSources(monthInput: unknown, selectedDraft
   return { month, ...selection, evidenceVersion, sourceHash: monthlyHash({ ...selection, policy: MONTHLY_PRICE_POLICY, month, evidenceVersion, candidates, sourceProofs, warnings: [...warnings].sort() }), candidates, costs: current, warnings, scope };
 }
 
-function evidenceHash(groups: Record<string, unknown>[][], draftId?: string, month?: string) {
+function scopedEvidence(groups: Record<string, unknown>[][], draftId?: string, month?: string) {
   let scoped = groups;
   if (draftId) {
     const [receipts, closes, preps, overrides] = groups;
     const receiptData = receipts.map(row => monthlyRecord(row.result_snapshot));
     const codes = new Set(receiptData.filter(r => r.draftId === draftId && Number(r.receivedNow) > 0).map(r => r.barcode));
     const related = new Set(receiptData.filter(r => codes.has(r.barcode) && Number(r.receivedNow) > 0 && String(r.cycleMonth) <= String(month)).map(r => r.draftId));
+    for (const prior of priorStockDrafts(receipts, receipts.filter(row => monthlyRecord(row.result_snapshot).draftId === draftId))) related.add(prior);
     related.add(draftId);
     scoped = [
       receipts.filter(row => related.has(monthlyRecord(row.result_snapshot).draftId)),
@@ -168,7 +209,11 @@ function evidenceHash(groups: Record<string, unknown>[][], draftId?: string, mon
       overrides.filter(row => related.has(monthlyRecord(row.input_snapshot).draftId)),
     ];
   }
-  return monthlyHash(scoped.map((rows) => rows.map((row) => ({ id: row.source_event_id, input: row.input_snapshot, result: row.result_snapshot })).sort((a, b) => String(a.id).localeCompare(String(b.id)))));
+  return scoped;
+}
+
+function evidenceHash(groups: Record<string, unknown>[][], draftId?: string, month?: string) {
+  return monthlyHash(scopedEvidence(groups, draftId, month).map((rows) => rows.map((row) => ({ id: row.source_event_id, input: row.input_snapshot, result: row.result_snapshot })).sort((a, b) => String(a.id).localeCompare(String(b.id)))));
 }
 export async function assertMonthlyEvidenceUnchanged(expected: string, scope?: Pick<MonthlyPriceSources, "draftId" | "month">) {
   const groups = await Promise.all([
@@ -177,8 +222,8 @@ export async function assertMonthlyEvidenceUnchanged(expected: string, scope?: P
     allOperations("INTERNAL_CHINA_PURCHASE_PREP"),
     allOperations("INTERNAL_CHINA_PURCHASE_QUANTITY_OVERRIDE"),
   ]);
-  const voucherRows = groups[0].filter(row => monthlyRecord(row.result_snapshot).pricingVoucherHash &&
-    (!scope?.draftId || monthlyRecord(row.result_snapshot).draftId === scope.draftId));
+  const [relevantReceipts] = scopedEvidence(groups, scope?.draftId, scope?.month);
+  const voucherRows = relevantReceipts.filter(row => monthlyRecord(row.result_snapshot).pricingVoucherHash);
   for (const id of new Set(voucherRows.map(row => String(monthlyRecord(row.result_snapshot).draftId)))) {
     await pricingVoucherCosts(id, groups[0].filter(row => monthlyRecord(row.result_snapshot).draftId === id &&
       Number(monthlyRecord(row.result_snapshot).receivedNow) > 0));

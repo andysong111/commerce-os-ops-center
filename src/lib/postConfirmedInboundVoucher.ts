@@ -16,6 +16,7 @@ import { retryInternalChinaReceiptFollowup } from "@/lib/internalChinaReceiptFol
 import { sourcingMetadataFromCommitmentPayload } from "@/lib/sourcingReceiptBridge";
 import { claimInboundReceiptMode } from "@/lib/inboundReceiptMode";
 
+import { prepareReceiptStock } from "./receiptStockStore";
 import { readInboundLocations } from "@/lib/inboundLocations";
 
 const receiptSource = "ops-center-internal-china-receipt";
@@ -210,11 +211,14 @@ export async function postConfirmedInboundVoucher(
       throw new Error("INBOUND_VOUCHER_SCOPE");
     if (previewOnly) return {quantity:voucher.quantity,items:items.size,receiptId,verified:false,prepared:true,
       relocated:[...locations.values()].filter(row=>row.sourceBarcode!==row.barcode).map(({sourceBarcode,barcode})=>({sourceBarcode,barcode}))};
+    const stockOperations = await prepareReceiptStock(operations);
+    const postedAt = stockOperations[0]?.started_at ?? now;
     await lockInboundProposal(draftId, hash);
     await claimInboundReceiptMode(draftId, "CONFIRMED_PHYSICAL");
     // One INSERT: a uniqueness conflict rolls back the complete batch. A retry reads the same parent.
     const { error } = await db.from("commerce_operation_runs").insert([
       ...operations,
+      ...stockOperations,
       {
         ...common,
         operation_type: "INTERNAL_CHINA_INBOUND_VOUCHER",
@@ -231,7 +235,7 @@ export async function postConfirmedInboundVoucher(
           ordered: [...ordered.values()].reduce((a, b) => a + b, 0),
           items: items.size,
           invoiceKrw: voucher.invoiceKrw,
-          postedAt: now,
+          postedAt,
         },
       },
     ]);

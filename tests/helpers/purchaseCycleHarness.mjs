@@ -16,6 +16,11 @@ export function loadPurchaseCycleModule(path, imports = {}, globals = {}) {
     fetch: async () => { throw new Error("UNMOCKED_NETWORK_FORBIDDEN"); },
     require: (name) => {
       if (Object.hasOwn(imports, name)) return imports[name];
+      if (name === "./receiptStockCost") return loadPurchaseCycleModule("src/lib/receiptStockCost.ts", imports, globals);
+      if (name === "./receiptStockStore") {
+        // These pre-policy fixtures have no managed SKUs. Receipt-write fixtures supply their own store.
+        return { loadReceiptStockHeads: async () => new Map(), managedReceiptStockForPlanning: async () => () => undefined };
+      }
       // Load the real read guard and unchanged handlers; never bypass their logic.
       if (name === "@/lib/inventoryStockReadGuard") {
         return loadPurchaseCycleModule("src/lib/inventoryStockReadGuard.ts", imports, globals);

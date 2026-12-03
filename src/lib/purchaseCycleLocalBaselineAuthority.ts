@@ -70,21 +70,20 @@ function validStocktakeAuthority(row: StoredOperationRow) {
 async function readAuthorityRows(operationType: string) {
   const admin = await createSupabaseAdminClient();
   if (!admin) throw new Error("SUPABASE_ADMIN_NOT_CONFIGURED");
-  const result = await admin
-    .from("commerce_operation_runs")
-    .select("source_event_id,input_snapshot,result_snapshot,started_at,status")
-    .eq("operation_type", operationType)
-    .eq("status", "SUCCEEDED")
-    .order("started_at", { ascending: true })
-    .limit(READ_LIMIT);
-  if (result.error || !Array.isArray(result.data)) {
-    throw new Error(`PURCHASE_CYCLE_LOCAL_BASELINE_READ_FAILED:${operationType}`);
+  const rows: StoredOperationRow[] = [];
+  const pageSize = 500;
+  for (let offset = 0; offset < READ_LIMIT; offset += pageSize) {
+    const query = admin.from("commerce_operation_runs")
+      .select("source_event_id,input_snapshot,result_snapshot,started_at,status")
+      .eq("operation_type", operationType).eq("status", "SUCCEEDED").order("source_event_id");
+    const result = offset === 0 ? await query.limit(pageSize) : await query.range(offset, offset + pageSize - 1);
+    if (result.error || !Array.isArray(result.data)) {
+      throw new Error(`PURCHASE_CYCLE_LOCAL_BASELINE_READ_FAILED:${operationType}:${result.error?.message ?? "NON_ARRAY_DATA"}`);
+    }
+    rows.push(...result.data as StoredOperationRow[]);
+    if (result.data.length < pageSize) return rows;
   }
-  const rows = result.data as StoredOperationRow[];
-  if (rows.length >= READ_LIMIT) {
-    throw new Error(`PURCHASE_CYCLE_LOCAL_BASELINE_TRUNCATED:${operationType}`);
-  }
-  return rows;
+  throw new Error(`PURCHASE_CYCLE_LOCAL_BASELINE_TRUNCATED:${operationType}`);
 }
 
 /**
