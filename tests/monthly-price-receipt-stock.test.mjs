@@ -33,6 +33,7 @@ test("later receipts carry the prior unrounded average for only the remaining un
   const [first,second] = valueReceiptStock(costs,[b,a]);
   assert.equal(second.unitCostKrw, Math.round((2*(2110000/110)+5*8000)/7));
   assert.equal(selectReceiptSellingCost(first,second),second);
+  assert.equal(selectReceiptSellingCost(second,{...cost(a,35000),closedAt:"2026-12-31T00:00:00.000Z"}),second);
   assert.equal(valueReceiptStock([cost(a,22000),cost(b,8000)],[a,b])[1].unitCostKrw,Math.round((2*(2310000/110)+40000)/7));
   assert.equal(costs[0].unitCostKrw,20000);
   assert.throws(()=>valueReceiptStock([cost(b,8000)],[a,b]));
@@ -88,4 +89,11 @@ test("receipt transaction prepares a single predecessor claim and exact opening 
   assert.equal(successor[0].result_snapshot.openingQuantity,8);
   assert.equal(successor[0].input_snapshot.soldBeforeReceipt,2);
   await assert.rejects(service.prepareReceiptStock([row]));
+  const planning = await service.managedReceiptStockForPlanning();
+  assert.equal(planning({...master,barcode,inventoryQuantity:999}).inventoryQuantity,10);
+  stock.salesCoverageReady=false;
+  const stale=planning({...master,barcode,inventoryQuantity:999});
+  assert.equal(stale.inventoryVerified,false);
+  assert.equal(stale.inventoryRequiresReview,true);
+  assert.equal(stale.inventoryBaselineKind,"RECEIPT_STOCK");
 });

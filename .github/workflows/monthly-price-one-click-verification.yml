@@ -6,6 +6,7 @@ on:
   pull_request:
     paths:
       - 'src/lib/monthlyPrice*'
+      - 'src/lib/receiptStock*.ts'
       - 'src/lib/fixed*Cost*.ts'
       - 'supabase/migrations/*fixed_selling_cost*.sql'
       - 'src/lib/shoplingCard*'

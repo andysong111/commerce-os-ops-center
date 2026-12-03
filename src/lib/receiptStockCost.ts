@@ -77,6 +77,8 @@ export function valueReceiptStock(costs: MonthlyCost[], bases: ReceiptStockBasis
 }
 
 export function selectReceiptSellingCost(a: MonthlyCost, b: MonthlyCost) {
-  if (a.stockValuedAt || b.stockValuedAt) return (a.stockValuedAt ?? a.closedAt) >= (b.stockValuedAt ?? b.closedAt) ? a : b;
+  if (a.stockValuedAt && b.stockValuedAt) return a.stockValuedAt >= b.stockValuedAt ? a : b;
+  if (a.stockValuedAt) return a;
+  if (b.stockValuedAt) return b;
   return a.unitCostKrw >= b.unitCostKrw ? a : b;
 }

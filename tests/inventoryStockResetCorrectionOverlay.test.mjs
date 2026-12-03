@@ -21,6 +21,9 @@ test("superseded stock reset events are removed before report and Shopling queue
   assert.match(overlay, /removedIds/);
   assert.match(overlay, /pendingSyncCount/);
   assert.match(stateRoute, /overlayInventoryStockControlReportWithResetCorrections/);
-  assert.match(syncRoute, /overlayInventoryStockControlReportWithResetCorrections/);
-  assert.match(syncRoute, /loadCorrectedReport/);
+  const authoritative = await readFile("src/lib/inventoryStockAuthoritativeReport.ts","utf8");
+  assert.match(syncRoute, /const loadRetryableReport = loadAuthoritativeInventoryStockReport/);
+  assert.match(syncRoute, /loadRetryableReport\(\)/);
+  assert.match(authoritative, /await overlayInventoryStockControlReportWithResetCorrections\(tailed\)/);
+  assert.match(authoritative, /loadCorrectedReport\(\)/);
 });

@@ -27,6 +27,31 @@ async function allOperations(operation: string, source?: string) {
   }
   throw new Error("MONTHLY_PRICE_SOURCE_TRUNCATED");
 }
+// Physical deliveries can arrive out of purchase-month order. Include the actual
+// predecessors of the selected receipts even when their draft is dated later.
+function priorStockDrafts(receipts: Record<string, unknown>[], selected: Record<string, unknown>[]) {
+  const byKey = new Map(receipts.map(row => {
+    const r = monthlyRecord(row.result_snapshot);
+    return [String(r.receiptId) + ":" + r.barcode, r];
+  }));
+  const drafts = new Set<unknown>();
+  const seen = new Set<string>();
+  const pending = selected.map(row => monthlyRecord(row.result_snapshot));
+  while (pending.length) {
+    const r = pending.pop()!;
+    const basis = monthlyRecord(r.stockBasis);
+    if (!basis.previousReceiptId || !basis.openingQuantity) continue;
+    const key = String(basis.previousReceiptId) + ":" + r.barcode;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const parent = byKey.get(key);
+    if (!parent) throw new Error("이전 입고의 확정 재고원가를 확인해 주세요.");
+    drafts.add(parent.draftId);
+    pending.push(parent);
+  }
+  return drafts;
+}
+
 export async function loadMonthlyPriceSources(monthInput: unknown, selectedDraft?: string): Promise<MonthlyPriceSources> {
   const month = monthlyMonth(monthInput);
   const [receipts, closes, preps, overrides, planning] = await Promise.all([
@@ -44,6 +69,7 @@ export async function loadMonthlyPriceSources(monthInput: unknown, selectedDraft
   if (!currentReceipts.length) throw new Error("MONTHLY_PRICE_RECEIPT_REQUIRED");
   const scope = [...new Set(currentReceipts.map((row) => String(monthlyRecord(row.result_snapshot).barcode ?? "")))].sort();
   const scopeSet = new Set(scope);
+  const priorDrafts = priorStockDrafts(receipts, currentReceipts);
   const currentCosts: MonthlyCost[] = [], history: MonthlyCost[] = [];
   const invalidCurrent = new Set<string>();
   const warnings: string[] = [];
@@ -61,7 +87,7 @@ export async function loadMonthlyPriceSources(monthInput: unknown, selectedDraft
     if (!relevant) continue;
     const monthOfDraft = String(monthlyRecord(rows[0].result_snapshot).cycleMonth);
     const selected = monthOfDraft === month && (!selection.draftId || selection.draftId === draftId);
-    if (monthOfDraft > month) continue;
+    if (monthOfDraft > month && !priorDrafts.has(draftId)) continue;
     if (rows.some(row => monthlyRecord(row.result_snapshot).pricingVoucherHash)) {
       try {
         const costs = await pricingVoucherCosts(draftId,rows);
@@ -125,7 +151,7 @@ export async function loadMonthlyPriceSources(monthInput: unknown, selectedDraft
   const bases: ReceiptStockBasis[] = [];
   for (const row of receipts) {
     const result = monthlyRecord(row.result_snapshot);
-    if (!scopeSet.has(String(result.barcode)) || String(result.cycleMonth) > month || !result.stockBasis) continue;
+    if (!scopeSet.has(String(result.barcode)) || (String(result.cycleMonth) > month && !priorDrafts.has(result.draftId)) || !result.stockBasis) continue;
     const basis = result.stockBasis as ReceiptStockBasis;
     if (basis.receiptId !== result.receiptId || basis.barcode !== result.barcode || basis.receivedQuantity !== result.receivedNow ||
         basis.receivedAt !== monthlyRecord(result.receiptCost).receivedAt || basis.modelNo !== monthlyRecord(result.receiptCost).modelNumber)
@@ -167,13 +193,14 @@ export async function loadMonthlyPriceSources(monthInput: unknown, selectedDraft
   return { month, ...selection, evidenceVersion, sourceHash: monthlyHash({ ...selection, policy: MONTHLY_PRICE_POLICY, month, evidenceVersion, candidates, sourceProofs, warnings: [...warnings].sort() }), candidates, costs: current, warnings, scope };
 }
 
-function evidenceHash(groups: Record<string, unknown>[][], draftId?: string, month?: string) {
+function scopedEvidence(groups: Record<string, unknown>[][], draftId?: string, month?: string) {
   let scoped = groups;
   if (draftId) {
     const [receipts, closes, preps, overrides] = groups;
     const receiptData = receipts.map(row => monthlyRecord(row.result_snapshot));
     const codes = new Set(receiptData.filter(r => r.draftId === draftId && Number(r.receivedNow) > 0).map(r => r.barcode));
     const related = new Set(receiptData.filter(r => codes.has(r.barcode) && Number(r.receivedNow) > 0 && String(r.cycleMonth) <= String(month)).map(r => r.draftId));
+    for (const prior of priorStockDrafts(receipts, receipts.filter(row => monthlyRecord(row.result_snapshot).draftId === draftId))) related.add(prior);
     related.add(draftId);
     scoped = [
       receipts.filter(row => related.has(monthlyRecord(row.result_snapshot).draftId)),
@@ -182,7 +209,11 @@ function evidenceHash(groups: Record<string, unknown>[][], draftId?: string, mon
       overrides.filter(row => related.has(monthlyRecord(row.input_snapshot).draftId)),
     ];
   }
-  return monthlyHash(scoped.map((rows) => rows.map((row) => ({ id: row.source_event_id, input: row.input_snapshot, result: row.result_snapshot })).sort((a, b) => String(a.id).localeCompare(String(b.id)))));
+  return scoped;
+}
+
+function evidenceHash(groups: Record<string, unknown>[][], draftId?: string, month?: string) {
+  return monthlyHash(scopedEvidence(groups, draftId, month).map((rows) => rows.map((row) => ({ id: row.source_event_id, input: row.input_snapshot, result: row.result_snapshot })).sort((a, b) => String(a.id).localeCompare(String(b.id)))));
 }
 export async function assertMonthlyEvidenceUnchanged(expected: string, scope?: Pick<MonthlyPriceSources, "draftId" | "month">) {
   const groups = await Promise.all([
@@ -191,8 +222,8 @@ export async function assertMonthlyEvidenceUnchanged(expected: string, scope?: P
     allOperations("INTERNAL_CHINA_PURCHASE_PREP"),
     allOperations("INTERNAL_CHINA_PURCHASE_QUANTITY_OVERRIDE"),
   ]);
-  const voucherRows = groups[0].filter(row => monthlyRecord(row.result_snapshot).pricingVoucherHash &&
-    (!scope?.draftId || monthlyRecord(row.result_snapshot).draftId === scope.draftId));
+  const [relevantReceipts] = scopedEvidence(groups, scope?.draftId, scope?.month);
+  const voucherRows = relevantReceipts.filter(row => monthlyRecord(row.result_snapshot).pricingVoucherHash);
   for (const id of new Set(voucherRows.map(row => String(monthlyRecord(row.result_snapshot).draftId)))) {
     await pricingVoucherCosts(id, groups[0].filter(row => monthlyRecord(row.result_snapshot).draftId === id &&
       Number(monthlyRecord(row.result_snapshot).receivedNow) > 0));
