@@ -576,7 +576,7 @@ export default function SeoBulkShoplingOneClickControl() {
           `기존 원클릭 작업 ${orchestrationId.slice(0, 8)}이 이미 같은 상품을 처리 중입니다. 새 중복 작업은 만들지 않았습니다${continuationMessage}.`,
         );
         setError(
-          "Shopling Market Sender v0.3.51과 로그인된 Shopling 관리자 탭을 연결하면 기존 작업부터 이어갑니다.",
+          "Shopling Market Sender v0.3.51과 로그인된 Shopling 관리자 탭을 연결하면 기존 작업을 불러옵니다. 처음에는 확장프로그램에서 1개 시험 전송을 시작하세요.",
         );
         await load();
         return true;
@@ -719,7 +719,7 @@ export default function SeoBulkShoplingOneClickControl() {
           `${Number(body.acceptedCount || targets.length)}개 상품의 Shopling 작업을 서버에 등록했습니다. 브라우저 에이전트가 연결되는 즉시 같은 작업을 자동 인계해 마켓전송까지 이어갑니다.`,
         );
         setError(
-          "Shopling Market Sender v0.3.51과 로그인된 Shopling 관리자 탭을 연결하면 기존 작업부터 이어갑니다.",
+          "Shopling Market Sender v0.3.51과 로그인된 Shopling 관리자 탭을 연결하면 기존 작업을 불러옵니다. 처음에는 확장프로그램에서 1개 시험 전송을 시작하세요.",
         );
         await load();
         return;

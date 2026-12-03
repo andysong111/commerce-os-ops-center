@@ -59,6 +59,11 @@ export function buildShoplingMarketSerialV0351(
   let background = patch(output[BACKGROUND], "// No recovery of unrelated/pre-existing result tabs on extension startup.",
     resume + "\n// No recovery of unrelated/pre-existing result tabs on extension startup.");
   background = patch(background, "  if (message.type === MARKET_AUTO_BG_HANDOFF) {", [
+    '  if (message.type === "commerce-os-shopling-a18-pilot-v0351") {',
+    "    changeA18PilotV0351(message, sender).then(sendResponse, () => sendResponse({ ok: false }));",
+    "    return true;",
+    "  }",
+    "",
     '  if (message.type === "commerce-os-shopling-a18-agent-owner-v0351") {',
     "    allowA18AutoAgentV0351(sender).then(sendResponse, () => sendResponse({ ok: false }));",
     "    return true;",
@@ -139,7 +144,17 @@ export function buildShoplingMarketSerialV0351(
   output[BACKGROUND] = background;
   output[BRIDGE] = patch(output[BRIDGE], 'version: "0.3.30"', "version: chrome.runtime.getManifest().version")
     .replaceAll(/commerce-os-shopling-market-auto-(probe(?:-ack)?|handoff(?:-ack)?)-v0330/g, "commerce-os-shopling-market-auto-$1-v0351");
-  output["popup.js"] = patch(output["popup.js"], 'host === "a.shopling.co.kr"', '["a.shopling.co.kr", "kt.shopling.co.kr"].includes(host)');
+  output["popup.js"] = patch(output["popup.js"], 'host === "a.shopling.co.kr"', '["a.shopling.co.kr", "kt.shopling.co.kr"].includes(host)')
+    + "\n" + A18_PILOT_POPUP_V0351;
+  output["popup.html"] = patch(output["popup.html"], "<h1>Shopling Market Sender v0.3.43 · 안전 대량전송</h1>",
+    "<h1>Shopling Market Sender v0.3.51</h1>\n" +
+    '<section class="status" aria-label="첫 마켓전송 확인">' +
+    '<div id="a18PilotStatus" aria-live="polite">대기열 상태 확인 중…</div>' +
+    '<button id="a18PilotOnce" type="button" disabled>기존 대기 상품코드 1개 시험 전송</button>' +
+    '<button id="a18PilotResume" type="button" hidden disabled>나머지 자동전송 재개</button></section>');
+  output["popup.html"] = patch(output["popup.html"],
+    "<div class=\"sub\">최신 SEO 대량등록 중 fresh pending만 선택합니다. A18 내부 프레임에 직접 연결해 원본 화면을 새로고침하지 않고 최대 3상품/18채널씩 순차 병렬 처리합니다.</div>",
+    '<div class="sub">기존 대기 상품코드를 한 개씩 전송하고 원래 Shopling 결과를 확인합니다.</div>');
   manifest.version = "0.3.51";
   manifest.description = "기존 A18 탭에 연결하고 상품코드 한 개씩 원본 전송 결과를 확인합니다.";
   manifest.action.default_title = "Shopling Market Sender v0.3.51";
@@ -149,3 +164,49 @@ export function buildShoplingMarketSerialV0351(
   for (const name of [AGENT, CONTENT, BACKGROUND, BRIDGE, "popup.js"]) new Function(output[name]);
   return output;
 }
+
+const A18_PILOT_POPUP_V0351 = String.raw`
+(() => {
+  const status = document.getElementById("a18PilotStatus");
+  const once = document.getElementById("a18PilotOnce");
+  const resume = document.getElementById("a18PilotResume");
+  let requesting = false;
+  function send(action) {
+    return chrome.runtime.sendMessage({ type: "commerce-os-shopling-a18-pilot-v0351", action });
+  }
+  async function refresh() {
+    if (requesting) return;
+    const result = await send("status").catch(() => null);
+    if (!result?.ok) {
+      status.textContent = "확장프로그램 연결 확인 필요";
+      once.disabled = true;
+      resume.disabled = true;
+      return;
+    }
+    const label = {
+      waiting: result.queueReady ? "기존 대기열 연결 완료 · 시험 전송 대기" : "Commerce OS 물갈이 화면에서 기존 대기열을 연결해 주세요.",
+      armed: "기존 대기 상품코드 1개 확인 중",
+      running: "상품코드 " + result.goodsKey + "의 원래 Shopling 결과 확인 중",
+      verified: "상품코드 " + result.goodsKey + " 전송 확인 · 나머지 대기 중",
+      already_registered: "이미 등록된 상품코드를 건너뛰었습니다. 실제 전송 확인 전입니다.",
+      needs_review: "원래 Shopling 전송 결과 확인 필요",
+      automatic: "자동전송 연결 완료",
+    }[result.status];
+    status.textContent = label || "전송 대기";
+    once.hidden = !["waiting", "already_registered"].includes(result.status);
+    once.disabled = !result.queueReady;
+    resume.hidden = result.status !== "verified";
+    resume.disabled = !result.queueReady;
+  }
+  for (const [button, action] of [[once, "arm"], [resume, "resume"]]) {
+    button.addEventListener("click", async () => {
+      if (requesting) return;
+      requesting = true;
+      button.disabled = true;
+      try { await send(action); } finally { requesting = false; await refresh(); }
+    });
+  }
+  void refresh();
+  setInterval(() => void refresh(), 1000);
+})();
+`;

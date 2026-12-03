@@ -82,7 +82,7 @@ test("a stale first handoff refreshes only its original job IDs while a fresh in
 });
 
 test("serial coordinator opens one code and advances only after original result plus server confirmation", async () => {
-  const storage = {};
+  const storage = { commerceOsShoplingA18PilotV0351: { status: "automatic" } };
   const calls = [];
   let queue = { status: "running", jobIds: [pendingJob], batchRunId: runId, results: [] };
   let marketStatus = "pending";
@@ -171,4 +171,47 @@ test("only the original popup chain can reserve each submit, and a repeated sour
   assert.equal((await blocked("register", register)).ok, false);
   assert.equal((await blocked("choose", choice)).ok, false);
   assert.deepEqual(calls.map((entry) => entry.action), ["arm-submit", "report", "arm-submit"]);
+});
+
+test("first install holds transmission and the pilot spends exactly one authorization before waiting", async () => {
+  const pilotKey = "commerceOsShoplingA18PilotV0351";
+  const queue = { status: "running", batchRunId: runId, startedAt: 1 };
+  const owner = { tab: { id: 7, url }, frameId: 0 };
+  const popup = { url: "chrome-extension://fixture/popup.html" };
+  const storage = { queue, lease: { tabId: 7, frameId: 0, scope: "queue:1", expiresAt: Date.now() + 60000 } };
+  const context = vm.createContext({
+    Date, MARKET_COORDINATOR_QUEUE_KEY_V0349: "queue", MARKET_COORDINATOR_LEASE_KEY_V0349: "lease",
+    chrome: {
+      runtime: { getURL: (path) => "chrome-extension://fixture/" + path }, tabs: { onUpdated: { addListener() {} } },
+      storage: { local: {
+        async get(input) {
+          return Object.fromEntries([input].flat().map((key) => [key, storage[key]]));
+        },
+        async set(values) { Object.assign(storage, values); },
+      } },
+    },
+    marketCoordinatorA18UrlV0349: (address) => address === url,
+  });
+  vm.runInContext(background.slice(background.indexOf("let a18BootstrapOperationV0351"),
+    background.indexOf("// No recovery of unrelated/pre-existing result tabs")), context);
+  const start = (row) => context.verifyA18WorkerStartV0351(runId, row, owner);
+  const command = (action, sender = popup, fields = {}) => context.changeA18PilotV0351({ action, ...fields }, sender);
+  assert.equal(await start(task), false);
+  assert.equal((await command("arm", owner)).ok, false);
+  assert.equal((await command("arm")).ok, true);
+  queue.serialA18V0351 = { task };
+  assert.equal(await start(task), true);
+  assert.equal(storage[pilotKey].status, "running");
+  const next = { ...task, goodsKey: "807002" };
+  assert.equal(await start(next), false);
+  assert.equal((await command("resume")).ok, false);
+  assert.equal((await command("result", owner, { goodsKey: task.goodsKey, outcome: "sent" })).ok, false);
+  storage["commerceOsShoplingA18StepsV0351:" + runId + ":" + task.goodsKey] = { result: { tabId: 10 } };
+  assert.equal((await command("result", owner, { goodsKey: task.goodsKey, outcome: "sent" })).ok, true);
+  delete queue.serialA18V0351;
+  assert.equal(await start(next), false);
+  assert.equal(storage[pilotKey].status, "verified");
+  assert.equal((await command("resume")).ok, true);
+  queue.serialA18V0351 = { task: next };
+  assert.equal(await start(next), true);
 });

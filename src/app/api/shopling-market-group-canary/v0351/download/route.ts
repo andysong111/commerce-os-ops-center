@@ -16,7 +16,7 @@ export async function GET() {
     readFile(path.join(process.cwd(), "public/shopling-market-sender-v0337/serial-a18-resume.js"), "utf8"),
   ]);
   const sources = Object.fromEntries(
-    Object.entries(files).filter(([name]) => /\.(m?js|json|txt)$/.test(name))
+    Object.entries(files).filter(([name]) => name === "popup.html" || /\.(m?js|json|txt)$/.test(name))
       .map(([name, bytes]) => [name, strFromU8(bytes).replaceAll("\r\n", "\n")]),
   );
   const patched = buildShoplingMarketSerialV0351(sources, coordinator, resume);

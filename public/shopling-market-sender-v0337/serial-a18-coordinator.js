@@ -24,6 +24,8 @@
       await activateSelectionIntent();
       const queue = await getSelectionQueue();
       if (!queue || queue.status !== "running") return;
+      const pilotKey = "commerceOsShoplingA18PilotV0351";
+      const pilot = (await storageGet(pilotKey))[pilotKey];
       if ((queue.activeTasks?.length || queue.launchedJobIds?.length) && !queue.serialA18V0351) {
         return holdSerialQueueV0351(queue, "이전 확장에서 열린 원래 작업창과 결과를 먼저 확인해 주세요.");
       }
@@ -44,6 +46,10 @@
         const receipt = (await storageGet(receiptKey))[receiptKey];
         if ((row.marketStatus === "sent" && receipt?.result) || (row.marketStatus === "already_registered" && !receipt?.register)) {
           // Both the original browser result and the server ledger must agree for a sent row.
+          if (pilot?.status === "running") {
+            if (!(await sendMessage({ type: "commerce-os-shopling-a18-pilot-v0351", action: "result",
+              goodsKey: active.goodsKey, outcome: row.marketStatus }))?.ok) return;
+          }
           await saveSelectionQueue({ ...queue, serialA18V0351: {}, activeTasks: [], updatedAt: Date.now() });
           return;
         }
@@ -53,6 +59,8 @@
         }
         return;
       }
+
+      if (pilot?.status !== "automatic" && !(pilot?.status === "armed" && pilot.runId === queue.batchRunId)) return;
 
       // Use the existing six-code identity check. Open only the first eligible code.
       const claim = await sendMessage({ type: SELECTED_CLAIM_MESSAGE, runId: queue.batchRunId, jobId, excludeGoodsKeys: [] });

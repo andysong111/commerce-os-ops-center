@@ -2,6 +2,51 @@ let a18BootstrapOperationV0351 = null;
 let a18BootstrapDocumentV0351 = null;
 let a18StepMutationV0351 = Promise.resolve();
 let a18AgentOwnerV0351 = null;
+const A18_PILOT_KEY_V0351 = "commerceOsShoplingA18PilotV0351";
+
+function changeA18PilotV0351(message, sender) {
+  const operation = a18StepMutationV0351.then(async () => {
+    const leaseKey = MARKET_COORDINATOR_LEASE_KEY_V0349;
+    const queueKey = MARKET_COORDINATOR_QUEUE_KEY_V0349;
+    const stopKey = "commerceOsShoplingStopV0343";
+    const stored = await chrome.storage.local.get([A18_PILOT_KEY_V0351, leaseKey, queueKey, stopKey]);
+    const pilot = stored[A18_PILOT_KEY_V0351] || { status: "waiting" };
+    const queue = stored[queueKey];
+    const queueReady = !stored[stopKey] && queue?.status === "running" && Boolean(queue.batchRunId);
+    if (message.action === "result") {
+      const lease = stored[leaseKey];
+      if (!lease || pilot.status !== "running" || pilot.runId !== queue?.batchRunId || pilot.goodsKey !== message.goodsKey
+        || queue.serialA18V0351?.task?.goodsKey !== message.goodsKey || lease?.tabId !== sender?.tab?.id
+        || lease?.frameId !== sender?.frameId || lease.expiresAt <= Date.now()
+        || !["sent", "already_registered"].includes(message.outcome)) return { ok: false };
+      const stepKey = "commerceOsShoplingA18StepsV0351:" + pilot.runId + ":" + pilot.goodsKey;
+      const steps = (await chrome.storage.local.get(stepKey))[stepKey];
+      if (message.outcome === "sent" ? !steps?.result : steps?.register) return { ok: false };
+      await chrome.storage.local.set({ [A18_PILOT_KEY_V0351]: {
+        ...pilot, status: message.outcome === "sent" ? "verified" : "already_registered", finishedAt: Date.now(),
+      } });
+      return { ok: true };
+    }
+    if (sender?.url !== chrome.runtime.getURL("popup.html")) return { ok: false };
+    if (message.action === "status") return {
+      ok: true, status: queue?.status === "confirm_needed" && pilot.status === "running" ? "needs_review" : pilot.status,
+      queueReady: queueReady && !queue?.serialA18V0351?.task, goodsKey: pilot.goodsKey,
+    };
+    if (message.action === "arm" && queueReady && !queue.serialA18V0351?.task
+      && ["waiting", "already_registered"].includes(pilot.status)) {
+      await chrome.storage.local.set({ [A18_PILOT_KEY_V0351]: { status: "armed", runId: queue.batchRunId } });
+      return { ok: true };
+    }
+    if (message.action === "resume" && pilot.status === "verified" && queueReady
+      && !queue.serialA18V0351?.task && pilot.runId === queue.batchRunId) {
+      await chrome.storage.local.set({ [A18_PILOT_KEY_V0351]: { ...pilot, status: "automatic" } });
+      return { ok: true };
+    }
+    return { ok: false };
+  });
+  a18StepMutationV0351 = operation.catch(() => null);
+  return operation;
+}
 
 function isNextA18DocumentV0351(sender, previous) {
   if (!previous || sender.documentId === previous.documentId) return false;
@@ -128,19 +173,24 @@ async function verifyA18WorkerStartV0351(runId, task, sender) {
   const key = serialA18RunKeyV0351(runId);
   const stopKey = "commerceOsShoplingStopV0343";
   const storage = await chrome.storage.local.get([
-    MARKET_COORDINATOR_QUEUE_KEY_V0349, MARKET_COORDINATOR_LEASE_KEY_V0349, stopKey, key,
+    MARKET_COORDINATOR_QUEUE_KEY_V0349, MARKET_COORDINATOR_LEASE_KEY_V0349, stopKey, key, A18_PILOT_KEY_V0351,
   ]);
   const queue = storage[MARKET_COORDINATOR_QUEUE_KEY_V0349];
   const lease = storage[MARKET_COORDINATOR_LEASE_KEY_V0349];
   const reserved = queue?.serialA18V0351?.task;
   const receipt = storage[key] || {};
+  const pilot = storage[A18_PILOT_KEY_V0351];
+  const isPilot = pilot?.status === "armed" && pilot.runId === runId;
+  if (!isPilot && pilot?.status !== "automatic") return false;
   if (storage[stopKey] || queue?.status !== "running" || queue.batchRunId !== runId
     || reserved?.goodsKey !== task.goodsKey || reserved?.claimEpoch !== task.claimEpoch
     || reserved?.ptnGoodsCd !== task.ptnGoodsCd || !task.claimEpoch || receipt[task.goodsKey]
     || !lease || lease.tabId !== sender?.tab?.id || lease.frameId !== sender?.frameId
     || lease.scope !== "queue:" + queue.startedAt || lease.expiresAt <= Date.now()
     || !marketCoordinatorA18UrlV0349(sender?.tab?.url)) return false;
-  await chrome.storage.local.set({ [key]: { ...receipt, [task.goodsKey]: { at: Date.now() } } });
+  const writes = { [key]: { ...receipt, [task.goodsKey]: { at: Date.now() } } };
+  if (isPilot) writes[A18_PILOT_KEY_V0351] = { ...pilot, status: "running", goodsKey: task.goodsKey };
+  await chrome.storage.local.set(writes);
   return true;
 }
 
