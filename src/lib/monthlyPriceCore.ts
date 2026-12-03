@@ -35,6 +35,7 @@ export type MonthlyObservation = {
 export type MonthlyCost = {
   barcode: string; unitCostKrw: number; quantity: number; draftId: string;
   cycleMonth: string; closedAt: string; receiptIds: string[];
+  stockValuedAt?: string;
   provenance: "CONFIRMED_RECEIPT_AND_CLOSED_COST" | "CONFIRMED_PHYSICAL_AND_ORDER_COST";
 };
 export type MonthlyPriceOption = { barcode: string; optionId: string; productName?: string; unitsPerOrder: number; currentCostKrw: number; protectedCostKrw: number };

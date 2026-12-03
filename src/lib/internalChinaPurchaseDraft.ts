@@ -35,6 +35,7 @@ import {
   internalChinaStockInputMode,
   type InternalChinaStockInputMode,
 } from "@/lib/internalChinaStockInputPolicy";
+import { loadReceiptStockHeads } from "./receiptStockStore";
 import { purchaseReplacementTrustedPayloadRows } from "@/lib/purchaseReplacementDraftLineage";
 import {
   loadPurchasePlanningFx,
@@ -413,8 +414,9 @@ async function buildBaseDraft(
       ),
     ),
   ];
-  const { planningByBarcode, tracker, liveByBarcode, warnings } =
-    await buildMetadataByBarcode(barcodes);
+  const [{ planningByBarcode, tracker, liveByBarcode, warnings }, stockHeads] = await Promise.all([
+    buildMetadataByBarcode(barcodes), loadReceiptStockHeads(barcodes),
+  ]);
 
   const lines = commitments.map(
     (commitment): InternalChinaPurchaseDraftLine => {
@@ -479,7 +481,7 @@ async function buildBaseDraft(
         ),
         orderNumber: text(sourcePayload.orderNumber).slice(0, 160),
         note: text(sourcePayload.operatorNote ?? sourcePayload.note).slice(0, 300),
-        stockInputMode: internalChinaStockInputMode({
+        stockInputMode: stockHeads.get(barcode)?.modelNo === modelNo ? "AUTO_RECEIPT" : internalChinaStockInputMode({
           sourcingConfirmed: sourcePayload.sourcingConfirmed,
           inventoryConfirmed: profile?.inventoryConfirmed,
           inventoryVerified: profile?.inventoryVerified,
@@ -664,7 +666,7 @@ export async function loadStoredInternalChinaPurchaseDraftForCost(
         orderNumber: text(row.orderNumber).slice(0, 160),
         note: text(row.note).slice(0, 300),
         stockInputMode:
-          row.stockInputMode === "AUTO_SOLD_OUT" ||
+          row.stockInputMode === "AUTO_RECEIPT" || row.stockInputMode === "AUTO_SOLD_OUT" ||
           row.stockInputMode === "AUTO_NEW_SOURCING"
             ? row.stockInputMode
             : "MANUAL",

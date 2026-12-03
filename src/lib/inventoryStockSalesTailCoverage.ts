@@ -325,6 +325,110 @@ function freshSnapshot(
   );
 }
 
+type SalesWindow = { barcode: string; resetAt: string };
+async function readSalesWindow(targets: SalesWindow[], nowIso: string, index: IdentityIndex) {
+  const nowMs = Date.parse(nowIso);
+  const oldestResetAt = [...targets]
+    .sort((left, right) => left.resetAt.localeCompare(right.resetAt))[0]!.resetAt;
+  const oldestResetMs = Date.parse(oldestResetAt);
+  const config = shoplingReadConfigFromEnv(shoplingEnvironment());
+  const ranges = splitShoplingDateRange(
+    shoplingCalendarDate(oldestResetAt),
+    shoplingCalendarDate(nowIso),
+    TAIL_CHUNK_DAYS,
+  );
+  const client = new ShoplingReadClient(config);
+  const rawRows: UnknownRecord[] = [];
+  for (const range of ranges) {
+    rawRows.push(...(await client.read("orders", range)));
+  }
+
+  const targetBarcodes = new Set(targets.map((row) => row.barcode));
+  const seen = new Set<string>();
+  const resolvedEvents: Array<{
+    externalId: string;
+    barcode: string;
+    occurredAt: string;
+    quantity: number;
+    validSale: boolean;
+  }> = [];
+  const managedUnmappedSamples: Array<{
+    orderNo: string;
+    occurredAt: string;
+    optionId: string | null;
+    productId: string | null;
+    mallProductKey: string | null;
+    directCode: string | null;
+  }> = [];
+  let managedUnmappedRows = 0;
+
+  for (const raw of rawRows) {
+    const shoplingRaw = raw as ShoplingRawRow;
+    const order = normalizeShoplingOrder(shoplingRaw);
+    const occurredAt = iso(order.orderedAt);
+    if (!order.id || !order.orderNo || !occurredAt || seen.has(order.id)) continue;
+    seen.add(order.id);
+    const occurredMs = Date.parse(occurredAt);
+    if (
+      !Number.isFinite(occurredMs) ||
+      occurredMs < oldestResetMs ||
+      occurredMs >= nowMs
+    ) {
+      continue;
+    }
+
+    const identity = resolveIdentity(index, order, shoplingRaw);
+    if (!identity) {
+      if (potentialTargetManagedOrder(index, targetBarcodes, order, shoplingRaw)) {
+        managedUnmappedRows += 1;
+        if (managedUnmappedSamples.length < MAX_UNMAPPED_SAMPLES) {
+          managedUnmappedSamples.push({
+            orderNo: order.orderNo,
+            occurredAt,
+            optionId: order.optionId || null,
+            productId: order.productId,
+            mallProductKey: order.mallProductKey,
+            directCode:
+              rawOptionManagedCode(shoplingRaw) ||
+              rawPartnerManagedCode(shoplingRaw) ||
+              null,
+          });
+        }
+      }
+      continue;
+    }
+    const orderedQuantity = Math.max(0, Math.round(Number(order.quantity) || 0));
+    resolvedEvents.push({
+      externalId: order.id,
+      barcode: identity.barcode,
+      occurredAt,
+      quantity: orderedQuantity * identity.unitsPerOrder,
+      validSale: validSaleStatus(order.status) && orderedQuantity > 0,
+    });
+  }
+
+  return { resolvedEvents, managedUnmappedRows, managedUnmappedSamples, ranges, rawRows };
+}
+
+// Complete the interval [last observed sale coverage, physical receipt) for all
+// positive balances in one Shopling read. This path never persists a Tail snapshot.
+export async function readSalesBeforeReceipt(targets: SalesWindow[], receivedAt: string) {
+  const totals = new Map<string, number>();
+  if (!targets.length) return totals;
+  const index = await buildIdentityIndex();
+  if (targets.some(row => !index.knownBarcodes.has(row.barcode))) throw new Error("입고 직전 판매 상품을 연결할 수 없습니다.");
+  const { resolvedEvents, managedUnmappedRows } = await readSalesWindow(targets, receivedAt, index);
+  if (managedUnmappedRows) throw new Error("입고 직전 주문의 상품을 확인해 주세요.");
+  const starts = new Map(targets.map(row => [row.barcode, row.resetAt]));
+  for (const event of resolvedEvents) {
+    const start = starts.get(event.barcode);
+    if (start && event.validSale && event.occurredAt >= start) {
+      totals.set(event.barcode, (totals.get(event.barcode) ?? 0) + event.quantity);
+    }
+  }
+  return totals;
+}
+
 export async function ensureExactInventoryStockSalesTailCoverage(
   report: InventoryStockControlReport,
 ) {
@@ -374,84 +478,7 @@ export async function ensureExactInventoryStockSalesTailCoverage(
       };
     }
 
-    const oldestResetAt = [...targets]
-      .sort((left, right) => left.resetAt.localeCompare(right.resetAt))[0]!.resetAt;
-    const oldestResetMs = Date.parse(oldestResetAt);
-    const config = shoplingReadConfigFromEnv(shoplingEnvironment());
-    const ranges = splitShoplingDateRange(
-      shoplingCalendarDate(oldestResetAt),
-      shoplingCalendarDate(nowIso),
-      TAIL_CHUNK_DAYS,
-    );
-    const client = new ShoplingReadClient(config);
-    const rawRows: UnknownRecord[] = [];
-    for (const range of ranges) {
-      rawRows.push(...(await client.read("orders", range)));
-    }
-
-    const targetBarcodes = new Set(targets.map((row) => row.barcode));
-    const seen = new Set<string>();
-    const resolvedEvents: Array<{
-      externalId: string;
-      barcode: string;
-      occurredAt: string;
-      quantity: number;
-      validSale: boolean;
-    }> = [];
-    const managedUnmappedSamples: Array<{
-      orderNo: string;
-      occurredAt: string;
-      optionId: string | null;
-      productId: string | null;
-      mallProductKey: string | null;
-      directCode: string | null;
-    }> = [];
-    let managedUnmappedRows = 0;
-
-    for (const raw of rawRows) {
-      const shoplingRaw = raw as ShoplingRawRow;
-      const order = normalizeShoplingOrder(shoplingRaw);
-      const occurredAt = iso(order.orderedAt);
-      if (!order.id || !order.orderNo || !occurredAt || seen.has(order.id)) continue;
-      seen.add(order.id);
-      const occurredMs = Date.parse(occurredAt);
-      if (
-        !Number.isFinite(occurredMs) ||
-        occurredMs < oldestResetMs ||
-        occurredMs >= nowMs
-      ) {
-        continue;
-      }
-
-      const identity = resolveIdentity(index, order, shoplingRaw);
-      if (!identity) {
-        if (potentialTargetManagedOrder(index, targetBarcodes, order, shoplingRaw)) {
-          managedUnmappedRows += 1;
-          if (managedUnmappedSamples.length < MAX_UNMAPPED_SAMPLES) {
-            managedUnmappedSamples.push({
-              orderNo: order.orderNo,
-              occurredAt,
-              optionId: order.optionId || null,
-              productId: order.productId,
-              mallProductKey: order.mallProductKey,
-              directCode:
-                rawOptionManagedCode(shoplingRaw) ||
-                rawPartnerManagedCode(shoplingRaw) ||
-                null,
-            });
-          }
-        }
-        continue;
-      }
-      const orderedQuantity = Math.max(0, Math.round(Number(order.quantity) || 0));
-      resolvedEvents.push({
-        externalId: order.id,
-        barcode: identity.barcode,
-        occurredAt,
-        quantity: orderedQuantity * identity.unitsPerOrder,
-        validSale: validSaleStatus(order.status) && orderedQuantity > 0,
-      });
-    }
+    const { resolvedEvents, managedUnmappedRows, managedUnmappedSamples, ranges, rawRows } = await readSalesWindow(targets, nowIso, index);
 
     if (managedUnmappedRows > 0) {
       return {

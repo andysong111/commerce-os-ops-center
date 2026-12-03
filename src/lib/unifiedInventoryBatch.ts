@@ -199,6 +199,11 @@ export async function processUnifiedInventoryBatch(
       );
     }
 
+    if (stockEstimateItems.length) {
+      const { loadReceiptStockHeads } = await import("./receiptStockStore");
+      const exact = await loadReceiptStockHeads(stockEstimateItems.map(item => item.barcode));
+      if (exact.size) return Response.json({ ok: false, message: [...exact.keys()].join(", ") + "는 실입고 기준 정확재고를 사용합니다. 수량 정정은 실사로 입력해 주세요." }, { status: 409 });
+    }
     const identities = await loadProductMasterInventoryIdentities(allBarcodes);
     const blocked = identities.filter(
       (identity) => identity.state !== "READY" || !identity.productKind,

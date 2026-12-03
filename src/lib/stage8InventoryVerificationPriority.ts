@@ -2,6 +2,7 @@ import {
   DEFAULT_PAYMENT_FEE_MULTIPLIER,
   DEFAULT_PURCHASE_COST_MULTIPLIER,
 } from "@/lib/productDecisionEngine/portfolio";
+import { managedReceiptStockForPlanning } from "./receiptStockStore";
 import { loadCanonicalPurchaseShadow } from "@/lib/stage8CanonicalPurchaseShadow";
 import {
   loadProductMasterInventoryCostReadiness,
@@ -313,6 +314,7 @@ export async function loadInventoryVerificationPriority(
     purchaseMetadata,
     stockEstimates,
     exactStocktakes,
+    managedStock,
   ] = await Promise.all([
     purchaseShadowPromise,
     loadProductMasterInventoryCostReadiness({
@@ -325,6 +327,7 @@ export async function loadInventoryVerificationPriority(
     loadProductLaunchPurchaseMetadataByBarcode(),
     loadLatestInventoryStockEstimates(),
     loadLatestInventoryStocktakeBaselines(),
+    managedReceiptStockForPlanning(),
   ]);
   const purchaseShadow = resolvedPurchaseShadow;
   const now = Date.now();
@@ -337,7 +340,7 @@ export async function loadInventoryVerificationPriority(
   );
   const inventoryRows = inventoryReadiness.rows.map((row) => {
     const key = barcode(row.barcode);
-    return applyOperatorInventoryEstimate(
+    return managedStock(row) ?? applyOperatorInventoryEstimate(
       row,
       currentOperatorInventoryEstimate(
         stockEstimates.get(key),

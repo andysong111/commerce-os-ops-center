@@ -1,3 +1,4 @@
+import { selectReceiptSellingCost, valueReceiptStock, type ReceiptStockBasis } from "./receiptStockCost";
 import { pricingVoucherCosts } from "@/lib/confirmedInboundPriceSource";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import type { InternalChinaPurchaseDraft } from "@/lib/internalChinaPurchaseDraft";
@@ -121,16 +122,29 @@ export async function loadMonthlyPriceSources(monthInput: unknown, selectedDraft
       if (selected) rows.forEach((row) => invalidCurrent.add(String(monthlyRecord(row.result_snapshot).barcode)));
     }
   }
+  const bases: ReceiptStockBasis[] = [];
+  for (const row of receipts) {
+    const result = monthlyRecord(row.result_snapshot);
+    if (!scopeSet.has(String(result.barcode)) || String(result.cycleMonth) > month || !result.stockBasis) continue;
+    const basis = result.stockBasis as ReceiptStockBasis;
+    if (basis.receiptId !== result.receiptId || basis.barcode !== result.barcode || basis.receivedQuantity !== result.receivedNow ||
+        basis.receivedAt !== monthlyRecord(result.receiptCost).receivedAt || basis.modelNo !== monthlyRecord(result.receiptCost).modelNumber)
+      throw new Error("입고 원가 기준점의 상품과 전표를 확인해 주세요.");
+    if (basis.draftId !== result.draftId || basis.cumulativeReceived !== result.cumulativeReceived) throw new Error("입고 기준점의 발주차시를 확인해 주세요.");
+    bases.push(basis);
+  }
+  if (bases.length) sourceProofs.push({ stockBases: bases });
+  const valuedHistory = valueReceiptStock(history, bases);
+  const selectedCosts = new Set(currentCosts);
+  const valuedCurrent = valuedHistory.filter((_, index) => selectedCosts.has(history[index]));
   const current = scope.flatMap((barcode) => {
     if (invalidCurrent.has(barcode)) return [];
-    const choices = currentCosts.filter((row) => row.barcode === barcode);
+    const choices = valuedCurrent.filter((row) => row.barcode === barcode);
     if (!choices.length) return [];
-    // Multiple receipts in the selected month: take the highest confirmed cost,
-    // not an invented weighted average of unknown old and known new stock.
-    return [choices.reduce((a, b) => a.unitCostKrw >= b.unitCostKrw ? a : b)];
+    return [choices.reduce(selectReceiptSellingCost)];
   });
   const costsByCode = new Map(current.map((row) => [row.barcode, row]));
-  const protectedCosts = monthlyProtectedCosts(current, history);
+  const protectedCosts = monthlyProtectedCosts(current, valuedHistory);
   const products = planning.products.filter((product) => product.skuActive !== false);
   const keys = [...new Set(products.filter((p) => scopeSet.has(p.barcode)).flatMap((p) => (p.listings ?? []).filter((l) => l.active !== false).map((l) => String(l.goodsKey ?? ""))).filter((key) => /^\d{5,9}$/.test(key)))].sort();
   const groups = await loadShoplingProductGroupsByGoodsKey(keys);
@@ -140,7 +154,7 @@ export async function loadMonthlyPriceSources(monthInput: unknown, selectedDraft
     if (owners.some(({ product }) => !scopeSet.has(product.barcode))) reason = "MONTHLY_PRICE_SHARED_GOODSKEY_OUTSIDE_MONTH";
     else if (owners.some(({ product }) => !costsByCode.has(product.barcode))) reason = "MONTHLY_PRICE_CONFIRMED_COST_REQUIRED";
     else if (owners.some(({ listing }) => !Number.isSafeInteger(Number(listing.unitsPerOrder)) || Number(listing.unitsPerOrder) < 1)) reason = "MONTHLY_PRICE_UNITS_PER_ORDER_REQUIRED";
-    return { ...(selectedDraft && { pricingBasis: "RECEIVED_COST" as const }), goodsKey, productName: owners[0]?.product.productName || goodsKey, productGroup: groups.get(goodsKey) ?? "",
+    return { ...((selectedDraft || owners.every(({ product }) => costsByCode.get(product.barcode)?.stockValuedAt)) && { pricingBasis: "RECEIVED_COST" as const }), goodsKey, productName: owners[0]?.product.productName || goodsKey, productGroup: groups.get(goodsKey) ?? "",
       inventoryCostBasis: reason === "MONTHLY_PRICE_CONFIRMED_COST_REQUIRED" ? "UNKNOWN_COST" : "LEGACY_MIXED_UNRESOLVED",
       options: owners.map(({ product, listing }) => ({ barcode: product.barcode, optionId: String(listing.optionId ?? ""), productName: product.productName || product.barcode, unitsPerOrder: Number(listing.unitsPerOrder), currentCostKrw: costsByCode.get(product.barcode)?.unitCostKrw ?? 0, protectedCostKrw: protectedCosts.get(product.barcode) ?? 0 })), reason };
   });

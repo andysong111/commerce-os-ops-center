@@ -1352,7 +1352,7 @@ export function InternalChinaPurchaseDraftWorkspaceV2({
                       ) : (
                         <div className="mt-2 grid grid-cols-[1fr_auto] gap-1">
                           <div className="rounded-md border border-emerald-300 bg-emerald-50 px-2 py-1.5 text-[10px] font-black text-emerald-900">
-                            자동 품절 · {line.stockInputMode === "AUTO_NEW_SOURCING" ? "신규소싱 재고 0" : "품절전송 확정 0"}
+                            {line.stockInputMode === "AUTO_RECEIPT" ? "실입고 기준 정확재고" : line.stockInputMode === "AUTO_NEW_SOURCING" ? "자동 품절 · 신규소싱 재고 0" : "자동 품절 · 품절전송 확정 0"}
                           </div>
                           <button type="button" disabled={!editable || regenerating} aria-pressed={stagedDiscontinuations[line.barcode] === true} onClick={() => stageDiscontinuation(line.barcode)} className={`rounded-md border px-2 py-1.5 text-[10px] font-black disabled:opacity-40 ${stagedDiscontinuations[line.barcode] === true ? "border-amber-600 bg-amber-500 text-slate-950" : "border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100"}`}>단종예정</button>
                         </div>
