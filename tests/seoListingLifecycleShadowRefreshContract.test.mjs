@@ -69,3 +69,16 @@ test("manual same-origin refresh uses the same safe server path", () => {
   assert.match(apiRoute, /refreshSeoListingLifecycleShadowDaily/);
   assert.match(apiRoute, /externalMarketWrite: false/);
 });
+
+test("registry-only owners and recovered legacy goods enter the existing lifecycle without resetting its history", async () => {
+  const [reconcile, schema] = await Promise.all([
+    read("src/lib/seoListingLifecycleReconciliationServer.ts"),
+    read("supabase/migrations/20261204010000_seo_rotation_market_recoveries.sql"),
+  ]);
+  assert.match(route, /from\("seo_rotation_registration_owners"\)/);
+  assert.match(reconcile, /from\("seo_rotation_registration_registry"\)/);
+  assert.match(schema, /count\(launch_id\)=count\(\*\) and count\(distinct launch_id\)=1/);
+  assert.match(schema, /p\.owner_id=h\.owner_id/);
+  assert.match(schema, /coalesce\(nullif\(r\.launch_item_id,''\),h\.launch_id,''\)/);
+  assert.doesNotMatch(schema, /update public\.seo_listing_lifecycle_records/i);
+});

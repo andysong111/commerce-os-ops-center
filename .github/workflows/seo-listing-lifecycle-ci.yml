@@ -16,6 +16,7 @@ on:
       - "tests/seoListingLifecycleShadowRefreshContract.test.mjs"
       - "scripts/receipt-seo-browser-check.mjs"
       - "supabase/migrations/*receipt_seo*"
+      - "supabase/migrations/*seo_rotation_market_recoveries*"
       - "src/lib/seoListingLifecyclePolicy.ts"
       - "src/lib/seoListingLifecycleReconciliation.ts"
       - "src/lib/seoListingLifecycleReconciliationServer.ts"
@@ -109,6 +110,7 @@ jobs:
           src/lib/seoListingScheduledRun.ts
           src/lib/shoplingMarketAutoOrchestrationServer.ts
           src/app/api/seo-listing-lifecycle/route.ts
+          src/app/api/seo-listing-lifecycle/market-recovery/route.ts
           src/app/api/cron/seo-listing-lifecycle-shadow-refresh/route.ts
           src/app/api/seo-listing-lifecycle/capacity-readback/route.ts
           src/app/api/seo-listing-lifecycle/shopling-product-db-capacity-readback/route.ts
