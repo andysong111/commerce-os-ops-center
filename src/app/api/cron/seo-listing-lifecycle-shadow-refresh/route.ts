@@ -58,11 +58,12 @@ export async function GET(request: Request) {
     if (!configResult.ok) {
       throw new Error(`SEO_LIFECYCLE_CONFIG_UNAVAILABLE:${configResult.body.code}`);
     }
-    const [records, registrations] = await Promise.all([
+    const [records, registrations, registry] = await Promise.all([
       readSeoPages(() => admin.from("seo_listing_lifecycle_records").select("id,owner_id").in("state", ["LIVE", "PROTECTED"]),"id"),
       readSeoPages(() => admin.from("seo_run_jobs").select("run_id,owner_id").eq("registration_status","success"),"run_id"),
+      readSeoPages(() => admin.from("seo_rotation_registration_owners").select("owner_id"),"owner_id"),
     ]);
-    const ownerIds = [...new Set([...records,...registrations].map(r => text(r.owner_id)).filter(Boolean))];
+    const ownerIds = [...new Set([...records,...registrations,...registry].map(r => text(r.owner_id)).filter(Boolean))];
     const summaries: Array<Record<string, unknown>> = [];
     for (const ownerId of ownerIds) {
       const reconciliation = await reconcileSeoListingLifecycleShadow(

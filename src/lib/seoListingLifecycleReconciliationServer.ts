@@ -193,7 +193,7 @@ export async function reconcileSeoListingLifecycleShadow(
   const storedRegistryRows: UnknownRecord[] = [];
   for (let offset = 0; ; offset += READ_PAGE_SIZE) {
     const result = await admin
-      .from("shopling_product_group_registry")
+      .from("seo_rotation_registration_registry")
       .select(
         "owner_id,goods_key,launch_item_id,model_number,product_group_key,product_group_label,shopling_status,registered_at,first_seen_at,updated_at",
       )
