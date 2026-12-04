@@ -123,6 +123,31 @@ test("가격정책 성공은 상품 수와 모든 실패·불일치 수가 0일 
   assert.equal(SHOPLING_CANONICAL_PRICE_POLICY_VERSION, "2026-08-03-v1");
 });
 
+test("재등록 가격 완료는 이번 상품의 고유한 마켓별 저장 확인 행과 일치해야 한다", () => {
+  const keys = ["116303", "116360"];
+  const row = (goods_key, mall_key) => ({
+    goods_key, mall_key, required: true, status: "success", final_verification_status: "verified",
+  });
+  const rows = [row(keys[0], "SMALL_00069"), row(keys[1], "SMALL_00003")];
+  const artifact = (rows) => ({
+    status: "success", runStatus: "completed", artifactName: "price-result",
+    summary: {
+      status: "success", verification_supported: true, goods_key_count: 2,
+      required_update_count: 2, api_success_count: 2, verified_success_count: 2, rows,
+    },
+  });
+  assert.equal(isCanonicalPricePolicyResultSuccess(artifact(rows), keys), true);
+  assert.equal(isCanonicalPricePolicyResultTerminalFailure(artifact(rows), keys), false);
+  for (const wrong of [
+    [rows[0], rows[0]], [rows[0], row("116363", "SMALL_00003")],
+    [rows[0], {...rows[1], final_verification_status: "missing_price"}],
+    [rows[0]], undefined,
+  ]) {
+    assert.equal(isCanonicalPricePolicyResultSuccess(artifact(wrong), keys), false);
+    assert.equal(isCanonicalPricePolicyResultTerminalFailure(artifact(wrong), keys), true);
+  }
+});
+
 test("두 상품등록 화면은 중앙 가격정책 브리지를 렌더링한다", async () => {
   const standalonePage = await readFile(
     new URL("../src/app/shopling-product-upload-runner/page.tsx", import.meta.url),

@@ -204,7 +204,7 @@ export function ProductLaunchTrackerCanonicalPriceBridge() {
       if (
         isCanonicalPricePolicyResultSuccess(
           priceResult,
-          targets.goodsKeys.length,
+          targets.goodsKeys,
         )
       ) {
         patchItemPricePolicy(trackerState, itemId, {
@@ -227,9 +227,9 @@ export function ProductLaunchTrackerCanonicalPriceBridge() {
 
       if (
         !priceResponse.ok ||
-        isCanonicalPricePolicyResultTerminalFailure(priceResult, targets.goodsKeys.length)
+        isCanonicalPricePolicyResultTerminalFailure(priceResult, targets.goodsKeys)
       ) {
-        const message = canonicalPricePolicyResultMessage(priceResult);
+        const message = canonicalPricePolicyResultMessage(priceResult, targets.goodsKeys);
         patchItemPricePolicy(trackerState, itemId, {
           status: "failed",
           requestId,

@@ -1780,7 +1780,7 @@ export function ProductLaunchFlow() {
     uploadSuccess: goodsKeys.length > 0,
     uploadFailed: hasUploadFailure(uploadActionsResult),
     priceActive: priceRunning || priceFetching || pricePolling,
-    priceSuccess: isCanonicalPricePolicyResultSuccess(priceActionsResult, goodsKeys.length),
+    priceSuccess: isCanonicalPricePolicyResultSuccess(priceActionsResult, goodsKeys),
     priceFailed: hasPriceFailure(priceActionsResult),
     keywordActive:
       keywordBusy === "dispatch" ||
@@ -1823,7 +1823,7 @@ export function ProductLaunchFlow() {
     manualTitleSummary.manual_verification_required === true;
   const manualTitleFlowComplete =
     isSuccessfulUploadResult(uploadActionsResult, uploadRows.length) &&
-    isCanonicalPricePolicyResultSuccess(priceActionsResult, goodsKeys.length) &&
+    isCanonicalPricePolicyResultSuccess(priceActionsResult, goodsKeys) &&
     manualTitleRemainingReady &&
     manualTitleOperatorConfirmedComplete;
   const manualApplyReadyForFinalPrice =
@@ -1831,7 +1831,7 @@ export function ProductLaunchFlow() {
   const manualApplyPriceRepairRequired =
     isManualApplyPriceRepairRequired(manualApplyResult);
   const finalPriceDone =
-    isCanonicalPricePolicyResultSuccess(finalPriceActionsResult, goodsKeys.length) &&
+    isCanonicalPricePolicyResultSuccess(finalPriceActionsResult, goodsKeys) &&
     getPriceCounts(finalPriceActionsResult, goodsKeys.length).failCount === 0;
   const finalPriceDispatchFailed =
     String(finalPriceRunResult?.status ?? "").toLowerCase() === "error";
@@ -1849,7 +1849,7 @@ export function ProductLaunchFlow() {
       !!serialMallTitleResumeRequestId);
   const actualApplyDone =
     manualTitleFlowComplete ||
-    (isCanonicalPricePolicyResultSuccess(priceActionsResult, goodsKeys.length) &&
+    (isCanonicalPricePolicyResultSuccess(priceActionsResult, goodsKeys) &&
       manualApplyReadyForFinalPrice &&
       finalPriceDone);
   const priceIssueState = getPriceIssueState(
@@ -1865,7 +1865,7 @@ export function ProductLaunchFlow() {
     cockpit,
   });
   const derivedStage = deriveLaunchStage({
-    goodsKeyCount: goodsKeys.length,
+    expectedGoodsKeys: goodsKeys,
     uploadActionsResult,
     uploadRowsCount: uploadRows.length,
     priceActionsResult,
@@ -2287,7 +2287,7 @@ export function ProductLaunchFlow() {
     if (!autopilotEnabled) return;
     if (
       !priceRequestId ||
-      !isCanonicalPricePolicyResultSuccess(priceActionsResult, goodsKeys.length) ||
+      !isCanonicalPricePolicyResultSuccess(priceActionsResult, goodsKeys) ||
       goodsKeys.length === 0
     )
       return;
@@ -2307,7 +2307,7 @@ export function ProductLaunchFlow() {
   }, [
     autopilotEnabled,
     dispatchKeywordEngine,
-    goodsKeys.length,
+    goodsKeys,
     keywordBusy,
     keywordDispatchResult,
     keywordPolling,
@@ -5384,7 +5384,7 @@ function removeStorageKeysByPrefix(storage: Storage, prefixes: string[]) {
   }
 }
 function deriveLaunchStage({
-  goodsKeyCount,
+  expectedGoodsKeys,
   uploadActionsResult,
   uploadRowsCount,
   priceActionsResult,
@@ -5394,7 +5394,7 @@ function deriveLaunchStage({
   manualCandidatesReady,
 }: {
   uploadActionsResult: UploadActionsResult | null;
-  goodsKeyCount: number;
+  expectedGoodsKeys: string[];
   uploadRowsCount: number;
   priceActionsResult: PriceActionsResult | null;
   keywordRunsResult: KeywordRunsResult | null;
@@ -5404,7 +5404,7 @@ function deriveLaunchStage({
 }) {
   if (!isSuccessfulUploadResult(uploadActionsResult, uploadRowsCount))
     return "상품업로드";
-  if (!isCanonicalPricePolicyResultSuccess(priceActionsResult, goodsKeyCount)) return "가격설정";
+  if (!isCanonicalPricePolicyResultSuccess(priceActionsResult, expectedGoodsKeys)) return "가격설정";
   if (
     !isFinalKeywordRuns(keywordRunsResult) &&
     keywordApplyState?.dryRunStatus !== "success"
@@ -5419,7 +5419,7 @@ function deriveLaunchStage({
     return "실제 반영 대기";
   if (
     isKeywordRealApplySuccess(keywordApplyState) &&
-    !isCanonicalPricePolicyResultSuccess(finalPriceActionsResult, goodsKeyCount)
+    !isCanonicalPricePolicyResultSuccess(finalPriceActionsResult, expectedGoodsKeys)
   )
     return "가격 최종 재적용";
   return "출시 완료";

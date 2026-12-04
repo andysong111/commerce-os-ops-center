@@ -145,8 +145,9 @@ export function extractCanonicalPriceTargetsFromTrackerItem(
 
 export function isCanonicalPricePolicyResultSuccess(
   value: unknown,
-  expectedGoodsKeyCount: number,
+  expected: number | readonly string[],
 ) {
+  const expectedGoodsKeyCount = typeof expected === "number" ? expected : expected.length;
   if (expectedGoodsKeyCount < 1) return false;
   const root = record(value);
   const summary = record(root.summary);
@@ -154,6 +155,22 @@ export function isCanonicalPricePolicyResultSuccess(
   const required = numeric(summary.required_update_count);
   if (!Number.isSafeInteger(required) || required < expectedGoodsKeyCount ||
       numeric(summary.api_success_count) !== required || numeric(summary.verified_success_count) !== required) return false;
+  if (typeof expected !== "number") {
+    if (!Array.isArray(summary.rows)) return false;
+    const expectedKeys = new Set(expected);
+    const verifiedKeys = new Set<string>();
+    const pairs = new Set<string>();
+    for (const row of summary.rows.map(record).filter(row => row.required === true)) {
+      const key = text(row.goods_key);
+      const market = text(row.mall_key);
+      const pair = key + "/" + market;
+      if (!expectedKeys.has(key) || !/^SMALL_\d{5}$/.test(market) || pairs.has(pair) ||
+          row.status !== "success" || (row.final_verification_status ?? row.verification_status) !== "verified") return false;
+      verifiedKeys.add(key);
+      pairs.add(pair);
+    }
+    if (pairs.size !== required || verifiedKeys.size !== expectedGoodsKeyCount) return false;
+  }
 
   const failureFields = [
     "fail_count",
@@ -176,7 +193,7 @@ export function isCanonicalPricePolicyResultSuccess(
   return goodsKeyCount === expectedGoodsKeyCount;
 }
 
-export function isCanonicalPricePolicyResultTerminalFailure(value: unknown, expectedGoodsKeyCount?: number) {
+export function isCanonicalPricePolicyResultTerminalFailure(value: unknown, expectedGoodsKeyCount?: number | readonly string[]) {
   const root = record(value);
   const summary = record(root.summary);
   const rootStatus = normalized(root.status);
@@ -188,16 +205,18 @@ export function isCanonicalPricePolicyResultTerminalFailure(value: unknown, expe
   if (["error", "failed", "blocked", "partial_failure"].includes(summaryStatus)) {
     return true;
   }
-  return phase === "artifact_ready" && Boolean(summaryStatus) &&
+  const finalArtifact = phase === "artifact_ready" ||
+    (rootStatus === "success" && normalized(root.runStatus) === "completed" && Boolean(root.artifactName));
+  return finalArtifact && Boolean(summaryStatus) &&
     (summaryStatus !== "success" || (expectedGoodsKeyCount !== undefined && !isCanonicalPricePolicyResultSuccess(value, expectedGoodsKeyCount)));
 }
 
-export function canonicalPricePolicyResultMessage(value: unknown) {
+export function canonicalPricePolicyResultMessage(value: unknown, expected?: readonly string[]) {
   const root = record(value);
   const summary = record(root.summary);
   const errors = Array.isArray(summary.errors) ? summary.errors : [];
   const firstError = errors.length > 0 ? record(errors[0]) : {};
-  if (normalized(summary.status) === "success" && !isCanonicalPricePolicyResultSuccess(value,numeric(summary.goods_key_count))) {
+  if (normalized(summary.status) === "success" && !isCanonicalPricePolicyResultSuccess(value, expected ?? numeric(summary.goods_key_count))) {
     return "쇼핑몰별 저장가를 다시 조회한 결과가 부족합니다. 상품별 판매가와 소비자가를 확인하세요.";
   }
   return (

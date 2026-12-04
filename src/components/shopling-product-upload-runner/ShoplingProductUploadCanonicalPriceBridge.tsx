@@ -290,7 +290,7 @@ export function ShoplingProductUploadCanonicalPriceBridge() {
       if (
         isCanonicalPricePolicyResultSuccess(
           priceResult,
-          chunk.goodsKeys.length,
+          chunk.goodsKeys,
         )
       ) {
         chunk.status = "success";
@@ -314,10 +314,10 @@ export function ShoplingProductUploadCanonicalPriceBridge() {
       }
       if (
         !priceResponse.ok ||
-        isCanonicalPricePolicyResultTerminalFailure(priceResult, chunk.goodsKeys.length)
+        isCanonicalPricePolicyResultTerminalFailure(priceResult, chunk.goodsKeys)
       ) {
         chunk.status = "failed";
-        chunk.message = canonicalPricePolicyResultMessage(priceResult);
+        chunk.message = canonicalPricePolicyResultMessage(priceResult, chunk.goodsKeys);
         writeStoredPlan(plan);
         setState({
           status: "error",
