@@ -9,7 +9,7 @@ import {
   domeObservation,
   matchStorefront,
 } from "../src/lib/receiptMarketObservation.ts";
-import { manualProgress } from "../src/lib/receiptManualFlow.ts";
+import { manualProgress, receiptWorkflowMode } from "../src/lib/receiptManualFlow.ts";
 import {
   planMarketRows,
   serialCursor,
@@ -19,6 +19,12 @@ import {
 } from "../src/lib/receiptSerialFlow.ts";
 
 const codes = ["BZZ1-1", "BZZ1-2"];
+test("a new purchase cycle cannot choose the legacy sender while the live gate is closed", () => {
+  assert.deepEqual(receiptWorkflowMode(false, false, false), { workflowVersion: 2, liveEnabled: false });
+  assert.deepEqual(receiptWorkflowMode(false, false, true), { workflowVersion: 2, liveEnabled: true });
+  assert.deepEqual(receiptWorkflowMode(false, true, false), { workflowVersion: 1, liveEnabled: true });
+  assert.deepEqual(receiptWorkflowMode(true, true, false), { workflowVersion: 2, liveEnabled: false });
+});
 const fixture = codes.map((b, i) => ({
   goods_key: "801010",
   model_no: "MOCK104",

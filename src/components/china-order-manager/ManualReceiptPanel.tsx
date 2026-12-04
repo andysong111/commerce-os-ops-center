@@ -149,6 +149,7 @@ export function ManualReceiptPanel({draftId,month,ready,children}:{draftId:strin
     {ready && <ReceiptUniversePanel key={draftId+month} draftId={draftId} month={month} onChecked={setClearance}/>}
     {!ready?<p>입고와 실제 비용을 확정하면 시작할 수 있습니다.</p>:!state?<button className={btn} disabled={busy} onClick={()=>void run(async()=>{await refresh();})}>송신 상태 조회</button>:state.done?<p className="text-emerald-300">전송 완료 확인됨 · 다음 단계로 진행할 수 있습니다.</p>:<>
       {state.workflowVersion===2?<p>판매상태·가격 저장 및 재조회 → 상품 판매중 송신 → 옵션 상태·추가금 함께 송신 → 쇼핑몰별 판매가 송신 → 마켓 반영 대조</p>:<p>기존 작업 · 상품 판매중 송신 → 입고 옵션 송신 → 쇼핑몰별 가격 송신 → 가격 반영 후 옵션 송신</p>}
+      {state.workflowVersion===2 && !state.liveEnabled && <p>현재는 실입고 전체 대조 테스트를 사용할 수 있습니다. 실제 송신은 운영 검증 후 열립니다.</p>}
       {!state.priorTransmission && next!=="complete" && <div className="space-y-1">
         <button className={btn} disabled={busy || !state.codes.length || (state.workflowVersion===2 && (!state.liveEnabled || (!state.serialActive && clearance?.scope!==state.scope)))} onClick={()=>void run(sendSerial)}>{state.workflowVersion===2?(state.serialActive?"순차 송신 이어가기":"검증된 실입고 상품 순차 송신"):state.serialActive?"200건 묶음 송신 이어가기":"200건씩 순차 자동 송신"}</button>
         <p>{state.workflowVersion===2?"같은 상품의 계정 행만 최대 100개씩 송신합니다. 원래 결과창에서 전부 확인한 뒤 다음 묶음으로 넘어갑니다.":"기존 작업의 200행 묶음을 이어갑니다."}</p>
@@ -159,7 +160,7 @@ export function ManualReceiptPanel({draftId,month,ready,children}:{draftId:strin
       {state.workflowVersion!==2 && !state.serialActive && state.stock.pending.length>0 && <button className={btn} disabled={busy} onClick={()=>void run(prepareStock)}>상품·옵션 판매중 API 저장 ({state.stock.pending.length} B코드)</button>}
       {!state.serialActive && next==="parent" && <><p>A21에서 상품번호를 조회하고 대상 마켓 행을 선택하세요. 상품 수정전송 → 상품판매상태송신 → 판매중으로 송신하세요.</p><CopyKeys values={state.stock.keys} label="상품 판매중 · 샵플링상품코드"/></>}
       {!state.serialActive && next==="options" && <><p>상품 판매중 송신이 접수된 다중옵션 상품입니다. A21에서 옵션송신을 선택하세요.</p><CopyKeys values={state.stock.optionKeys} label="입고 옵션 · 샵플링상품코드"/></>}
-      {!state.serialActive && state.saleReady && (!state.hasRun || state.prices.waiting.length>0) && <button className={btn} disabled={busy} onClick={()=>void run(preparePrices)}>쇼핑몰별 가격 API 저장·재조회</button>}
+      {state.workflowVersion!==2 && !state.serialActive && state.saleReady && (!state.hasRun || state.prices.waiting.length>0) && <button className={btn} disabled={busy} onClick={()=>void run(preparePrices)}>쇼핑몰별 가격 API 저장·재조회</button>}
       {!state.serialActive && prices && <><p>{next==="price"?"A21 쇼핑몰별 판매가를 선택하고, 표시된 마켓 행만 선택 → 일반내용수정 → 판매가 ‘수정’ → 상품수정 송신":"같은 상품번호와 대상 마켓 행을 선택한 뒤 옵션송신을 실행하세요."}</p>
         {state.prices.groups.map(g=><CopyKeys key={g.malls.join(",")} label={g.malls.map(m=>names.get(m)||m).join(" · ")+" / 샵플링상품코드"} values={g.keys}/>)}</>}
       {!!state.prices.held.length && <details><summary>가격 보류·유지 {state.prices.held.length}상품</summary><p className="break-all">{state.prices.held.join(", ")}</p></details>}

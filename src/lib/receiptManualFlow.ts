@@ -8,6 +8,10 @@ export type ManualEvent = {
   fingerprint?: string; occurredAt?: string; version?:2; universeId?:string; retired?:string[]; eligible?:string[]; eligibleCodes?:string[]; universeHeld?:number;
   marketCheck?:{priceHash:string;id:string;reason:string|null;checkedAt:string};
 };
+export function receiptWorkflowMode(verified: boolean, existing: boolean, enableLive: boolean) {
+  const legacy = existing && !verified;
+  return { workflowVersion: legacy ? 1 : 2, liveEnabled: legacy || enableLive };
+}
 export function manualHash(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }

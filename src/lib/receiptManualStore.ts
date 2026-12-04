@@ -3,7 +3,7 @@ import { monthlyMonth, purchaseRunDraftId } from "./monthlyPriceCore";
 import { readReceiptJournal, readReceiptOnSaleStatus } from "./receiptOnSaleStore";
 import { receiptOnSaleTargets } from "./receiptOnSaleCore";
 import { storeInventoryOperation } from "./inventoryStockControl";
-import { manualHash, manualProgress, receiptScope, type ManualEvent } from "./receiptManualFlow";
+import { manualHash, manualProgress, receiptScope, receiptWorkflowMode, type ManualEvent } from "./receiptManualFlow";
 import { resolveShoplingStockItem } from "./shopling/shoplingStockBatchService";
 import { validateStockProductStep } from "./shopling/shoplingStockBatchPlan";
 import { planShoplingGoodsKeyTransmission } from "./shopling/shoplingGoodsKeyTransmission";
@@ -87,8 +87,7 @@ export async function readManualRun(id: unknown, month: unknown) {
     unresolved:marketRows.filter(r=>r.mall!=="SMALL_00069" || !!checks.get(r.id)?.reason).length};
   const legacy=c.events.some(e=>!["serialStart","serialPermit","serialResult","serialPlan"].includes(e.type)) && !progress.verifiedFlow;
   const originalFlow=!progress.verifiedFlow && (legacy||serialActive||prices.items.some(i=>!!i.transmission));
-  return {...progress,serialActive,serial,serialHistory,markets,workflowVersion:progress.verifiedFlow || (!originalFlow && process.env.RECEIPT_VERIFIED_LIVE_ENABLED==="1")?2:1,
-    liveEnabled:originalFlow||process.env.RECEIPT_VERIFIED_LIVE_ENABLED==="1",
+  return {...progress,serialActive,serial,serialHistory,markets,...receiptWorkflowMode(progress.verifiedFlow,originalFlow,process.env.RECEIPT_VERIFIED_LIVE_ENABLED==="1"),
     codes:c.codes, priorTransmission:!serialActive && prices.items.some(i=>!!i.transmission),runId:prices.run?.id};
 }
 export async function verifyNextReceiptMarket(draftId:string,month:string){
