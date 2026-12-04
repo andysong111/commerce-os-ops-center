@@ -52,14 +52,14 @@ function priorStockDrafts(receipts: Record<string, unknown>[], selected: Record<
   return drafts;
 }
 
-export async function loadMonthlyPriceSources(monthInput: unknown, selectedDraft?: string): Promise<MonthlyPriceSources> {
+export async function loadMonthlyPriceSources(monthInput: unknown, selectedDraft?: string, planningRead?: ReturnType<typeof loadProductPlanningSnapshot>): Promise<MonthlyPriceSources> {
   const month = monthlyMonth(monthInput);
   const [receipts, closes, preps, overrides, planning] = await Promise.all([
     allOperations("CHINA_ORDER_COMMITMENT_EVENT", "ops-center-internal-china-receipt"),
     allOperations("INTERNAL_CHINA_FORWARDER_COST_CLOSE"),
     allOperations("INTERNAL_CHINA_PURCHASE_PREP"),
     allOperations("INTERNAL_CHINA_PURCHASE_QUANTITY_OVERRIDE"),
-    loadProductPlanningSnapshot(),
+    planningRead ?? loadProductPlanningSnapshot(),
   ]);
   const selection = selectedDraft === undefined ? {} : { draftId: purchaseRunDraftId(selectedDraft) };
   const currentReceipts = receipts.filter((row) => {

@@ -62,6 +62,26 @@ try{
   await page.getByText("판매상태 미확인 · 가격 미확인 · 옵션 미확인").waitFor();
   assert.equal(new Set(auditAttempts).size,1);assert.equal(events.length,before);
   console.log("PASS · real stage 6 read-only check resumes same inspection and surfaces an omitted listing without transmission");
+  const correctionRegion=page.getByRole("region",{name:"입고차시 수정 대상표"});
+  const lookups=[];
+  await page.route("**/api/china-order-manager/receipt-universe/corrections?**",async r=>{
+    assert.equal(r.request().method(),"GET");
+    const query=new URL(r.request().url()).searchParams;
+    lookups.push(query.get("q"));
+    const link={id:"3251440",key:"112838",mall:"SMALL_00069",account:"everysale999",code:"44068148"};
+    const rows=[{link,name:"멀티탭 트레이",group:"도매3",market:"도매꾹",codes:["BDE1-1"],base:9500,target:null,
+      parent:"일치",options:"확인 필요",price:"인상 필요",reason:"판매 구성 확인",details:[{barcode:"BDE1-1",optionId:"22988193",name:"블랙/40cm",cost:5057,current:9500,unitPrice:11130,units:null,offer:null,available:true,targetSurcharge:null}]}];
+    await r.fulfill({json:{checkedAt:"2026-12-04T22:40:34Z",counts:{"전체":1,"판매중 전환":0,"옵션 수정":0,"가격 인상":1,"가격 인하":0,"확인 필요":1},unlinkedCodes:[],total:1,page:0,size:30,rows}});
+  });
+  const auditCalls=calls;
+  await correctionRegion.getByRole("button",{name:/저장된 대조로/}).click();
+  await correctionRegion.getByText(/개당 정책가 11,130원/).waitFor();
+  await correctionRegion.getByRole("button",{name:"가격 인상 1"}).click();
+  await correctionRegion.getByRole("textbox").fill("112838");
+  await correctionRegion.getByRole("button",{name:"검색",exact:true}).click();
+  await correctionRegion.getByRole("button",{name:/저장된 대조로/}).waitFor();
+  assert.equal(lookups.at(-1),"112838");assert.equal(calls,auditCalls);assert.equal(events.length,before);
+  console.log("PASS · saved November correction sheet filters without starting an audit or transmission");
   assert.equal(await page.getByRole("textbox").last().inputValue(),"10001,10002");
   await page.getByRole("button",{name:"상품 판매중 송신 접수 기록",exact:true}).click();
   await page.getByRole("button",{name:"입고 옵션 송신 접수 기록"}).waitFor();
