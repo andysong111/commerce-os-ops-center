@@ -28,6 +28,7 @@ import { PRODUCT_GROUP_MARKET_REGISTRY } from "./productGroupMarketRegistry";
 import { normalizeInternalPriceGroup } from "./internalChinaPriceGroupPolicy";
 import { readReceiptStorefront, matchStorefront, type StorefrontObservation } from "./receiptMarketObservation";
 import { storefrontWork, summarizeMarkets, type MarketAuditRow } from "./receiptUniverseCoverage";
+import { readMarketSlice } from "./receiptUniverseMarketReads";
 
 const operationType = "RECEIPT_REGISTERED_CATALOG_AUDIT";
 type Segment = {
@@ -286,19 +287,17 @@ export async function readReceiptUniverse(
       directs.set(keys.join(","), direct);
       if (++processed >= 2) break;
     }
+    let marketPending=false;
     if(!processed){
       const links=[...directs.values()].flatMap(d=>d.links);
-      const started=Date.now();
-      for(let round=0;round<8 && Date.now()-started<15000;round++){
-        const {due}=storefrontWork(links,observations);
-        if(!due.length)break;
-        const results=await Promise.all(due.map(readReceiptStorefront));
-        await persist("storefront:"+manualHash(results.map(o=>o.link.id)),{storefront:results});
+      const {queues}=storefrontWork(links,observations);
+      marketPending=queues.length>0;
+      if(marketPending)await readMarketSlice(queues,readReceiptStorefront,async results=>{
+        await persist("storefront-pool:"+manualHash(results.map(o=>o.link.id).sort()),{storefront:results});
         for(const o of results)observations.set(o.link.id,o);
-        processed+=results.length;
-      }
+      });
     }
-    if (!processed) {
+    if (!processed && !marketPending) {
       const [source, existing, receipts] = await Promise.all([
         loadMonthlyPriceSources(ctx.month, ctx.draftId),
         loadMonthlyPriceStatus(ctx.month, ctx.draftId),

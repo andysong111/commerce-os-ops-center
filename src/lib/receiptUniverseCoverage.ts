@@ -10,6 +10,7 @@ export function storefrontWork(
 ) {
   const blocked = new Map<string, string>();
   const attempts = new Map<string, number>();
+  const lastRead = new Map<string, number>();
   const seen = new Set<string>();
   for (const link of links) {
     if (seen.has(link.id)) throw Error("중복된 마켓 연동번호 확인 필요");
@@ -24,6 +25,12 @@ export function storefrontWork(
     )
       throw Error("저장된 관측의 마켓 계정·상품번호가 달라졌습니다.");
     attempts.set(link.mall, (attempts.get(link.mall) ?? 0) + 1);
+    const completedAt = Date.parse(o.checkedAt);
+    if (Number.isFinite(completedAt))
+      lastRead.set(
+        link.mall,
+        Math.max(lastRead.get(link.mall) ?? 0, completedAt),
+      );
     if (o.holdMarket) blocked.set(link.mall, o.reason ?? "접근 제한");
   }
   const deferred = (l: StorefrontLink) =>
@@ -32,20 +39,23 @@ export function storefrontWork(
       : blocked.has(l.mall)
         ? "이번 조회 보류 · " + blocked.get(l.mall)
         : "";
-  const perMarket = new Map<string, StorefrontLink>();
+  const perMarket = new Map<string, StorefrontLink[]>();
   let done = 0;
   for (const l of links) {
     if (observations.has(l.id) || deferred(l)) done++;
-    else if (!perMarket.has(l.mall)) perMarket.set(l.mall, l);
+    else {
+      const list = perMarket.get(l.mall);
+      if (list) list.push(l);
+      else perMarket.set(l.mall, [l]);
+    }
   }
-  const due = [...perMarket.values()]
+  const queues = [...perMarket]
     .sort(
-      (a, b) =>
-        (attempts.get(a.mall) ?? 0) - (attempts.get(b.mall) ?? 0) ||
-        a.mall.localeCompare(b.mall),
+      ([a], [b]) =>
+        (attempts.get(a) ?? 0) - (attempts.get(b) ?? 0) || a.localeCompare(b),
     )
-    .slice(0, 6);
-  return { due, done, deferred };
+    .map(([mall, links]) => ({ links, lastReadAt: lastRead.get(mall) ?? 0 }));
+  return { queues, done, deferred };
 }
 export type MarketAuditRow = StorefrontLink & {
   base?: number;
