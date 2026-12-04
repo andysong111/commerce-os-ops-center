@@ -51,7 +51,6 @@ try{
   });
   await page.getByRole("button",{name:"실입고 전체 대조 테스트 (송신 없음)"}).click();
   await page.getByText("조회 구간 재확인").waitFor();await page.reload();
-  await page.getByRole("button",{name:"실입고 전체 대조 테스트 (송신 없음)"}).click();
   await page.getByText("상품코드별 확인 내용 1건").click();
   await page.getByText("가격 후보에서 상품·옵션 누락",{exact:true}).waitFor();
   assert.equal(new Set(auditAttempts).size,1);assert.equal(events.length,before);

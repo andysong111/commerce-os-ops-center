@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { readReceiptUniverse } from "@/lib/receiptUniverseStore";
 
 type Progress = Awaited<ReturnType<typeof readReceiptUniverse>>;
@@ -16,8 +16,14 @@ export function ReceiptUniversePanel({
   const [progress, setProgress] = useState<Progress | null>(null);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
+  const [login, setLogin] = useState("");
   const [filter, setFilter] = useState("");
   const active = useRef<AbortController | null>(null);
+  const sessionKey = "receipt-universe:" + draftId + ":" + month;
+  const resumeInspection = useEffectEvent(() => { void inspect(); });
+  useEffect(() => {
+    if (localStorage.getItem(sessionKey)) resumeInspection();
+  }, [sessionKey]);
   useEffect(
     () => () => {
       active.current?.abort();
@@ -31,9 +37,9 @@ export function ReceiptUniversePanel({
     active.current = controller;
     setWorking(true);
     setError("");
+    setLogin("");
     onChecked(null);
     try {
-      const sessionKey = "receipt-universe:" + draftId + ":" + month;
       const attempt = localStorage.getItem(sessionKey) || crypto.randomUUID();
       localStorage.setItem(sessionKey, attempt);
       while (!controller.signal.aborted) {
@@ -47,6 +53,10 @@ export function ReceiptUniversePanel({
             signal: controller.signal,
           },
         );
+        if (response.status === 403) {
+          const next = location.pathname + location.search + "#monthly-price";
+          setLogin("/login?force=1&next=" + encodeURIComponent(next));
+        }
         if (!response.ok)
           throw Error(
             (await response.json().catch(() => null))?.message ||
@@ -117,6 +127,7 @@ export function ReceiptUniversePanel({
           {error}
         </p>
       )}
+      {login && <a href={login} className="underline">운영 계정으로 로그인하고 대조 이어가기</a>}
       {report && (
         <>
           <p>
