@@ -133,7 +133,7 @@ async function advancePricePolicy(item: UnknownRecord, now: string) {
       };
       return true;
     }
-    if (isCanonicalPricePolicyResultTerminalFailure(actual)) {
+    if (isCanonicalPricePolicyResultTerminalFailure(actual, targets.goodsKeys.length)) {
       item.pricePolicy = {
         ...current,
         required: true,

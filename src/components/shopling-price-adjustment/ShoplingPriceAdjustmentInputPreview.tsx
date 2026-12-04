@@ -563,12 +563,12 @@ export function ShoplingPriceAdjustmentInputPreview() {
 
     <section className="rounded-2xl border border-emerald-200 bg-white p-6 shadow-sm">
       <h2 className="text-xl font-bold text-slate-950">10원 단위 올림 계산 검산</h2>
-      <p className="mt-2 text-sm text-slate-600">현재 판매가를 조정한 뒤 10원 단위로 올리고, 소비자가 1.5배·원가 0.5배를 계산합니다.</p>
+      <p className="mt-2 text-sm text-slate-600">현재 판매가를 조정한 뒤 10원 단위로 올리고, 소비자가 2배·원가 0.5배를 계산합니다.</p>
       <div className="mt-5 grid gap-4 sm:grid-cols-2">
         <label className="text-sm font-semibold text-slate-700">현재 판매가<input value={sampleSellPrice} onChange={(event) => setSampleSellPrice(event.target.value)} inputMode="numeric" className="mt-2 w-full rounded-lg border p-3" /></label>
         <label className="text-sm font-semibold text-slate-700">인상·인하율<input value={sampleRate} onChange={(event) => setSampleRate(event.target.value)} placeholder="10 또는 -5" className="mt-2 w-full rounded-lg border p-3" /></label>
       </div>
-      {sample.result ? <dl className="mt-5 grid gap-3 sm:grid-cols-3"><ResultCell label="변경 판매가" value={`${sample.result.sellPrice.toLocaleString("ko-KR")}원`} /><ResultCell label="소비자가 (×1.5)" value={`${sample.result.consumerPrice.toLocaleString("ko-KR")}원`} /><ResultCell label="원가 (×0.5)" value={`${sample.result.purchasePrice.toLocaleString("ko-KR")}원`} /></dl> : <p className="mt-4 rounded-lg bg-amber-50 p-3 text-sm font-semibold text-amber-900">{sample.error}</p>}
+      {sample.result ? <dl className="mt-5 grid gap-3 sm:grid-cols-3"><ResultCell label="변경 판매가" value={`${sample.result.sellPrice.toLocaleString("ko-KR")}원`} /><ResultCell label="소비자가 (×2)" value={`${sample.result.consumerPrice.toLocaleString("ko-KR")}원`} /><ResultCell label="원가 (×0.5)" value={`${sample.result.purchasePrice.toLocaleString("ko-KR")}원`} /></dl> : <p className="mt-4 rounded-lg bg-amber-50 p-3 text-sm font-semibold text-amber-900">{sample.error}</p>}
     </section>
 
     <section className="rounded-2xl border border-slate-200 bg-slate-50 p-5 text-sm leading-6 text-slate-700">

@@ -267,6 +267,14 @@ test('base-only write preserves option structure entirely, and option writes nev
   const simple=loadModule('../src/lib/shopling/simpleXml.ts',{});
   const shop=loadModule('../src/lib/monthlyPriceShopling.ts',{'@/lib/shopling/shoplingReadClient':{},'@/lib/shopling/shoplingCurrentPriceResolver':{},'@/lib/shopling/shoplingTlsTransport':{},'@/lib/shopling/simpleXml':simple,'@/lib/monthlyPriceCore':core});
   const p=core.buildMonthlyPricePlan(candidate(),live(),observation()), w=p.writes[0];
+  const old={sellPrice:2990,consumerPrice:1545,purchasePrice:515};
+  const paired={kind:"MALL_PRICE",mallKey:"SMALL_00165",consumerPolicy:"DOUBLE_MALL_SELL_PRICE",before:old,target:{...old,consumerPrice:5980}};
+  assert.equal(core.assertMonthlyWritePreimage(paired,old),"WRITE");
+  const repair=shop.buildMonthlyPriceWriteXml("116303",paired,{loginId:"t",companyId:"t",authKey:"t"},true,true);
+  assert.match(repair,/<list_price>5980<\/list_price>/);
+  assert.doesNotMatch(repair,/<org_price>|<options>|<sale_status>/);
+  assert.equal(core.assertMonthlyWritePreimage(paired,paired.target),"ALREADY_APPLIED");
+  assert.throws(()=>shop.buildMonthlyPriceWriteXml("116303",{...paired,target:{...old,consumerPrice:5981}},{loginId:"t",companyId:"t",authKey:"t"}),/POLICY_VIOLATION/);
   const lower=core.buildMonthlyPricePlan({...candidate(),pricingBasis:"RECEIVED_COST"},live(8000),observation(8250));
   for(const write of lower.writes){
     assert.throws(()=>shop.buildMonthlyPriceWriteXml(goodsKey,write,{loginId:"test",companyId:"test",authKey:"test"}),/POLICY_VIOLATION/);

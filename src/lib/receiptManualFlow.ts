@@ -18,7 +18,7 @@ export function manualStockPlan(codes: string[], events: ManualEvent[]) {
   const pending: string[] = [];
   for (const barcode of codes) {
     const rows = events.find(e => e.type === "indexed" && e.barcode === barcode)?.products;
-    if (!rows) { pending.push(barcode); continue; }
+    if (!rows?.length) { pending.push(barcode); continue; }
     for (const row of rows) {
       products.set(row.key, Boolean(products.get(row.key) || row.multi));
       if (!events.some(e => e.type === "saved" && e.barcode === barcode && e.key === row.key)) pending.push(barcode);
@@ -48,7 +48,8 @@ export function manualProgress(scope: string, codes: string[], events: ManualEve
   const logs = events.filter(e=>e.scope === scope);
   const stock = manualStockPlan(codes,logs), prices = manualPricePlan(items);
   const covered = new Set(items.map(i=>i.goods_key));
-  if(hasRun) prices.held.push(...stock.keys.filter(k=>!covered.has(k)));
+  const missingKeys = hasRun ? stock.keys.filter(key => !covered.has(key)) : [];
+  prices.held.push(...missingKeys);
   const stockHash = manualHash([scope,stock.keys,stock.optionKeys]);
   const priceHash = manualHash([stockHash,prices.fingerprint,prices.held.slice().sort()]);
   const seen = (stage: ManualStage, hash: string) => logs.some(e=>e.type === stage && e.fingerprint === hash);
@@ -59,11 +60,12 @@ export function manualProgress(scope: string, codes: string[], events: ManualEve
   const saleReady = !!codes.length && !stock.pending.length && parent && options;
   const price = !prices.groups.length || seen("price",priceHash);
   const pricedOptions = !prices.groups.length || seen("pricedOptions",priceHash);
-  const normalDone = saleReady && hasRun && !prices.waiting.length && price && pricedOptions && seen("complete",priceHash);
+  const normalDone = saleReady && hasRun && !missingKeys.length && !prices.waiting.length && price && pricedOptions && seen("complete",priceHash);
   const externalHash=manualHash([scope,prices.fingerprint,"operator-worksheet"]);
-  const externalDone = logs.some(e=>e.type === "externalComplete" && e.fingerprint === externalHash);
+  const externalReady = !!codes.length && hasRun && items.length > 0 && !missingKeys.length && !prices.waiting.length;
+  const externalDone = externalReady && logs.some(e=>e.type === "externalComplete" && e.fingerprint === externalHash);
   const next: ManualStage | null = !codes.length || normalDone || externalDone || stock.pending.length ? null
-    : !parent ? "parent" : !options ? "options" : !hasRun || prices.waiting.length ? null : !price ? "price" : !pricedOptions ? "pricedOptions" : "complete";
+    : !parent ? "parent" : !options ? "options" : !hasRun || prices.waiting.length ? null : !price ? "price" : !pricedOptions ? "pricedOptions" : missingKeys.length ? null : "complete";
   const nextHash=next==="parent"?stockHash:next==="options"?optionsHash:priceHash;
-  return { scope,stock,prices,externalHash,nextHash,parent,options,saleReady,price,pricedOptions,done:normalDone || externalDone, externalDone, next, stockHash,priceHash,hasRun };
+  return { scope,stock,prices,missingKeys,externalHash,externalReady,nextHash,parent,options,saleReady,price,pricedOptions,done:normalDone || externalDone, externalDone, next, stockHash,priceHash,hasRun };
 }

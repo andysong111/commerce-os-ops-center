@@ -49,3 +49,18 @@ test("a historical operator confirmation is scoped to exactly the selected recei
   assert.equal(view(confirmed).done,true);
   assert.equal(view(confirmed,items,"other").done,false);
 });
+test("a received goods key missing its price record blocks closing even after price confirmations",()=>{
+  const subset=items.slice(0,1);
+  let events=rows;
+  for(const stage of ["parent","options","price","pricedOptions"]) {
+    const p=view(events,subset);
+    assert.equal(p.next,stage);
+    events=add(events,stage,p.nextHash);
+  }
+  const p=view(events,subset);
+  assert.deepEqual(p.missingKeys,["10002"]);
+  assert.equal(p.next,null);
+  assert.equal(p.externalReady,false);
+  assert.equal(view(add(events,"complete",p.priceHash),subset).done,false);
+  assert.equal(view([{...rows[0],products:[]}]).next,null);
+});

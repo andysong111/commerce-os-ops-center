@@ -133,12 +133,14 @@ export function ManualReceiptPanel({draftId,month,ready,children}:{draftId:strin
       {!state.serialActive && prices && <><p>{next==="price"?"A21 쇼핑몰별 판매가를 선택하고, 표시된 마켓 행만 선택 → 일반내용수정 → 판매가 ‘수정’ → 상품수정 송신":"같은 상품번호와 대상 마켓 행을 선택한 뒤 옵션송신을 실행하세요."}</p>
         {state.prices.groups.map(g=><CopyKeys key={g.malls.join(",")} label={g.malls.map(m=>names.get(m)||m).join(" · ")+" / 샵플링상품코드"} values={g.keys}/>)}</>}
       {!!state.prices.held.length && <details><summary>가격 보류·유지 {state.prices.held.length}상품</summary><p className="break-all">{state.prices.held.join(", ")}</p></details>}
+      {!!state.missingKeys.length && <p className="text-amber-300">입고 상품 중 가격 계산 목록에서 빠진 샵플링 상품코드가 있습니다. {state.missingKeys.join(", ")}</p>}
       {next==="complete" && !!state.prices.held.length && <label className="block"><input type="checkbox" checked={checked} onChange={e=>setChecked(e.target.checked)}/> 가격 보류 상품의 처리 결과와 유지할 가격을 확인했습니다.</label>}
       {next && (!state.serialActive || next==="complete") && <button className={btn} disabled={busy || (next==="complete" && !!state.prices.held.length && !checked)} onClick={()=>void run(()=>record(next))}>{({parent:"상품 판매중 송신 접수 기록",options:"입고 옵션 송신 접수 기록",price:"가격 송신 접수 기록",pricedOptions:"가격 반영 후 옵션 송신 접수 기록",complete:"전송 완료 확인"})[next]}</button>}
       {next && (!state.serialActive || next==="complete") && <p className="text-slate-300">{next==="complete"?"보류·유지 항목을 검토한 후 이번 차시를 완료하세요.":"각 묶음의 원래 샵플링 송신 결과창을 확인한 후 기록하세요. 마켓별 거절도 송신 이력에 포함합니다."}</p>}
       {state.priorTransmission && <details onToggle={e=>setExternal(e.currentTarget.open)}><summary>기존 작업표에서 이어서 처리한 차시</summary>
         {external && <><label className="block"><input type="checkbox" checked={checked} onChange={e=>setChecked(e.target.checked)}/> 이 차시의 상품 판매중 → 입고 옵션 → 대상 가격·옵션 송신과 보류 내역을 기존 작업표 및 원래 결과창에서 확인했습니다.</label>
-        <button className={btn} disabled={!checked||busy} onClick={()=>void run(()=>record("externalComplete"))}>전송 완료 확인 · 기존 작업표</button></>}</details>}
+        {!state.externalReady && <p>상품별 가격 저장 및 재조회 후 전송 완료를 기록할 수 있습니다.</p>}
+        <button className={btn} disabled={!checked||busy||!state.externalReady} onClick={()=>void run(()=>record("externalComplete"))}>전송 완료 확인 · 기존 작업표</button></>}</details>}
     </>}
     {!!state?.serialHistory?.length && <details><summary>단계별 묶음 송신 기록</summary>
       {state.serialHistory.map(h=><p key={h.stage}>{{parent:"상품 판매중",options:"입고 옵션",price:"쇼핑몰별 판매가",pricedOptions:"가격 반영 후 옵션"}[h.stage]} · 결과 확인 {h.sent}/{h.total}행 · 마켓 거절 {h.failed}행</p>)}

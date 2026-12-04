@@ -306,11 +306,11 @@ export function calculateShoplingAdjustedSellPrice(currentSellPrice: number, adj
 
 export function calculateShoplingAdjustedPriceColumns(currentSellPrice: number, adjustmentBps: number) {
   const sellPrice = calculateShoplingAdjustedSellPrice(currentSellPrice, adjustmentBps);
-  const consumerNumerator = sellPrice * 3;
-  if (!Number.isSafeInteger(consumerNumerator)) throw new Error("계산된 소비자가가 너무 큽니다.");
+  const consumerPrice = sellPrice * 2;
+  if (!Number.isSafeInteger(consumerPrice)) throw new Error("계산된 소비자가가 너무 큽니다.");
   return {
     sellPrice,
-    consumerPrice: Math.floor(consumerNumerator / 2),
+    consumerPrice,
     purchasePrice: Math.floor(sellPrice / 2),
   };
 }

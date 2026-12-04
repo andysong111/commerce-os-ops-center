@@ -19,9 +19,12 @@ export function planMarketRows(stage: SerialStage, stageHash: string, groups: {k
   const rows: MarketLink[] = [];
   for (const r of raw) {
     if (!r || !/^\d+$/.test(r.id) || !targets.has(r.key) || typeof r.mall !== "string" || !r.mall || typeof r.label!=="string" || !r.label || ids.has(r.id)) throw new Error("상품연동번호 또는 쇼핑몰 연결이 중복되거나 일치하지 않습니다.");
-    ids.add(r.id); seenKeys.add(r.key);
+    ids.add(r.id);
     const allowed = targets.get(r.key)!;
-    if (!allowed.length || allowed.includes(r.mall)) rows.push({id:r.id,key:r.key,mall:r.mall,label:r.label});
+    if (!allowed.length || allowed.includes(r.mall)) {
+      rows.push({id:r.id,key:r.key,mall:r.mall,label:r.label});
+      seenKeys.add(r.key);
+    }
   }
   if (targets.size !== seenKeys.size) throw new Error("조회되지 않은 상품번호가 있어 송신을 보류했습니다.");
   rows.sort((a,b)=>a.id.localeCompare(b.id,"en"));
@@ -35,7 +38,15 @@ export function validateBatchReceipt(batch: ReturnType<typeof stageBatch>, r: Se
     if (!ids.delete(row.id) || !["success","failure"].includes(row.outcome)) throw new Error("송신 결과의 상품연동번호 또는 처리 결과가 일치하지 않습니다.");
   }
 }
+export function assertStageLinks(plan: SerialPlan, parent: SerialPlan | undefined, groups: {keys:string[]; malls:string[]}[]) {
+  if (!parent || parent.stage !== "parent") throw new Error("원래 판매중 송신의 마켓 연결 목록을 확인하세요.");
+  const expected = planMarketRows(plan.stage, plan.stageHash, groups, parent.rows.filter(row => groups.some(group => group.keys.includes(row.key))));
+  if (expected.fingerprint !== plan.fingerprint) {
+    throw new Error("판매중 송신 때 확인한 마켓 계정이 누락되거나 변경되었습니다. 원래 연동번호를 확인하세요.");
+  }
+}
 export function serialCursor(plan: SerialPlan, events: SerialEvent[]) {
+  if (!plan.rows.length) throw new Error("대상 마켓에 연결된 상품번호가 없어 송신을 보류했습니다.");
   let sent=0, failed=0;
   while(sent<plan.rows.length){
     const batch=stageBatch(plan,sent);

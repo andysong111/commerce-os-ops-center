@@ -76,6 +76,10 @@ test("가격정책 성공은 상품 수와 모든 실패·불일치 수가 0일 
     summary: {
       status: "success",
       goods_key_count: 6,
+      verification_supported: true,
+      required_update_count: 18,
+      api_success_count: 18,
+      verified_success_count: 18,
       fail_count: 0,
       missing_price_count: 0,
       missing_mall_row_count: 0,
@@ -84,6 +88,9 @@ test("가격정책 성공은 상품 수와 모든 실패·불일치 수가 0일 
     },
   };
   assert.equal(isCanonicalPricePolicyResultSuccess(success, 6), true);
+  for (const changed of [{verified_success_count:17},{verification_supported:false},{goods_key_count:7}]) {
+    assert.equal(isCanonicalPricePolicyResultSuccess({...success,summary:{...success.summary,...changed}},6),false);
+  }
   assert.equal(
     isCanonicalPricePolicyResultSuccess(
       { ...success, summary: { ...success.summary, mismatch_count: 1 } },
@@ -129,7 +136,7 @@ test("두 상품등록 화면은 중앙 가격정책 브리지를 렌더링한�
     "utf8",
   );
   const trackerPage = await readFile(
-    new URL("../src/app/product-launch-tracker/page.tsx", import.meta.url),
+    new URL("../src/app/product-launch-flow/page.tsx", import.meta.url),
     "utf8",
   );
 

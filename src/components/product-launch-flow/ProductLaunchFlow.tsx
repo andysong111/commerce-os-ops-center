@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { isCanonicalPricePolicyResultSuccess } from "@/lib/shoplingCanonicalPricePolicy";
 import type { KeywordApplyState } from "@/components/keyword-review/KeywordReviewWorkspace";
 import {
   createReviewedRows,
@@ -1779,7 +1780,7 @@ export function ProductLaunchFlow() {
     uploadSuccess: goodsKeys.length > 0,
     uploadFailed: hasUploadFailure(uploadActionsResult),
     priceActive: priceRunning || priceFetching || pricePolling,
-    priceSuccess: isSuccessfulPriceResult(priceActionsResult),
+    priceSuccess: isCanonicalPricePolicyResultSuccess(priceActionsResult, goodsKeys.length),
     priceFailed: hasPriceFailure(priceActionsResult),
     keywordActive:
       keywordBusy === "dispatch" ||
@@ -1822,7 +1823,7 @@ export function ProductLaunchFlow() {
     manualTitleSummary.manual_verification_required === true;
   const manualTitleFlowComplete =
     isSuccessfulUploadResult(uploadActionsResult, uploadRows.length) &&
-    isSuccessfulPriceResult(priceActionsResult) &&
+    isCanonicalPricePolicyResultSuccess(priceActionsResult, goodsKeys.length) &&
     manualTitleRemainingReady &&
     manualTitleOperatorConfirmedComplete;
   const manualApplyReadyForFinalPrice =
@@ -1830,7 +1831,7 @@ export function ProductLaunchFlow() {
   const manualApplyPriceRepairRequired =
     isManualApplyPriceRepairRequired(manualApplyResult);
   const finalPriceDone =
-    isSuccessfulPriceResult(finalPriceActionsResult) &&
+    isCanonicalPricePolicyResultSuccess(finalPriceActionsResult, goodsKeys.length) &&
     getPriceCounts(finalPriceActionsResult, goodsKeys.length).failCount === 0;
   const finalPriceDispatchFailed =
     String(finalPriceRunResult?.status ?? "").toLowerCase() === "error";
@@ -1848,7 +1849,7 @@ export function ProductLaunchFlow() {
       !!serialMallTitleResumeRequestId);
   const actualApplyDone =
     manualTitleFlowComplete ||
-    (isSuccessfulPriceResult(priceActionsResult) &&
+    (isCanonicalPricePolicyResultSuccess(priceActionsResult, goodsKeys.length) &&
       manualApplyReadyForFinalPrice &&
       finalPriceDone);
   const priceIssueState = getPriceIssueState(
@@ -1864,6 +1865,7 @@ export function ProductLaunchFlow() {
     cockpit,
   });
   const derivedStage = deriveLaunchStage({
+    goodsKeyCount: goodsKeys.length,
     uploadActionsResult,
     uploadRowsCount: uploadRows.length,
     priceActionsResult,
@@ -2285,7 +2287,7 @@ export function ProductLaunchFlow() {
     if (!autopilotEnabled) return;
     if (
       !priceRequestId ||
-      !isAutopilotSafePriceResult(priceActionsResult) ||
+      !isCanonicalPricePolicyResultSuccess(priceActionsResult, goodsKeys.length) ||
       goodsKeys.length === 0
     )
       return;
@@ -5382,6 +5384,7 @@ function removeStorageKeysByPrefix(storage: Storage, prefixes: string[]) {
   }
 }
 function deriveLaunchStage({
+  goodsKeyCount,
   uploadActionsResult,
   uploadRowsCount,
   priceActionsResult,
@@ -5391,6 +5394,7 @@ function deriveLaunchStage({
   manualCandidatesReady,
 }: {
   uploadActionsResult: UploadActionsResult | null;
+  goodsKeyCount: number;
   uploadRowsCount: number;
   priceActionsResult: PriceActionsResult | null;
   keywordRunsResult: KeywordRunsResult | null;
@@ -5400,7 +5404,7 @@ function deriveLaunchStage({
 }) {
   if (!isSuccessfulUploadResult(uploadActionsResult, uploadRowsCount))
     return "상품업로드";
-  if (!isSuccessfulPriceResult(priceActionsResult)) return "가격설정";
+  if (!isCanonicalPricePolicyResultSuccess(priceActionsResult, goodsKeyCount)) return "가격설정";
   if (
     !isFinalKeywordRuns(keywordRunsResult) &&
     keywordApplyState?.dryRunStatus !== "success"
@@ -5415,7 +5419,7 @@ function deriveLaunchStage({
     return "실제 반영 대기";
   if (
     isKeywordRealApplySuccess(keywordApplyState) &&
-    !isSuccessfulPriceResult(finalPriceActionsResult)
+    !isCanonicalPricePolicyResultSuccess(finalPriceActionsResult, goodsKeyCount)
   )
     return "가격 최종 재적용";
   return "출시 완료";
@@ -5567,45 +5571,6 @@ function isFinalPriceResult(result: PriceActionsResult | null) {
   return (
     ["success", "failed", "failure", "error"].includes(status) ||
     ["success", "failure", "cancelled", "timed_out"].includes(conclusion)
-  );
-}
-function isSuccessfulPriceResult(result: PriceActionsResult | null) {
-  const status = String(
-    result?.summary?.status ?? result?.status ?? "",
-  ).toLowerCase();
-  const conclusion = String(result?.runConclusion ?? "").toLowerCase();
-  return status === "success" || conclusion === "success";
-}
-function isAutopilotSafePriceResult(result: PriceActionsResult | null) {
-  if (!result) return false;
-  const summary = result.summary;
-  const status = String(summary?.status ?? result.status ?? "").toLowerCase();
-  const conclusion = String(result.runConclusion ?? "").toLowerCase();
-  const failedCount = Number(summary?.failed_count ?? summary?.fail_count ?? 0);
-  const missingPriceCount = Number(summary?.missing_price_count ?? 0);
-  const missingMallRowCount = Number(summary?.missing_mall_row_count ?? 0);
-  const mismatchCount = Number(summary?.mismatch_count ?? 0);
-  if (
-    ["failed", "partial_failure", "failure", "error"].includes(status) ||
-    ["failure", "cancelled", "timed_out"].includes(conclusion)
-  )
-    return false;
-  if (
-    missingPriceCount > 0 ||
-    missingMallRowCount > 0 ||
-    mismatchCount > 0 ||
-    failedCount > 0
-  )
-    return false;
-  const verificationUnavailableButApiComplete =
-    status === "success" &&
-    summary?.verification_supported === false &&
-    Number(summary?.api_success_count ?? 0) ===
-      Number(summary?.required_update_count ?? -1);
-  return (
-    status === "success" ||
-    conclusion === "success" ||
-    verificationUnavailableButApiComplete
   );
 }
 function hasPriceFailure(result: PriceActionsResult | null) {

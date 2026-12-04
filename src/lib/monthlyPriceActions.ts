@@ -112,7 +112,7 @@ export async function monthlyPriceItemAction(payload: Record<string, unknown>) {
           throw new Error("MONTHLY_PRICE_ONSALE_REQUIRED");
         }
         if (!resolution.group || resolution.group !== item.plan.productGroup) throw new Error("MONTHLY_PRICE_GROUP_CHANGED");
-        if (item.plan.groupResolution === "EXACT" && resolution.source !== "EXACT") {
+        if ((item.plan.groupResolution === "EXACT" || allowDecrease) && resolution.source !== "EXACT") {
           throw new Error("MONTHLY_PRICE_GROUP_CHANGED");
         }
         if (!run.source_snapshot.draftId && item.plan.saleStatusTransition && item.write_index === 0) {

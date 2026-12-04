@@ -150,7 +150,10 @@ export function isCanonicalPricePolicyResultSuccess(
   if (expectedGoodsKeyCount < 1) return false;
   const root = record(value);
   const summary = record(root.summary);
-  if (normalized(summary.status ?? root.status) !== "success") return false;
+  if (normalized(summary.status ?? root.status) !== "success" || summary.verification_supported !== true) return false;
+  const required = numeric(summary.required_update_count);
+  if (!Number.isSafeInteger(required) || required < expectedGoodsKeyCount ||
+      numeric(summary.api_success_count) !== required || numeric(summary.verified_success_count) !== required) return false;
 
   const failureFields = [
     "fail_count",
@@ -170,10 +173,10 @@ export function isCanonicalPricePolicyResultSuccess(
       summary.requested_count ??
       summary.planned_goods_key_count,
   );
-  return goodsKeyCount >= expectedGoodsKeyCount;
+  return goodsKeyCount === expectedGoodsKeyCount;
 }
 
-export function isCanonicalPricePolicyResultTerminalFailure(value: unknown) {
+export function isCanonicalPricePolicyResultTerminalFailure(value: unknown, expectedGoodsKeyCount?: number) {
   const root = record(value);
   const summary = record(root.summary);
   const rootStatus = normalized(root.status);
@@ -185,7 +188,8 @@ export function isCanonicalPricePolicyResultTerminalFailure(value: unknown) {
   if (["error", "failed", "blocked", "partial_failure"].includes(summaryStatus)) {
     return true;
   }
-  return phase === "artifact_ready" && Boolean(summaryStatus) && summaryStatus !== "success";
+  return phase === "artifact_ready" && Boolean(summaryStatus) &&
+    (summaryStatus !== "success" || (expectedGoodsKeyCount !== undefined && !isCanonicalPricePolicyResultSuccess(value, expectedGoodsKeyCount)));
 }
 
 export function canonicalPricePolicyResultMessage(value: unknown) {
@@ -193,6 +197,9 @@ export function canonicalPricePolicyResultMessage(value: unknown) {
   const summary = record(root.summary);
   const errors = Array.isArray(summary.errors) ? summary.errors : [];
   const firstError = errors.length > 0 ? record(errors[0]) : {};
+  if (normalized(summary.status) === "success" && !isCanonicalPricePolicyResultSuccess(value,numeric(summary.goods_key_count))) {
+    return "쇼핑몰별 저장가를 다시 조회한 결과가 부족합니다. 상품별 판매가와 소비자가를 확인하세요.";
+  }
   return (
     text(root.message) ||
     text(firstError.error ?? firstError.msg ?? firstError.message) ||

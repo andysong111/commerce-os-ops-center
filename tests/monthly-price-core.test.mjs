@@ -3,6 +3,27 @@ import assert from 'node:assert/strict';
 import { fixture, candidate, live, observation } from './monthly-price-fixtures.mjs';
 import { monthlyCostsFromEvidence, monthlyProtectedCosts, monthlyValidateObservation, monthlyMoney, monthlyMonth, buildMonthlyPricePlan, assertMonthlyWritePreimage, verifyMonthlyPricePlan, monthlyLiveProduct, resolveMonthlyPriceGroup, reviewMonthlyLinkedMarketPrices } from '../src/lib/monthlyPriceCore.ts';
 import { fixture as settlementFixture } from "./monthly-price-fixtures.mjs";
+import { registrationMarketPrice } from "../src/lib/receiptRegistrationPrice.ts";
+
+test("도매5 explicit Shopling group takes precedence over a historical fallback",()=>{
+  assert.deepEqual(resolveMonthlyPriceGroup(candidate(),[{prod_group:"실재고 도매5번(도매꾹 땡처리)"}],observation(),"도매1"),{group:null,source:"UNRESOLVED"});
+});
+
+test("replacement checks the price saved for its market, exact option and received cost before registering",()=>{
+  const c={...candidate(1500),pricingBasis:"RECEIVED_COST"};
+  const obs=observation(3900);
+  const market=obs.rows[0].mallKey;
+  const inspect=(source,rows=live(),fixed=new Map())=>registrationMarketPrice(source,source.productGroup,market,rows,obs,fixed);
+  const quoted=inspect(c);
+  assert.equal(quoted.write.target.sellPrice,3900);
+  assert.equal(quoted.write.target.consumerPrice,7800);
+  assert.equal(quoted.matches,false);
+  obs.rows[0].consumerPrice=7800;
+  assert.equal(inspect(c).matches,true);
+  assert.equal(inspect(c,live(),new Map([[c.options[0].barcode,360]])).matches,false);
+  assert.throws(()=>inspect(c,[{...live()[0],prod_group:"도매5번"}]));
+  assert.throws(()=>inspect({...c,reason:"입고 원가 미확인"}));
+});
 
 test("accept the official KT price host redirect only for the exact requested product", () => {
   const observed = observation();
@@ -32,7 +53,10 @@ test("received cost sets both lower and higher option prices and preserves the w
   assert.throws(() => assertMonthlyWritePreimage(plan.writes[0],{...base.before,sellPrice:8100},[],true),/CURRENT_PRICE_CHANGED/);
   assert.equal(assertMonthlyWritePreimage(plan.writes[1],mall.target,[],true),"ALREADY_APPLIED");
   const afterRows = rows.map((r,i) => ({...r,sale_price:"3900",optAmt:String(i ? 6500 : 0)}));
-  assert.equal(verifyMonthlyPricePlan(plan,c,afterRows,observation(3900)),true);
+  const afterMall=observation(3900);
+  assert.throws(()=>verifyMonthlyPricePlan(plan,c,afterRows,afterMall),/READBACK_MISMATCH/);
+  afterMall.rows[0].consumerPrice=7800;
+  assert.equal(verifyMonthlyPricePlan(plan,c,afterRows,afterMall),true);
 });
 
 test("verified 1688 settlement sends the same fee-inclusive landed cost to price review", () => {
