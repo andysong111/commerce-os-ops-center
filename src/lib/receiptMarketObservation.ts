@@ -1,3 +1,5 @@
+import { marketProductUrl, readPublicOffer } from "./receiptUniverseMarketOffer.ts";
+
 export type StorefrontLink = {
   id: string;
   key: string;
@@ -9,6 +11,7 @@ export type StorefrontObservation = {
   checkedAt: string;
   link: StorefrontLink;
   state: "observed" | "unavailable";
+  holdMarket?: boolean;
   reason?: string;
   base?: number;
   onSale?: boolean;
@@ -104,18 +107,22 @@ export async function readReceiptStorefront(
     state: "unavailable",
     reason,
   });
-  if (link.mall !== "SMALL_00069" || !/^\d{1,14}$/.test(link.code))
-    return unknown("마켓별 독립 조회 자료 필요");
+  const address = marketProductUrl(link);
+  if (!address) return unknown("판매자 자료 필요");
+  if (link.mall !== "SMALL_00069") return readPublicOffer(link, address);
   try {
     const res = await fetch(
-      "https://mobile.domeggook.com/api/v1/item/" + link.code + "?market=dome",
+      address,
       {
         cache: "no-store",
         redirect: "error",
         signal: AbortSignal.timeout(9000),
       },
     );
-    if (!res.ok) return unknown("마켓 조회 응답 " + res.status);
+    if (!res.ok) {
+      await res.body?.cancel();
+      return {...unknown("마켓 조회 응답 "+res.status),holdMarket:[401,403,429].includes(res.status)};
+    }
     return domeObservation(link, await res.json(), new Date().toISOString());
   } catch {
     return unknown("마켓 독립 조회 응답 미확인");
@@ -131,9 +138,11 @@ export function matchStorefront(
   },
 ) {
   if (observed.state !== "observed") return observed.reason ?? "마켓 조회 대기";
-  if (observed.pack !== target.pack) return "마켓 판매단위 불일치";
-  if (!observed.onSale) return "마켓 판매중 상태 불일치";
-  if (observed.base !== target.base) return "마켓 기본가 불일치";
+  if (observed.pack !== undefined && observed.pack !== target.pack) return "마켓 판매단위 불일치";
+  if (observed.onSale === false) return "마켓 판매중 상태 불일치";
+  if (observed.base !== target.base) return observed.link.mall === "SMALL_00069" ? "마켓 기본가 불일치" : "마켓 표시가와 정책가 차이 · 할인 여부 확인";
+  if (observed.onSale === undefined) return "마켓 판매상태 미확인";
+  if (observed.pack === undefined) return "마켓 표시가 일치 · 판매단위 미확인";
   if (!target.multi && !observed.options?.length) return null;
   if (!target.options.length || !observed.options?.length)
     return "입고 옵션 구매가능 여부 미확인";

@@ -18,6 +18,46 @@ import {
   assertStageLinks,
 } from "../src/lib/receiptSerialFlow.ts";
 
+import { marketProductUrl, publicOfferObservation } from "../src/lib/receiptUniverseMarketOffer.ts";
+import { storefrontWork, summarizeMarkets } from "../src/lib/receiptUniverseCoverage.ts";
+test("November audit covers every linked market/account even with inaccessible, missing or partial market data", () => {
+  const l=(id,mall,account,code)=>({id,key:"112838",mall,account,code});
+  const tray=l("1","SMALL_00069","everysale999","44068148");
+  const owned=l("2","SMALL_00014","andy801","42");
+  const other=l("3","SMALL_00014","another","42");
+  const lotte=l("4","SMALL_00130","andy801","LO2830875003");
+  const more=l("5","SMALL_00130","another","LO123");
+  const missing=l("6","SMALL_NEW","registered","111");
+  const links=[tray,owned,other,lotte,more,missing];
+  const data={ "@type":"Product",sku:"42",offers:{"@type":"Offer",price:260,priceCurrency:"KRW",availability:"https://schema.org/InStock"} };
+  const markup=v=>'<script type="application/ld+json">'+JSON.stringify(v)+'</script>';
+  const parse=(a,v)=>publicOfferObservation(a,markup(v),marketProductUrl(a),"2026-12-05T00:00:00Z");
+  const observation=parse(owned,data);
+  assert.equal(observation.state,"observed");
+  assert.equal(observation.base,260);assert.equal(observation.onSale,true);assert.equal(observation.options,undefined);
+  assert.match(matchStorefront(observation,{base:260,pack:1,multi:false,options:[]}),/미확인/);
+  assert.equal(marketProductUrl(other),"");
+  const marketData={...data,sku:lotte.code};
+  assert.equal(parse(lotte,marketData).state,"unavailable");
+  assert.equal(parse(lotte,{...marketData,offers:{...data.offers,seller:{identifier:lotte.account}}}).base,260);
+  assert.equal(parse(lotte,{...marketData,offers:{...data.offers,url:"https://other.example/"+lotte.code,seller:{identifier:lotte.account}}}).state,"unavailable");
+  assert.equal(parse(owned,{...data,offers:[data.offers,data.offers]}).state,"unavailable");
+  assert.equal(parse(owned,{...data,sku:"999"}).state,"unavailable");
+  const stored=new Map([[owned.id,observation],[lotte.id,{link:lotte,state:"unavailable",holdMarket:true,reason:"마켓 조회 응답 429"}]]);
+  const work=storefrontWork(links,stored);
+  assert.deepEqual(work.due,[tray]);
+  assert.equal(work.done,5);
+  assert.match(work.deferred(more),/429/);assert.match(work.deferred(missing),/판매자/);
+  assert.throws(()=>storefrontWork([{...owned,account:"changed"}],stored),/달라/);
+  assert.throws(()=>storefrontWork([tray,tray],stored),/중복/);
+  const rows=links.map(link=>({...link,reason:work.deferred(link),...(stored.get(link.id)?.state==="observed"?{base:260,onSale:true}:{})}));
+  const summary=summarizeMarkets(rows);
+  assert.equal(summary.reduce((n,r)=>n+r.total,0),6);
+  assert.equal(summary.reduce((n,r)=>n+r.unknown,0),5);
+  assert.equal(summary.reduce((n,r)=>n+r.options,0),0);
+  assert.equal(summary.length,6);
+});
+
 const codes = ["BZZ1-1", "BZZ1-2"];
 test("a new purchase cycle cannot choose the legacy sender while the live gate is closed", () => {
   assert.deepEqual(receiptWorkflowMode(false, false, false), { workflowVersion: 2, liveEnabled: false });
