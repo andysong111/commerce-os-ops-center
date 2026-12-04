@@ -1,0 +1,154 @@
+export type StorefrontLink = {
+  id: string;
+  key: string;
+  mall: string;
+  account: string;
+  code: string;
+};
+export type StorefrontObservation = {
+  checkedAt: string;
+  link: StorefrontLink;
+  state: "observed" | "unavailable";
+  reason?: string;
+  base?: number;
+  onSale?: boolean;
+  pack?: number;
+  stock?: number;
+  options?: { name: string; available: boolean; surcharge: number }[];
+};
+const money = (v: unknown) =>
+  /^-?\d+$/.test(String(v ?? "")) && Number.isSafeInteger(Number(v))
+    ? Number(v)
+    : null;
+const record = (v: unknown): Record<string, unknown> =>
+  v && typeof v === "object" && !Array.isArray(v)
+    ? (v as Record<string, unknown>)
+    : {};
+export function domeObservation(
+  link: StorefrontLink,
+  body: unknown,
+  checkedAt: string,
+): StorefrontObservation {
+  const failure = (reason: string): StorefrontObservation => ({
+    link,
+    checkedAt,
+    state: "unavailable",
+    reason,
+  });
+  const data = record(record(body).data),
+    basis = record(data.basis),
+    qty = record(data.qty);
+  if (String(basis.no) !== link.code || record(data.seller).id !== link.account)
+    return failure("마켓 계정·상품번호 미확인");
+  const base = money(record(data.price).dome),
+    pack = money(qty.domeUnit),
+    stock = money(qty.inventory);
+  if (
+    base === null ||
+    base <= 0 ||
+    !pack ||
+    pack <= 0 ||
+    stock === null ||
+    !basis.status ||
+    typeof record(data.channel).dome !== "boolean"
+  )
+    return failure("기본가·판매상태·판매단위 확인 필요");
+  let select = data.selectOpt;
+  if (typeof select === "string" && select)
+    try {
+      select = JSON.parse(select);
+    } catch {
+      return failure("마켓 옵션 해석 불가");
+    }
+  const options: NonNullable<StorefrontObservation["options"]> = [];
+  if (select && (!record(select).data || Array.isArray(record(select).data)))
+    return failure("마켓 옵션 형식 확인 필요");
+  for (const value of Object.values(record(record(select).data))) {
+    const o = record(value),
+      amount = money(o.domPrice),
+      quantity = money(o.qty);
+    if (
+      typeof o.name !== "string" ||
+      amount === null ||
+      quantity === null ||
+      !["0", "1"].includes(String(o.hid)) ||
+      !["0", "1"].includes(String(o.dom))
+    )
+      return failure("옵션 선택·가격 미확인");
+    options.push({
+      name: o.name,
+      available: String(o.hid) === "0" && String(o.dom) === "1" && quantity > 0,
+      surcharge: amount,
+    });
+  }
+  return {
+    link,
+    checkedAt,
+    state: "observed",
+    base,
+    pack,
+    stock,
+    options,
+    onSale:
+      basis.status === "판매중" &&
+      record(data.channel).dome === true &&
+      stock > 0,
+  };
+}
+export async function readReceiptStorefront(
+  link: StorefrontLink,
+): Promise<StorefrontObservation> {
+  const unknown = (reason: string): StorefrontObservation => ({
+    link,
+    checkedAt: new Date().toISOString(),
+    state: "unavailable",
+    reason,
+  });
+  if (link.mall !== "SMALL_00069" || !/^\d{1,14}$/.test(link.code))
+    return unknown("마켓별 독립 조회 자료 필요");
+  try {
+    const res = await fetch(
+      "https://mobile.domeggook.com/api/v1/item/" + link.code + "?market=dome",
+      {
+        cache: "no-store",
+        redirect: "error",
+        signal: AbortSignal.timeout(9000),
+      },
+    );
+    if (!res.ok) return unknown("마켓 조회 응답 " + res.status);
+    return domeObservation(link, await res.json(), new Date().toISOString());
+  } catch {
+    return unknown("마켓 독립 조회 응답 미확인");
+  }
+}
+export function matchStorefront(
+  observed: StorefrontObservation,
+  target: {
+    base: number;
+    pack: number;
+    multi: boolean;
+    options: { names: string[]; amount: number }[];
+  },
+) {
+  if (observed.state !== "observed") return observed.reason ?? "마켓 조회 대기";
+  if (observed.pack !== target.pack) return "마켓 판매단위 불일치";
+  if (!observed.onSale) return "마켓 판매중 상태 불일치";
+  if (observed.base !== target.base) return "마켓 기본가 불일치";
+  if (!target.multi && !observed.options?.length) return null;
+  if (!target.options.length || !observed.options?.length)
+    return "입고 옵션 구매가능 여부 미확인";
+  const norm = (s: string) =>
+    s.normalize("NFKC").replace(/[\s/]/g, "").toLowerCase();
+  const matched = new Set<string>();
+  for (const wanted of target.options) {
+    const rows = observed.options.filter((o) =>
+      wanted.names.some((name) => name && norm(o.name) === norm(name)),
+    );
+    if (rows.length !== 1 || matched.has(rows[0].name))
+      return "입고 옵션 식별 미확인";
+    matched.add(rows[0].name);
+    if (!rows[0].available || rows[0].surcharge !== wanted.amount)
+      return "마켓 옵션 판매상태·추가금 불일치";
+  }
+  return null;
+}

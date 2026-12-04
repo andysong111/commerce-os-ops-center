@@ -40,6 +40,22 @@ try{
   browser=await chromium.launch({headless:true,...(process.env.RECEIPT_QA_CHROME?{executablePath:process.env.RECEIPT_QA_CHROME}:{})});
   const page=await browser.newPage();const errors=[];page.on("pageerror",e=>errors.push(e.message));
   await page.goto("http://127.0.0.1:"+server.address().port);
+  const auditAttempts=[],before=events.length;
+  let calls=0;
+  await page.route("**/api/china-order-manager/receipt-universe",async route=>{
+    const body=route.request().postDataJSON();assert.equal(body.draftId,"fixture");assert.equal(body.month,"2026-11");
+    auditAttempts.push(body.attempt);calls++;
+    if(calls===1)return route.fulfill({status:409,json:{message:"조회 구간 재확인"}});
+    const completed=calls>=3;
+    return route.fulfill({json:{scope,start:"2000-01-01",end:"2026-12-05",completed:completed?2:1,total:2,scannedGoods:4,exactTotal:1,exactChecked:completed?1:0,report:completed?{codes:1,products:1,markets:1,links:1,stateIssues:[],issues:[{goodsKey:"801010",barcode:"BZZ1-1",optionId:"100",reason:"가격 후보에서 상품·옵션 누락"}],linkIssues:[]}:null}});
+  });
+  await page.getByRole("button",{name:"실입고 전체 대조 테스트 (송신 없음)"}).click();
+  await page.getByText("조회 구간 재확인").waitFor();await page.reload();
+  await page.getByRole("button",{name:"실입고 전체 대조 테스트 (송신 없음)"}).click();
+  await page.getByText("상품코드별 확인 내용 1건").click();
+  await page.getByText("가격 후보에서 상품·옵션 누락",{exact:true}).waitFor();
+  assert.equal(new Set(auditAttempts).size,1);assert.equal(events.length,before);
+  console.log("PASS · real stage 6 read-only check resumes same inspection and surfaces an omitted listing without transmission");
   assert.equal(await page.getByRole("textbox").last().inputValue(),"10001,10002");
   await page.getByRole("button",{name:"상품 판매중 송신 접수 기록",exact:true}).click();
   await page.getByRole("button",{name:"입고 옵션 송신 접수 기록"}).waitFor();
@@ -73,7 +89,7 @@ try{
     return r.fulfill({json:r.request().method()==="GET"?v:{ok:true}});
   });
   await auto.exposeFunction("serialFixtureReply",({command,payload})=>{
-    if(command==="PING")return {ok:true,version:"0.5.28"};
+    if(command==="PING")return {ok:true,version:"0.5.29"};
     if(command==="SERIAL_SCAN")return {ok:true,report:{rows:payload.ids.map(key=>({key,id:"3"+key,mall:"옥션"}))}};
     if(command==="SERIAL_INIT")return {ok:true,report:{state:"READY"}};
     if(command==="SERIAL_POLL")return {ok:true,report:{state:"DONE",receipt:{token:permit.token,popup:16,frame:0,rows:permit.rows.map(r=>({id:r.id,outcome:"success"}))}}};

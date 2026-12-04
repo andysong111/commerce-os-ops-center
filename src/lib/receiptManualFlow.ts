@@ -5,7 +5,8 @@ export type StockKey = { key: string; multi: boolean };
 export type ManualStage = "parent" | "options" | "price" | "pricedOptions" | "complete";
 export type ManualEvent = {
   type: string; scope: string; barcode?: string; key?: string; products?: StockKey[];
-  fingerprint?: string; occurredAt?: string;
+  fingerprint?: string; occurredAt?: string; version?:2; universeId?:string; retired?:string[]; eligible?:string[]; eligibleCodes?:string[]; universeHeld?:number;
+  marketCheck?:{priceHash:string;id:string;reason:string|null;checkedAt:string};
 };
 export function manualHash(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -46,26 +47,33 @@ export function manualPricePlan(items: PriceItem[]) {
 }
 export function manualProgress(scope: string, codes: string[], events: ManualEvent[], items: PriceItem[], hasRun: boolean) {
   const logs = events.filter(e=>e.scope === scope);
-  const stock = manualStockPlan(codes,logs), prices = manualPricePlan(items);
+  const verifiedRun=logs.find(e=>e.type==="serialStart" && e.version===2);
+  const effective=verifiedRun?items.filter(i=>(!verifiedRun.eligible || verifiedRun.eligible.includes(i.goods_key)) && !verifiedRun.retired?.includes(i.goods_key)):items;
+  const stock = manualStockPlan(verifiedRun?.eligibleCodes??codes,logs), prices = manualPricePlan(effective);
   const covered = new Set(items.map(i=>i.goods_key));
   const missingKeys = hasRun ? stock.keys.filter(key => !covered.has(key)) : [];
   prices.held.push(...missingKeys);
-  const stockHash = manualHash([scope,stock.keys,stock.optionKeys]);
+  const applicableOptions=verifiedRun?stock.optionKeys.filter(k=>!prices.held.includes(k)):stock.optionKeys;
+  const applicableStock=verifiedRun?stock.keys.filter(k=>!prices.held.includes(k)):stock.keys;
+  const stockHash = verifiedRun?manualHash([scope,"verified-parent",applicableStock,applicableOptions]):manualHash([scope,stock.keys,stock.optionKeys]);
   const priceHash = manualHash([stockHash,prices.fingerprint,prices.held.slice().sort()]);
   const seen = (stage: ManualStage, hash: string) => logs.some(e=>e.type === stage && e.fingerprint === hash);
   const parentReceipt=logs.find(e=>e.type==="parent" && e.fingerprint===stockHash);
   const parent=!!parentReceipt;
-  const optionsHash=manualHash([stockHash,"after-parent",parentReceipt?.occurredAt]);
-  const options=!stock.optionKeys.length || (parent && seen("options",optionsHash));
+  const verifiedFlow=logs.some(e=>e.type==="serialStart" && e.version===2);
+  const pricesReady=hasRun && !!applicableStock.length && !prices.waiting.length && !missingKeys.length;
+  const optionsHash=verifiedFlow?manualHash([stockHash,"priced-options-once",parentReceipt?.occurredAt,priceHash]):manualHash([stockHash,"after-parent",parentReceipt?.occurredAt]);
+  const options=!applicableOptions.length || (parent && seen("options",optionsHash));
   const saleReady = !!codes.length && !stock.pending.length && parent && options;
   const price = !prices.groups.length || seen("price",priceHash);
-  const pricedOptions = !prices.groups.length || seen("pricedOptions",priceHash);
+  const pricedOptions = verifiedFlow?options:!prices.groups.length || seen("pricedOptions",priceHash);
   const normalDone = saleReady && hasRun && !missingKeys.length && !prices.waiting.length && price && pricedOptions && seen("complete",priceHash);
   const externalHash=manualHash([scope,prices.fingerprint,"operator-worksheet"]);
   const externalReady = !!codes.length && hasRun && items.length > 0 && !missingKeys.length && !prices.waiting.length;
   const externalDone = externalReady && logs.some(e=>e.type === "externalComplete" && e.fingerprint === externalHash);
   const next: ManualStage | null = !codes.length || normalDone || externalDone || stock.pending.length ? null
-    : !parent ? "parent" : !options ? "options" : !hasRun || prices.waiting.length ? null : !price ? "price" : !pricedOptions ? "pricedOptions" : missingKeys.length ? null : "complete";
+    : verifiedFlow && !pricesReady ? null : !parent ? "parent" : !options ? "options" : !hasRun || prices.waiting.length ? null : !price ? "price" : !pricedOptions ? "pricedOptions" : missingKeys.length ? null : "complete";
   const nextHash=next==="parent"?stockHash:next==="options"?optionsHash:priceHash;
-  return { scope,stock,prices,missingKeys,externalHash,externalReady,nextHash,parent,options,saleReady,price,pricedOptions,done:normalDone || externalDone, externalDone, next, stockHash,priceHash,hasRun };
+  const priceStorageReady=saleReady || (verifiedFlow && !!stock.keys.length && !stock.pending.length);
+  return { scope,stock,applicableStock,applicableOptions,prices,missingKeys,externalHash,externalReady,nextHash,parent,options,saleReady,priceStorageReady,verifiedFlow,price,pricedOptions,done:normalDone || externalDone, externalDone, next, stockHash,priceHash,hasRun };
 }
