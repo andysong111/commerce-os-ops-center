@@ -1,0 +1,32 @@
+export const DOMEGGOOK_RENEWAL_TITLE = "도매꾹 상품 기간연장 및 판매종료 갱신";
+
+// Both lists are written only after the seller's active listing confirms 9,999.
+export function verifiedStockItems(receipt) {
+  const stock = receipt?.soldOut;
+  if (receipt?.mode !== "execute" || !Array.isArray(stock?.restored) || !Array.isArray(stock.reconciled)) return null;
+  const items = new Set();
+  for (const entry of stock.restored) {
+    if (entry?.before !== 0 || entry.after !== 9999) return null;
+    items.add(entry.itemNo);
+  }
+  for (const itemNo of stock.reconciled) items.add(itemNo);
+  for (const itemNo of items) {
+    if (typeof itemNo !== "string" || !/^\d{6,12}$/.test(itemNo)) return null;
+  }
+  if (!items.size && !(Number.isInteger(stock.found) && stock.found >= 0)) return null;
+  return [...items];
+}
+
+export function dailyStockLabel(runs) {
+  const items = new Set();
+  let measured = 0;
+  let missing = 0;
+  for (const run of runs) {
+    if (run.mode !== "execute") continue;
+    if (!Array.isArray(run.verifiedStockItemNos)) { missing++; continue; }
+    measured++;
+    for (const no of run.verifiedStockItemNos) items.add(run.accountId.toLowerCase() + "/" + no);
+  }
+  if (!measured) return missing ? "9,999개 갱신 기록 없음" : "시험 실행만 있음";
+  return `9,999개 갱신 확인 ${items.size}개 상품` + (missing ? " · 일부 실행 기록 없음" : "");
+}

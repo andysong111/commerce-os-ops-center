@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { dailyStockLabel, verifiedStockItems } from "../shared/domeggook-stock-report.mjs";
 import {
   authorizeDomeggookCloudSync,
   buildDomeggookCloudRows,
@@ -63,6 +64,41 @@ test("cloud payload fails closed for an account absent from settings", () => {
     () => buildDomeggookCloudRows({ settings, runs: [{ ...success, accountId: "unexpected1" }] }),
     /설정에 없는 계정/,
   );
+});
+
+test("sold-out results survive the history round trip independently of expired counts and legacy receipts", () => {
+  const withStock = { ...success, before: { totalCount: 0 }, soldOut: {
+    found: 2, candidates: ["58343580"], restored: [{ itemNo: "58343580", before: 0, after: 9999 }],
+    reconciled: [], skipped: [{ itemNo: "58343581", quantity: 2 }],
+  } };
+  const built = buildDomeggookCloudRows({ settings, runs: [withStock, failure] });
+  const { runs } = domeggookCloudStateFromRows(built.settingsRow, built.runRows);
+  assert.equal(runs[0].beforeCount, 0);
+  assert.deepEqual(runs[0].verifiedStockItemNos, ["58343580"]);
+  assert.equal(runs[1].verifiedStockItemNos, null);
+  assert.deepEqual(runs[0].soldOut, { found: 2, candidates: 1, restored: 1, reconciled: 0, skipped: 1 });
+  assert.equal(runs[1].soldOut, null);
+});
+
+test("9,999 stock count uses verified item identity, with no double counting across retries or recovery", () => {
+  const stock = { found: 3, candidates: ["58343580", "58343581", "58343582"],
+    restored: [{ itemNo: "58343580", before: 0, after: 9999 }],
+    reconciled: ["58343580", "58343581"], skipped: ["58343582"] };
+  const run = { ...failure, soldOut: stock };
+  const ids = verifiedStockItems(run);
+  assert.deepEqual(ids, ["58343580", "58343581"]);
+  assert.deepEqual(verifiedStockItems({ ...run, soldOut: { ...stock, restored: [], reconciled: [] } }), []);
+  for (const receipt of [
+    failure, { ...run, mode: "dry-run" },
+    { ...run, soldOut: { ...stock, found: null, restored: [], reconciled: [] } },
+    { ...run, soldOut: { ...stock, restored: [{ itemNo: "58343582", before: 0, after: 9998 }] } },
+  ]) assert.equal(verifiedStockItems(receipt), null);
+  const event = { accountId: "buzz1237", mode: "execute", verifiedStockItemNos: ids };
+  assert.equal(dailyStockLabel([event, event, { ...event, accountId: "andy8010", verifiedStockItemNos: ["58343580"] }]), "9,999개 갱신 확인 3개 상품");
+  assert.equal(dailyStockLabel([{ ...event, verifiedStockItemNos: [] }]), "9,999개 갱신 확인 0개 상품");
+  assert.equal(dailyStockLabel([{ ...event, verifiedStockItemNos: null }]), "9,999개 갱신 기록 없음");
+  assert.match(dailyStockLabel([event, { ...event, verifiedStockItemNos: null }]), /2개 상품 · 일부 실행 기록 없음/);
+  assert.equal(dailyStockLabel([{ ...event, mode: "dry-run" }]), "시험 실행만 있음");
 });
 
 test("cloud sync accepts the Vercel automation bypass when the dedicated secret is stale", () => {

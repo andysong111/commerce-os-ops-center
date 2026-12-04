@@ -1,3 +1,4 @@
+import { DOMEGGOOK_RENEWAL_TITLE } from "../../shared/domeggook-stock-report.mjs";
 import { detailPageSaasTest260807Module } from "@/lib/detailPageSaasTest260807Module";
 import { detailPageSaasTestModule } from "@/lib/detailPageSaasTestModule";
 import { DETAIL_PAGE_V3_BASELINE_NOTE } from "@/lib/detailPageV3ProductionBaseline";
@@ -52,10 +53,10 @@ const warehouseCapacityModule: CommerceModule = {
 
 const domeggookPeriodExtensionModule: CommerceModule = {
   id: "domeggook-period-extension",
-  title: "도매꾹 상품 기간연장",
-  navigationLabel: "도매꾹 기간연장",
+  title: DOMEGGOOK_RENEWAL_TITLE,
+  navigationLabel: DOMEGGOOK_RENEWAL_TITLE,
   description:
-    "여러 도매꾹 계정의 기간종료 상품을 계정별 예약시간에 확인하고 무료 기본등록 기간만 연장합니다.",
+    "기간종료 상품을 무료 연장하고, 판매종료 상품 중 현재수량이 0개인 상품을 9,999개로 갱신한 결과를 확인합니다.",
   status: "available",
   route: "/domeggook-period-extension",
   category: "채널 자동화",
@@ -65,7 +66,7 @@ const domeggookPeriodExtensionModule: CommerceModule = {
   externalProject: false,
   note: "로컬 Windows에서만 실행하며 비밀번호는 현재 Windows 사용자 전용 암호화 저장소에 보관합니다. 비용이 발생하거나 계정·대상·완료 재조회가 일치하지 않으면 중단합니다.",
   helperNote: "다계정 · 독립 로그인 · 로컬 예약",
-  actionLabel: "기간연장 설정 열기",
+  actionLabel: "기간연장 및 판매종료 갱신 열기",
   safetyBadge: "0원·계정·재조회 검증",
 };
 

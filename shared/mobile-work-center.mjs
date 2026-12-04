@@ -17,7 +17,7 @@ const catalog = {
   "ondolpass-receipt-status": ["발주·입고", "11-2. 온돌패스 입고현황 확인", "draft", true, "extension"],
   "popbill-tax-invoice": ["세금계산서", "9. 팝빌 발행대기 확인 · 시험발행"],
   "barobill-tax-invoice": ["세금계산서", "10. 바로빌 발급대기 확인 · 시험발행"],
-  "domeggook-extension": ["도매꾹", "기간연장 전체 즉시실행", "standard", false, "domeggook"],
+  "domeggook-extension": ["도매꾹", "도매꾹 상품 기간연장 및 판매종료 갱신", "standard", false, "domeggook"],
   "domeggook-withdrawal-check": ["도매꾹", "4계정 출금 가능액 조회", "standard", true, "domeggook"],
   "domeggook-withdrawal-execute": ["도매꾹", "4계정 출금 가능액 전액 신청", "standard", false, "domeggook"],
   "connection-check": ["연결", "PC 연결 시험", "standard", true, "diagnostic"],

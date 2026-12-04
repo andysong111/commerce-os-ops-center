@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import { verifiedStockItems } from "../../shared/domeggook-stock-report.mjs";
 import {
   normalizeDomeggookAccountsSettings,
   type DomeggookAccountsSettings,
@@ -23,6 +24,8 @@ export type DomeggookCloudRun = {
   verification: string | null;
   errorCode: string | null;
   errorMessage: string | null;
+  verifiedStockItemNos: string[] | null;
+  soldOut: { found: number | null; candidates: number; restored: number; reconciled: number; skipped: number } | null;
 };
 
 export type DomeggookCloudState = {
@@ -66,6 +69,11 @@ function normalizedReceipt(value: unknown) {
   const after = object(receipt.after);
   const plan = object(receipt.plan);
   const error = object(receipt.error);
+  const stock = object(receipt.soldOut);
+  const soldOut = Array.isArray(stock.candidates) && Array.isArray(stock.restored)
+    && Array.isArray(stock.reconciled) && Array.isArray(stock.skipped)
+    ? { found: stock.found == null ? null : nullableCount(stock.found), candidates: stock.candidates.length,
+      restored: stock.restored.length, reconciled: stock.reconciled.length, skipped: stock.skipped.length } : null;
   const verification = text(receipt.verification, 120) || null;
   const beforeCount = nullableCount(before.totalCount ?? plan.totalCount);
   const afterCount = nullableCount(after.totalCount)
@@ -90,6 +98,8 @@ function normalizedReceipt(value: unknown) {
       verification,
       errorCode: text(error.code, 120) || null,
       errorMessage: text(error.message, 500) || null,
+      verifiedStockItemNos: verifiedStockItems(receipt),
+      soldOut,
     },
   };
 }
