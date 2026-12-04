@@ -45,7 +45,7 @@ test("November audit covers every linked market/account even with inaccessible, 
   assert.equal(parse(owned,{...data,sku:"999"}).state,"unavailable");
   const stored=new Map([[owned.id,observation],[lotte.id,{link:lotte,state:"unavailable",holdMarket:true,reason:"마켓 조회 응답 429"}]]);
   const work=storefrontWork(links,stored);
-  assert.deepEqual(work.due,[tray]);
+  assert.deepEqual(work.queues.map(q=>q.links),[[tray]]);
   assert.equal(work.done,5);
   assert.match(work.deferred(more),/429/);assert.match(work.deferred(missing),/판매자/);
   assert.throws(()=>storefrontWork([{...owned,account:"changed"}],stored),/달라/);
@@ -56,6 +56,46 @@ test("November audit covers every linked market/account even with inaccessible, 
   assert.equal(summary.reduce((n,r)=>n+r.unknown,0),5);
   assert.equal(summary.reduce((n,r)=>n+r.options,0),0);
   assert.equal(summary.length,6);
+});
+
+import { readMarketSlice } from "../src/lib/receiptUniverseMarketReads.ts";
+
+const testLinks=(mall, size)=>Array.from({length:size},(_,i)=>({mall,id:mall+"-"+i,key:"112838",account:"a",code:String(i+1)}));
+const observed=link=>({link,state:"observed",checkedAt:new Date().toISOString(),base:9500});
+test("a slow storefront cannot block other sellers, while original results and same-market serialization survive resume",async()=>{
+  const links=["A","B","C","D","E","F","G","H"].flatMap(m=>testLinks(m,4));
+  const saved=new Map(), inflight=new Set(), seen=new Set();
+  let release,advanced,maxInflight=0;
+  const slow=new Promise(r=>release=r), fast=new Promise(r=>advanced=r);
+  const queues=Array.from(new Set(links.map(l=>l.mall)),m=>({links:links.filter(l=>l.mall===m),lastReadAt:0}));
+  let guard;
+  const timer=new Promise((_,reject)=>guard=setTimeout(()=>reject(Error("fast market still waiting")),2000));
+  const result=readMarketSlice(queues,async l=>{
+    assert.ok(!inflight.has(l.mall));assert.ok(!seen.has(l.id));seen.add(l.id);
+    inflight.add(l.mall);maxInflight=Math.max(maxInflight,inflight.size);
+    if(l.id==="A-0")await slow;
+    await new Promise(r=>setImmediate(r));inflight.delete(l.mall);
+    return {...observed(l),...(l.mall==="C"?{state:"unavailable",holdMarket:true,reason:"마켓 조회 응답 429"}:{})};
+  },async batch=>{
+    for(const o of batch){assert.ok(!saved.has(o.link.id));saved.set(o.link.id,o)}
+    if([...saved.values()].some(o=>o.link.mall==="B"&&o.link.id!=="B-0"))advanced();
+  },{intervalMs:0});
+  try{await Promise.race([fast,timer]);assert.ok(!saved.has("A-0"))}finally{clearTimeout(guard);release();await result}
+  assert.equal(maxInflight,6);assert.equal(seen.size,29);assert.equal(saved.size,29);
+  const resumed=storefrontWork(links,saved);
+  assert.equal(resumed.done,links.length);assert.equal(resumed.queues.length,0);
+});
+test("a request cap preserves pending links; invalid identities or checkpoint failures cannot finalize the audit",async()=>{
+  const links=testLinks("SMALL_00069",5), saved=new Map();
+  const work=()=>storefrontWork(links,saved);
+  const save=async records=>records.forEach(o=>saved.set(o.link.id,o));
+  assert.equal(await readMarketSlice(work().queues,async l=>observed(l),save,{intervalMs:0,maxReads:2}),2);
+  assert.deepEqual(work().queues[0].links,links.slice(2));assert.equal(work().done,2);
+  await assert.rejects(()=>readMarketSlice(work().queues,async l=>observed({...l,account:"other"}),save,{intervalMs:0}),/다릅니다/);
+  await assert.rejects(()=>readMarketSlice(work().queues,async l=>observed(l),async()=>{throw Error("checkpoint unavailable")},{intervalMs:0}),/checkpoint unavailable/);
+  assert.equal(work().done,2);
+  await readMarketSlice(work().queues,async l=>observed(l),save,{intervalMs:0});
+  assert.equal(work().done,5);
 });
 
 const codes = ["BZZ1-1", "BZZ1-2"];
