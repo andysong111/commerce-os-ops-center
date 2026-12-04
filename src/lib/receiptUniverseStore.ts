@@ -27,6 +27,7 @@ import { loadProductPlanningSnapshot } from "./productDecisionLiveRefresh";
 import { PRODUCT_GROUP_MARKET_REGISTRY } from "./productGroupMarketRegistry";
 import { normalizeInternalPriceGroup } from "./internalChinaPriceGroupPolicy";
 import { readReceiptStorefront, matchStorefront, type StorefrontObservation } from "./receiptMarketObservation";
+import { storefrontWork, summarizeMarkets, type MarketAuditRow } from "./receiptUniverseCoverage";
 
 const operationType = "RECEIPT_REGISTERED_CATALOG_AUDIT";
 type Segment = {
@@ -51,7 +52,8 @@ type AuditReport = {
   issues: ReceiptIssue[];
   linkIssues: LinkIssue[];
   stateIssues: ReceiptIssue[];
-  storefronts:{key:string;id:string;account:string;code:string;base?:number;checkedAt:string;reason:string}[];
+  storefronts:MarketAuditRow[];
+  marketAccounts:ReturnType<typeof summarizeMarkets>;
   checkedAt: string;
   scope: string;
 };
@@ -285,17 +287,15 @@ export async function readReceiptUniverse(
       if (++processed >= 2) break;
     }
     if(!processed){
-      const due=[...directs.values()].flatMap(d=>d.links).filter(l=>l.mall==="SMALL_00069" && !observations.has(l.id)).sort((a,b)=>a.id.localeCompare(b.id)).slice(0,8);
-      if(due.length){
-        const results:StorefrontObservation[]=[];
-        const started=Date.now();
-        for(const link of due){
-          const o=await readReceiptStorefront(link);
-          results.push(o);observations.set(link.id,o);
-          if(Date.now()-started>15000)break;
-        }
+      const links=[...directs.values()].flatMap(d=>d.links);
+      const started=Date.now();
+      for(let round=0;round<8 && Date.now()-started<15000;round++){
+        const {due}=storefrontWork(links,observations);
+        if(!due.length)break;
+        const results=await Promise.all(due.map(readReceiptStorefront));
         await persist("storefront:"+manualHash(results.map(o=>o.link.id)),{storefront:results});
-        processed=results.length;
+        for(const o of results)observations.set(o.link.id,o);
+        processed+=results.length;
       }
     }
     if (!processed) {
@@ -437,7 +437,10 @@ export async function readReceiptUniverse(
         }
       }
       const costs=new Map(source.costs.map(c=>[c.barcode,c.unitCostKrw]));
-      const storefronts=Array.from(observations.values()).map(o=>{
+      const coverage=storefrontWork(links,observations);
+      const storefronts:MarketAuditRow[]=links.map(link=>{
+        const o=observations.get(link.id);
+        if(!o)return {...link,reason:coverage.deferred(link)||"독립 조회 대기"};
         const item=items.get(o.link.key);
         const target=item?.plan?.targets.find(t=>t.mallKey===o.link.mall);
         const targetOptions=item?.plan?.targets.find(t=>t.kind==="BASE_PRICE")?.options??[];
@@ -451,7 +454,7 @@ export async function readReceiptUniverse(
           if(o.onSale && !item?.fixed_price_codes?.length && o.pack===1 && scopeCosts.length && scopeCosts.every(v=>v>0) && offers.length && Math.max(...offers)<2*Math.min(...scopeCosts))
             reason="구매 가능 가격이 개당 입고원가 2배 미만";
         }
-        return {...o.link,base:o.base,checkedAt:o.checkedAt,reason};
+        return {...o.link,base:o.base,onSale:o.onSale,options:o.options,checkedAt:o.checkedAt,reason};
       });
       report = {
         scope: ctx.scope,
@@ -462,6 +465,7 @@ export async function readReceiptUniverse(
         issues,
         stateIssues,
         storefronts,
+        marketAccounts:summarizeMarkets(storefronts),
         linkIssues,
         checkedAt: new Date().toISOString(),
       };
@@ -540,7 +544,8 @@ export async function readReceiptUniverse(
     start: ctx.ranges[0].start,
     end: ctx.ranges.at(-1)!.end,
     report: complete ? report : null,
-    marketChecked:observations.size,marketTotal:[...directs.values()].flatMap(d=>d.links).filter(l=>l.mall==="SMALL_00069").length,
+    marketChecked:storefrontWork([...directs.values()].flatMap(d=>d.links),observations).done,
+    marketTotal:[...directs.values()].reduce((n,d)=>n+d.links.length,0),
     clearanceId,
     scannedGoods: Array.from(saved.values()).reduce((n, v) => n + v.goods, 0),
   };

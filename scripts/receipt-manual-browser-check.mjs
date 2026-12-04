@@ -47,12 +47,19 @@ try{
     auditAttempts.push(body.attempt);calls++;
     if(calls===1)return route.fulfill({status:409,json:{message:"조회 구간 재확인"}});
     const completed=calls>=3;
-    return route.fulfill({json:{scope,start:"2000-01-01",end:"2026-12-05",completed:completed?2:1,total:2,scannedGoods:4,exactTotal:1,exactChecked:completed?1:0,report:completed?{codes:1,products:1,markets:1,links:1,stateIssues:[],issues:[{goodsKey:"801010",barcode:"BZZ1-1",optionId:"100",reason:"가격 후보에서 상품·옵션 누락"}],linkIssues:[]}:null}});
+    const storefronts=[{mall:"SMALL_00014",id:"1",key:"801010",account:"andy801",code:"42",base:260,onSale:true,reason:"판매단위 미확인"},
+      {mall:"SMALL_00012",id:"2",key:"801010",account:"seller",code:"99",reason:"해당 마켓 계정의 판매자 자료 필요"}];
+    const marketAccounts=storefronts.map(r=>({mall:r.mall,account:r.account,total:1,sale:Number(r.onSale===true),price:Number(r.base!==undefined),options:0,unknown:Number(r.base===undefined)}));
+    return route.fulfill({json:{scope,start:"2000-01-01",end:"2026-12-05",completed:completed?2:1,total:2,scannedGoods:4,exactTotal:1,exactChecked:completed?1:0,marketChecked:2,marketTotal:2,report:completed?{codes:1,products:1,markets:2,links:2,storefronts,marketAccounts,stateIssues:[],issues:[{goodsKey:"801010",barcode:"BZZ1-1",optionId:"100",reason:"가격 후보에서 상품·옵션 누락"}],linkIssues:[]}:null}});
   });
   await page.getByRole("button",{name:"실입고 전체 대조 테스트 (송신 없음)"}).click();
   await page.getByText("조회 구간 재확인").waitFor();await page.reload();
   await page.getByText("상품코드별 확인 내용 1건").click();
   await page.getByText("가격 후보에서 상품·옵션 누락",{exact:true}).waitFor();
+  await page.getByRole("rowheader",{name:"쿠팡 · seller"}).waitFor();
+  await page.getByText("마켓 상품별 조회 결과 2건").click();
+  await page.getByText("구매 가능 · 260원 · 옵션 미확인").waitFor();
+  await page.getByText("판매상태 미확인 · 가격 미확인 · 옵션 미확인").waitFor();
   assert.equal(new Set(auditAttempts).size,1);assert.equal(events.length,before);
   console.log("PASS · real stage 6 read-only check resumes same inspection and surfaces an omitted listing without transmission");
   assert.equal(await page.getByRole("textbox").last().inputValue(),"10001,10002");

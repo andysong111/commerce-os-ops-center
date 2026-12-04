@@ -2,6 +2,12 @@
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { readReceiptUniverse } from "@/lib/receiptUniverseStore";
+import { PRODUCT_GROUP_MARKET_REGISTRY } from "@/lib/productGroupMarketRegistry";
+import { INTERNAL_PRICE_GROUP_MALLS } from "@/lib/internalChinaPriceGroupPolicy";
+
+const marketNames=new Map(Object.values(INTERNAL_PRICE_GROUP_MALLS).flat().map(m=>[m.mallKey,m.mallName]));
+for(const m of PRODUCT_GROUP_MARKET_REGISTRY)marketNames.set(m.mallKey,m.marketName);
+const marketName=(key:string)=>marketNames.get(key)??key;
 
 type Progress = Awaited<ReturnType<typeof readReceiptUniverse>>;
 export function ReceiptUniversePanel({
@@ -18,6 +24,7 @@ export function ReceiptUniversePanel({
   const [error, setError] = useState("");
   const [login, setLogin] = useState("");
   const [filter, setFilter] = useState("");
+  const [marketLimit,setMarketLimit]=useState(50);
   const active = useRef<AbortController | null>(null);
   const sessionKey = "receipt-universe:" + draftId + ":" + month;
   const resumeInspection = useEffectEvent(() => { void inspect(); });
@@ -36,6 +43,7 @@ export function ReceiptUniversePanel({
     const controller = new AbortController();
     active.current = controller;
     setWorking(true);
+    setMarketLimit(50);
     setError("");
     setLogin("");
     onChecked(null);
@@ -84,6 +92,7 @@ export function ReceiptUniversePanel({
     }
   }
   const report = progress?.report;
+  const marketRows=(report?.storefronts??[]).filter(r=>[marketName(r.mall),r.mall,r.key,r.account,r.code,r.reason].some(v=>v?.includes(filter)));
   const visible = (report?.issues ?? []).filter((r) =>
     [r.barcode, r.goodsKey, r.optionId, r.reason].some((v) =>
       v.includes(filter),
@@ -119,7 +128,7 @@ export function ReceiptUniversePanel({
             "상품 · 상품코드·마켓 직접 대조 " +
             progress.exactChecked +
             "/" +
-            progress.exactTotal+" · 도매꾹 독립 조회 "+(progress.marketChecked??0)+"/"+(progress.marketTotal??0)
+            progress.exactTotal+" · 전체 마켓 조회·보류 분류 "+(progress.marketChecked??0)+"/"+(progress.marketTotal??0)
           : "이번 차시 입고전표와 샵플링 전체 등록 상품을 대조합니다."}
       </p>
       {error && (
@@ -140,8 +149,20 @@ export function ReceiptUniversePanel({
               : "상품 연결 대조 종료"}{" "}
             · 실제 마켓 반영은 별도 확인
           </p>
-          <details><summary>도매꾹 실제 구매가 대조 {report.storefronts?.length??0}건</summary>
-            <div className="max-h-56 overflow-auto">{(report.storefronts??[]).filter(r=>[r.key,r.account,r.code,r.reason].some(v=>v.includes(filter))).map(r=><p key={r.id}>{r.key} · {r.account} · {r.code} · {r.base===undefined?"가격 미확인":r.base.toLocaleString()+"원"} · {r.reason}</p>)}</div>
+          <details open><summary>마켓 계정별 실제 반영 대조</summary>
+            <div className="max-h-64 overflow-auto"><table className="w-full text-left"><caption>실제 판매 페이지에서 조회한 연동 건수</caption><thead><tr>
+              {["마켓·계정","대상","판매상태","표시가","옵션 상세","전부 미확인"].map(c=><th key={c} scope="col">{c}</th>)}
+            </tr></thead><tbody>{(report.marketAccounts??[]).map(a=><tr key={a.mall+"|"+a.account}>
+              <th scope="row">{marketName(a.mall)} · {a.account}</th><td>{a.total}</td><td>{a.sale}</td><td>{a.price}</td><td>{a.options}</td><td>{a.unknown}</td>
+            </tr>)}</tbody></table></div>
+          </details>
+          <details><summary>마켓 상품별 조회 결과 {marketRows.length}건</summary>
+            <div className="max-h-60 overflow-auto">{marketRows.slice(0,marketLimit).map(r=><div key={r.id} className="mb-2">
+              <p>{marketName(r.mall)} · {r.account} · 샵플링 {r.key} · 마켓 {r.code||"번호 미확인"}</p>
+              <p>{r.onSale===undefined?"판매상태 미확인":r.onSale?"구매 가능":"구매 불가"} · {r.base===undefined?"가격 미확인":r.base.toLocaleString()+"원"} · {r.options===undefined?"옵션 미확인":r.options.length?r.options.map(o=>o.name+" "+(o.available?"구매 가능":"구매 불가")+" / 추가금 "+o.surcharge.toLocaleString()+"원").join(", "):"마켓 선택 옵션 없음"}</p>
+              <p>{r.reason}</p>
+            </div>)}</div>
+            {marketRows.length>marketLimit && <button type="button" onClick={()=>setMarketLimit(n=>n+50)}>다음 50건 보기</button>}
           </details>
           <details>
             <summary>
@@ -165,7 +186,7 @@ export function ReceiptUniversePanel({
             aria-label="B코드·샵플링 상품번호·사유 검색"
             className="my-2 w-full rounded bg-slate-950 p-2"
             value={filter}
-            onChange={(e) => setFilter(e.target.value)}
+            onChange={(e) => {setFilter(e.target.value);setMarketLimit(50)}}
             placeholder="B코드·상품번호·마켓 계정·사유 검색"
           />
           {report.issues.length > 0 && (
