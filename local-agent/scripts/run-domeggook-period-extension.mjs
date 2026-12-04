@@ -9,12 +9,13 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { loadConfig } from "../src/config.mjs";
-import { runDomeggookPeriodExtension } from "../src/domeggook-period-extension.mjs";
+import {
+  createDomeggookSubmissionGuard, domeggookFailureReceipt, runDomeggookPeriodExtension,
+} from "../src/domeggook-period-extension.mjs";
 import {
   persistDomeggookHistory,
   syncDomeggookCloudHistory,
 } from "../src/domeggook-period-extension-history.mjs";
-import { sanitizeError } from "../src/safe-json.mjs";
 
 function parseArgs(argv) {
   const flags = {
@@ -33,6 +34,7 @@ function parseArgs(argv) {
     else if (value === "--days") flags.extensionDays = Number(argv[++index]);
     else if (value === "--max-items") flags.maxItems = Number(argv[++index]);
     else if (value === "--timeout-ms") flags.timeoutMs = Number(argv[++index]);
+    else if (value === "--startup-failure") flags.startupFailure = argv[++index];
   }
   return flags;
 }
@@ -56,8 +58,19 @@ function acquireLock(path) {
       locked.code = "DOMEGGOOK_RUN_ALREADY_ACTIVE";
       throw locked;
     }
-    rmSync(path, { force: true });
-    return openSync(path, "wx");
+    // Serialize stale-lock recovery so another contender cannot remove a newly acquired lock.
+    const recoveryPath = `${path}.recovery`;
+    const recovery = openSync(recoveryPath, "wx");
+    try {
+      if (Date.now() - statSync(path).mtimeMs <= 2 * 60 * 60 * 1_000) {
+        throw Object.assign(new Error("도매꾹 기간연장 작업이 이미 실행 중입니다."), { code: "DOMEGGOOK_RUN_ALREADY_ACTIVE" });
+      }
+      rmSync(path);
+      return openSync(path, "wx");
+    } finally {
+      closeSync(recovery);
+      rmSync(recoveryPath);
+    }
   }
 }
 
@@ -69,6 +82,7 @@ const receiptPath = join(stateDir, "latest.json");
 const lockPath = join(stateDir, "run.lock");
 let lockHandle;
 const runStartedAt = new Date().toISOString();
+const progress = { stage: "계정 실행 잠금" };
 
 async function persistAndSync(receipt) {
   const normalized = {
@@ -91,21 +105,41 @@ async function persistAndSync(receipt) {
 
 try {
   lockHandle = acquireLock(lockPath);
-  const result = await runDomeggookPeriodExtension(config, flags);
+  if (flags.startupFailure) {
+    progress.stage = flags.startupFailure === "credential" ? "예약 자격증명 준비" : "전용 Chrome 시작";
+    throw Object.assign(new Error("예약 실행 준비를 마치지 못했습니다."), { code: "DOMEGGOOK_STARTUP_FAILED" });
+  }
+  progress.stage = "전용 Chrome 연결";
+  const submissionGuard = createDomeggookSubmissionGuard(join(stateDir, "pending-submit.json"), accountKey);
+  const quantityGuard = createDomeggookSubmissionGuard(join(stateDir, "pending-quantity.json"), accountKey);
+  const lowStockGuard = createDomeggookSubmissionGuard(join(stateDir, "pending-low-stock.json"), accountKey);
+  function checkpoint() {
+    const interrupted = new Error("최종 기록 전 실행이 중단되었습니다. 확인된 상품 수는 보존됩니다.");
+    const partial = domeggookFailureReceipt(interrupted, progress, "execute", runStartedAt);
+    persistDomeggookHistory(config, accountKey, { ...partial, accountId: accountKey });
+  }
+  const result = await runDomeggookPeriodExtension(config, {
+    ...flags, progress, submissionGuard, quantityGuard, lowStockGuard, monitorLowStock: true, onVerified: checkpoint,
+  });
+  result.startedAt = runStartedAt;
+  progress.stage = "실행 결과 기록";
   const receipt = await persistAndSync(result);
   console.log(JSON.stringify({ event: "domeggook_period_extension", ...receipt }, null, 2));
 } catch (error) {
-  const failure = {
-    status: "failed",
-    mode: flags.execute ? "execute" : "dry-run",
-    startedAt: runStartedAt,
-    finishedAt: new Date().toISOString(),
-    error: sanitizeError(error, "DOMEGGOOK_PERIOD_EXTENSION_FAILED"),
-  };
-  const receipt = await persistAndSync(failure);
+  const failure = domeggookFailureReceipt(error, progress, flags.execute ? "execute" : "dry-run", runStartedAt);
+  // A rejected concurrent caller must not replace the active run's latest receipt.
+  let receipt;
+  if (lockHandle === undefined) {
+    receipt = { ...failure, accountId: accountKey };
+    persistDomeggookHistory(config, accountKey, receipt);
+  } else {
+    receipt = await persistAndSync(failure);
+  }
   console.error(JSON.stringify({ event: "domeggook_period_extension_failed", ...receipt }, null, 2));
   process.exitCode = 1;
 } finally {
-  if (lockHandle !== undefined) closeSync(lockHandle);
-  rmSync(lockPath, { force: true });
+  if (lockHandle !== undefined) {
+    closeSync(lockHandle);
+    rmSync(lockPath, { force: true });
+  }
 }

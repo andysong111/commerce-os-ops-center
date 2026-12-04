@@ -39,9 +39,7 @@ $Settings = New-ScheduledTaskSettingsSet `
   -AllowStartIfOnBatteries `
   -DontStopIfGoingOnBatteries `
   -StartWhenAvailable `
-  -RestartCount 2 `
-  -RestartInterval (New-TimeSpan -Minutes 5) `
-  -ExecutionTimeLimit (New-TimeSpan -Minutes 20) `
+  -ExecutionTimeLimit (New-TimeSpan -Minutes 110) `
   -MultipleInstances IgnoreNew
 
 $Mode = if ($Execute) { "live write with verified readback" } else { "dry run only" }

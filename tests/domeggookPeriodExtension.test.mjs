@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
 import test from "node:test";
 import {
   buildDomeggookExtensionPlan,
   createDomeggookCdpBrowser,
+  createDomeggookSubmissionGuard,
+  domeggookFailureReceipt,
   isDomeggookSettledPage,
   isDomeggookUpdateReady,
   runDomeggookPeriodExtensionWithBrowser,
@@ -355,8 +360,186 @@ test("scheduler is reversible and remains dry-run unless Execute is explicit", a
   assert.match(install, /\[switch\]\$Execute/);
   assert.match(install, /if \(\$Execute\).*\-Execute/);
   assert.match(install, /New-ScheduledTaskTrigger -Daily/);
+  assert.doesNotMatch(install, /-RestartCount|-RestartInterval/);
   assert.match(install, /\[string\]\$At = "00:10"/);
   assert.match(install, /\-AccountId/);
   assert.match(uninstall, /Unregister-ScheduledTask/);
   assert.match(runner, /if \(\$Execute\).*--execute.*else.*--dry-run/s);
+});
+
+function transient(code = "CDP_COMMAND_TIMEOUT") {
+  return Object.assign(new Error("test timeout"), { code });
+}
+
+function extensionBrowser() {
+  const calls = [];
+  const empty = listing({ totalCount: 0, items: [] });
+  return {
+    calls, empty,
+    async openListing() { return calls.includes("submit") ? empty : listing(); },
+    async openUpdate() { calls.push("form"); },
+    async configureUpdate() { calls.push("configure"); },
+    async readUpdate() { return update(); },
+    async executeUpdate() { calls.push("submit"); return { success: true }; },
+  };
+}
+
+test("12-05 slow list and post-submit readback each retry only their GET", async () => {
+  const browser = extensionBrowser();
+  let reads = 0;
+  browser.openListing = async () => {
+    reads++;
+    if ([1, 3].includes(reads)) throw transient("DOMEGGOOK_PAGE_TIMEOUT");
+    return reads === 2 ? listing() : browser.empty;
+  };
+  const result = await runDomeggookPeriodExtensionWithBrowser(browser, { execute: true });
+  assert.equal(result.status, "succeeded");
+  assert.equal(reads, 4);
+  assert.deepEqual(browser.calls, ["form", "configure", "submit"]);
+});
+
+test("12-05 delayed update controls are observed on the original form past 20 seconds", async t => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const calls = [];
+  const session = { async send(method, params) {
+    assert.equal(method, "Runtime.evaluate");
+    if (params.expression.includes("function submitUpdateScope")) {
+      calls.push("open");
+      return { result: { value: { ok: true } } };
+    }
+    calls.push("observe");
+    const ready = calls.length === 3;
+    now += 35_000;
+    return { result: { value: update({ dateRegPresent: ready }) } };
+  } };
+  const ready = await createDomeggookCdpBrowser(session).openUpdate(update().itemNos);
+  assert.equal(ready.dateRegPresent, true);
+  assert.deepEqual(calls, ["open", "observe", "observe"]);
+});
+
+test("exhausted readback leaves one pending submission and reports the second read attempt", async () => {
+  const browser = extensionBrowser();
+  const path = join(await mkdtemp(join(tmpdir(), "domeggook-readback-")), "pending.json");
+  const guard = createDomeggookSubmissionGuard(path, "everysale999");
+  const progress = {};
+  browser.openListing = async () => {
+    if (browser.calls.includes("submit")) throw transient();
+    return listing();
+  };
+  await assert.rejects(runDomeggookPeriodExtensionWithBrowser(browser, {
+    execute: true, accountId: "everysale999", submissionGuard: guard, progress,
+  }), { code: "CDP_COMMAND_TIMEOUT" });
+  assert.equal(progress.stage, "실행 후 기간종료 목록 재조회");
+  assert.equal(progress.attempt, 2);
+  assert.deepEqual(guard.read().itemNos, update().itemNos);
+  assert.deepEqual(browser.calls, ["form", "configure", "submit"]);
+});
+
+test("login retries a missing pre-submit control but never replays an uncertain login or CAPTCHA", async () => {
+  for (const reason of ["LOGIN_FORM_MISSING", "DOMEGGOOK_LOGIN_NOT_CONFIRMED", "DOMEGGOOK_LOGIN_CAPTCHA_REQUIRED"]) {
+    let attempts = 0;
+    const browser = extensionBrowser();
+    browser.openListing = async () => attempts === 2 ? listing() : { loginPage: true };
+    browser.login = async () => {
+      if (++attempts === 1) throw Object.assign(new Error(reason), { code: reason, details: { code: reason } });
+    };
+    const run = runDomeggookPeriodExtensionWithBrowser(browser, { password: "fixture", execute: false });
+    if (reason === "LOGIN_FORM_MISSING") {
+      assert.equal((await run).status, "planned");
+      assert.equal(attempts, 2);
+    } else {
+      await assert.rejects(run, { code: reason });
+      assert.equal(attempts, 1);
+    }
+    assert.deepEqual(browser.calls, []);
+  }
+});
+
+test("ambiguous submit survives process replacement until exact-account complete readback proves absence", async () => {
+  const path = join(await mkdtemp(join(tmpdir(), "domeggook-pending-")), "pending.json");
+  const accountId = "everysale999";
+  const run = browser => runDomeggookPeriodExtensionWithBrowser(browser, {
+    execute: true, accountId, submissionGuard: createDomeggookSubmissionGuard(path, accountId),
+  });
+  const browser = extensionBrowser();
+  browser.executeUpdate = async () => { browser.calls.push("submit"); throw transient(); };
+  await assert.rejects(run(browser), { code: "CDP_COMMAND_TIMEOUT" });
+  assert.deepEqual(JSON.parse(await readFile(path)).itemNos, update().itemNos);
+  assert.throws(() => createDomeggookSubmissionGuard(path, accountId).begin(["12345678"]), { code: "EEXIST" });
+  const restart = extensionBrowser();
+  for (const snapshot of [listing(), listing({ totalCount: 2, items: [{ itemNo: "99999999", status: "DONE" }] }),
+    listing({ totalCount: null, items: [] }), { ...restart.empty, accountContext: "everysale9991 로그아웃" }]) {
+    restart.openListing = async () => snapshot;
+    await assert.rejects(run(restart));
+    assert.deepEqual(JSON.parse(await readFile(path)).itemNos, update().itemNos);
+  }
+  restart.openListing = async () => restart.empty;
+  const result = await run(restart);
+  assert.deepEqual(result.reconciledItemNos, update().itemNos);
+  assert.deepEqual(restart.calls, []);
+  await assert.rejects(readFile(path), { code: "ENOENT" });
+});
+
+test("a delayed login acknowledgement is recovered by a list GET without a second password submission", async () => {
+  let loginPosts = 0;
+  const browser = extensionBrowser();
+  browser.openListing = async () => loginPosts ? listing() : { loginPage: true };
+  browser.login = async () => { loginPosts++; throw transient("DOMEGGOOK_LOGIN_NOT_CONFIRMED"); };
+  const result = await runDomeggookPeriodExtensionWithBrowser(browser, { execute: false, password: "fixture" });
+  assert.equal(result.status, "planned");
+  assert.equal(loginPosts, 1);
+  assert.deepEqual(browser.calls, []);
+});
+
+test("12-05 update form failure preserves stage, known count and safe missing signals in the dashboard history", async () => {
+  const { persistDomeggookHistory, buildDomeggookCloudPayload } = await import("../local-agent/src/domeggook-period-extension-history.mjs");
+  const { buildDomeggookCloudRows, domeggookCloudStateFromRows } = await import("../src/lib/domeggookPeriodExtensionCloud.ts");
+  const browser = extensionBrowser();
+  let posts = 0;
+  const cdp = createDomeggookCdpBrowser({ async send(_method, params) {
+    if (params.expression.includes("function submitUpdateScope")) { posts++; return { result: { value: { ok: true } } }; }
+    return { result: { value: update({ dateRegPresent: false, textSample: "fixture-secret" }) } };
+  } }, { screenWaitMs: 15 });
+  browser.openUpdate = cdp.openUpdate;
+  const progress = {};
+  const startedAt = new Date().toISOString();
+  const error = await runDomeggookPeriodExtensionWithBrowser(browser, { execute: true, progress })
+    .then(() => assert.fail("expected a timeout"), e => e);
+  const receipt = domeggookFailureReceipt(error, progress, "execute", startedAt);
+  const config = { dataDir: await mkdtemp(join(tmpdir(), "domeggook-history-check-")) };
+  const accountId = "buzz1237";
+  const path = persistDomeggookHistory(config, accountId, receipt);
+  await writeFile(join(config.dataDir, "domeggook-period-extension", "settings.json"),
+    JSON.stringify({ accounts: [{ accountId, scheduleTime: "00:20", extensionDays: 90 }] }));
+  const persisted = JSON.parse(await readFile(path));
+  const rows = buildDomeggookCloudRows(buildDomeggookCloudPayload(config, accountId));
+  const [row] = domeggookCloudStateFromRows(rows.settingsRow, rows.runRows).runs;
+  assert.equal(posts, 1);
+  assert.deepEqual(browser.calls, []);
+  assert.equal(persisted.error.stage, "연장 화면 준비");
+  assert.deepEqual(persisted.error.missingSignals, ["날짜 입력란"]);
+  assert.doesNotMatch(JSON.stringify(rows), /fixture-secret/);
+  assert.match(row.errorMessage, /연장 화면 준비.*날짜 입력란/);
+  assert.equal(row.beforeCount, 3);
+  assert.equal(row.afterCount, null);
+});
+
+test("production CLI records startup stage and contention cannot remove the owner's lock", async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), "domeggook-runner-"));
+  const accountDir = join(dataDir, "domeggook-period-extension", "test123");
+  await mkdir(accountDir, { recursive: true });
+  const cli = () => spawnSync(process.execPath,
+    ["local-agent/scripts/run-domeggook-period-extension.mjs", "--dry-run", "--account-id", "test123", "--startup-failure", "chrome"],
+    { env: { ...process.env, COMMERCE_OS_LOCAL_AGENT_DATA_DIR: dataDir, DOMEGGOOK_RECEIPT_SYNC_TOKEN: "" }, encoding: "utf8" });
+  assert.equal(cli().status, 1);
+  const readLatest = async () => JSON.parse(await readFile(join(accountDir, "latest.json")));
+  assert.equal((await readLatest()).error.stage, "전용 Chrome 시작");
+  await writeFile(join(accountDir, "run.lock"), "original-owner");
+  assert.equal(cli().status, 1);
+  assert.equal((await readLatest()).error.stage, "전용 Chrome 시작");
+  const entries = await readdir(join(accountDir, "history"));
+  const history = await Promise.all(entries.map(async name => JSON.parse(await readFile(join(accountDir, "history", name)))));
+  assert.ok(history.some(r => r.error.code === "DOMEGGOOK_RUN_ALREADY_ACTIVE"));
+  assert.equal(await readFile(join(accountDir, "run.lock"), "utf8"), "original-owner");
 });

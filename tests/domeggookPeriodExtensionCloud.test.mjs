@@ -145,8 +145,10 @@ test("production card uses cloud history while keeping password control local", 
   assert.match(card, /날짜별 실행 성공·실패 이력/);
   assert.match(card, /http:\/\/127\.0\.0\.1:43122\//);
   assert.match(card, /4개 계정 전체 즉시실행/);
-  assert.match(card, /실행 전 종료상품/);
-  assert.match(card, /종료상품 0개 확인/);
+  assert.match(card, /실행 전 기간종료상품/);
+  assert.match(card, /실행 후 기간종료상품/);
+  assert.match(card, /재고 1,000개 이내/);
+  assert.match(card, /성공 · 기간종료상품 0개 확인/);
   assert.match(card, /Windows 암호화 저장 · 서버 전송 안 함/);
   assert.match(card, /127\.0\.0\.1:43122\/api\/credentials/);
   assert.match(card, /이 PC에 저장/);
@@ -154,4 +156,15 @@ test("production card uses cloud history while keeping password control local", 
   assert.match(ingest, /DOMEGGOOK_RECEIPT_SYNC_SECRET/);
   assert.match(historyRoute, /isSameOriginOpsRequest/);
   assert.match(runner, /DOMEGGOOK_RECEIPT_SYNC_TOKEN/);
+});
+
+test("low stock totals count only verified products across both lists and preserve earlier receipts", () => {
+  const report = {found: 2, candidates:["58343580","58343581"], skipped: [], restored: [], reconciled: []};
+  const receipt = {...success,soldOut:{...report, reconciled:["58343580"]},lowStock:{...report,
+    restored:[{itemNo:"58343581",before:1000,after:9999}], reconciled:["58343580"]}};
+  const built=buildDomeggookCloudRows({settings,runs:[receipt]});
+  const [run]=domeggookCloudStateFromRows(built.settingsRow,built.runRows).runs;
+  assert.deepEqual(run.verifiedStockItemNos,["58343580","58343581"]);
+  assert.equal(run.lowStock.found,2);
+  assert.deepEqual(verifiedStockItems({...receipt,lowStock:{...report,restored:[{itemNo:"58343581",before:1001,after:9999}]}}),["58343580"]);
 });

@@ -1,20 +1,26 @@
 export const DOMEGGOOK_RENEWAL_TITLE = "도매꾹 상품 기간연장 및 판매종료 갱신";
 
-// Both lists are written only after the seller's active listing confirms 9,999.
-export function verifiedStockItems(receipt) {
-  const stock = receipt?.soldOut;
-  if (receipt?.mode !== "execute" || !Array.isArray(stock?.restored) || !Array.isArray(stock.reconciled)) return null;
-  const items = new Set();
+function verifiedBatch(stock, maxBefore) {
+  if (!Array.isArray(stock?.restored) || !Array.isArray(stock.reconciled)) return null;
+  const items = new Set(stock.reconciled);
   for (const entry of stock.restored) {
-    if (entry?.before !== 0 || entry.after !== 9999) return null;
+    if (!Number.isInteger(entry?.before) || entry.before < 0 || entry.before > maxBefore || entry.after !== 9999) return null;
     items.add(entry.itemNo);
   }
-  for (const itemNo of stock.reconciled) items.add(itemNo);
   for (const itemNo of items) {
     if (typeof itemNo !== "string" || !/^\d{6,12}$/.test(itemNo)) return null;
   }
   if (!items.size && !(Number.isInteger(stock.found) && stock.found >= 0)) return null;
   return [...items];
+}
+
+export function verifiedStockItems(receipt) {
+  if (receipt?.mode !== "execute") return null;
+  const soldOut = verifiedBatch(receipt.soldOut, 0);
+  if (!receipt.lowStock) return soldOut;
+  const lowStock = verifiedBatch(receipt.lowStock, 1000);
+  if (!soldOut?.length && lowStock === null) return null;
+  return [...new Set([...(soldOut || []), ...(lowStock || [])])];
 }
 
 export function dailyStockLabel(runs) {
