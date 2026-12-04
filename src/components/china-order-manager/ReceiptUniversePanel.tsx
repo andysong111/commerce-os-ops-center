@@ -4,6 +4,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { readReceiptUniverse } from "@/lib/receiptUniverseStore";
 import { PRODUCT_GROUP_MARKET_REGISTRY } from "@/lib/productGroupMarketRegistry";
 import { INTERNAL_PRICE_GROUP_MALLS } from "@/lib/internalChinaPriceGroupPolicy";
+import { ReceiptCorrectionPanel } from "./ReceiptCorrectionPanel";
 
 const marketNames=new Map(Object.values(INTERNAL_PRICE_GROUP_MALLS).flat().map(m=>[m.mallKey,m.mallName]));
 for(const m of PRODUCT_GROUP_MARKET_REGISTRY)marketNames.set(m.mallKey,m.marketName);
@@ -242,6 +243,7 @@ export function ReceiptUniversePanel({
           </details>
         </>
       )}
+      <ReceiptCorrectionPanel key={sessionKey} draftId={draftId} month={month}/>
     </section>
   );
 }
