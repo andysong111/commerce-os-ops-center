@@ -290,7 +290,7 @@ export function ShoplingProductUploadCanonicalPriceBridge() {
       if (
         isCanonicalPricePolicyResultSuccess(
           priceResult,
-          chunk.goodsKeys.length,
+          chunk.goodsKeys,
         )
       ) {
         chunk.status = "success";
@@ -314,10 +314,10 @@ export function ShoplingProductUploadCanonicalPriceBridge() {
       }
       if (
         !priceResponse.ok ||
-        isCanonicalPricePolicyResultTerminalFailure(priceResult)
+        isCanonicalPricePolicyResultTerminalFailure(priceResult, chunk.goodsKeys)
       ) {
         chunk.status = "failed";
-        chunk.message = canonicalPricePolicyResultMessage(priceResult);
+        chunk.message = canonicalPricePolicyResultMessage(priceResult, chunk.goodsKeys);
         writeStoredPlan(plan);
         setState({
           status: "error",
@@ -350,9 +350,12 @@ export function ShoplingProductUploadCanonicalPriceBridge() {
   }, []);
 
   useEffect(() => {
-    void inspect();
+    const initial = window.setTimeout(() => void inspect(), 0);
     const timer = window.setInterval(() => void inspect(), POLL_MS);
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearTimeout(initial);
+      window.clearInterval(timer);
+    };
   }, [inspect]);
 
   const retry = () => {
@@ -389,7 +392,7 @@ export function ShoplingProductUploadCanonicalPriceBridge() {
           <p className="text-xs font-black">중앙 가격정책 연결</p>
           <p className="mt-1 text-sm font-bold">{state.message}</p>
           <p className="mt-1 text-xs opacity-80">
-            카페24 ×0.97 · 도매창고 +500원 · 에이블리 +3,000원 · 매입가 50% · 소비자가 150%
+            카페24 ×0.97 · 도매창고 +500원 · 에이블리 +3,000원 · 매입가 50% · 소비자가 200%
           </p>
         </div>
         <div className="flex gap-2">

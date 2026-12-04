@@ -204,7 +204,7 @@ export function ProductLaunchTrackerCanonicalPriceBridge() {
       if (
         isCanonicalPricePolicyResultSuccess(
           priceResult,
-          targets.goodsKeys.length,
+          targets.goodsKeys,
         )
       ) {
         patchItemPricePolicy(trackerState, itemId, {
@@ -227,9 +227,9 @@ export function ProductLaunchTrackerCanonicalPriceBridge() {
 
       if (
         !priceResponse.ok ||
-        isCanonicalPricePolicyResultTerminalFailure(priceResult)
+        isCanonicalPricePolicyResultTerminalFailure(priceResult, targets.goodsKeys)
       ) {
-        const message = canonicalPricePolicyResultMessage(priceResult);
+        const message = canonicalPricePolicyResultMessage(priceResult, targets.goodsKeys);
         patchItemPricePolicy(trackerState, itemId, {
           status: "failed",
           requestId,
@@ -261,9 +261,12 @@ export function ProductLaunchTrackerCanonicalPriceBridge() {
   }, []);
 
   useEffect(() => {
-    void inspect();
+    const initial = window.setTimeout(() => void inspect(), 0);
     const timer = window.setInterval(() => void inspect(), POLL_MS);
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearTimeout(initial);
+      window.clearInterval(timer);
+    };
   }, [inspect]);
 
   const retry = async () => {

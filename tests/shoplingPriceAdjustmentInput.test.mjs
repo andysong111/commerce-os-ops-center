@@ -113,7 +113,7 @@ test("price calculations use exact integer math and 10-won ceiling", () => {
   assert.equal(adjustment.calculateShoplingAdjustedSellPrice(1_003, 0), 1_003);
   assert.deepEqual(adjustment.calculateShoplingAdjustedPriceColumns(10_003, 1000), {
     sellPrice: 11_010,
-    consumerPrice: 16_515,
+    consumerPrice: 22_020,
     purchasePrice: 5_505,
   });
   assert.equal(adjustment.calculateShoplingAdjustedOptionAmount(1_003, 1000), 1_110);
@@ -128,13 +128,15 @@ test("chunk plan keeps the completed 10-item canary and 50-item serial pattern",
 });
 
 test("price adjustment UI is registered and exposes guarded 10k bulk preparation", async () => {
-  const [page, component, library, registry, dashboard, sidebar] = await Promise.all([
+  const [page, component, library, registry, dashboard, sidebar, modules, workspace] = await Promise.all([
     readFile(new URL("../src/app/shopling-price-adjustment-runner/page.tsx", import.meta.url), "utf8"),
     readFile(new URL("../src/components/shopling-price-adjustment/ShoplingPriceAdjustmentInputPreview.tsx", import.meta.url), "utf8"),
     readFile(new URL("../src/lib/shoplingPriceAdjustmentInput.ts", import.meta.url), "utf8"),
     readFile(new URL("../src/lib/extendedModuleRegistry.ts", import.meta.url), "utf8"),
     readFile(new URL("../src/app/page.tsx", import.meta.url), "utf8"),
     readFile(new URL("../src/components/Sidebar.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../src/lib/opsModuleRegistry.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/lib/opsWorkspace.ts", import.meta.url), "utf8"),
   ]);
   assert.match(page, /샵플링 판매가 인상·인하 실행기/);
   for (const phrase of ["최대 10,000개", "1만 개 Bulk 준비", "goods_key", "adjustment_rate", "10원 단위 올림"]) {
@@ -142,9 +144,11 @@ test("price adjustment UI is registered and exposes guarded 10k bulk preparation
   }
   assert.match(registry, /shopling-price-adjustment-runner/);
   assert.match(registry, /\/shopling-price-adjustment-runner/);
-  assert.match(dashboard, /extendedModuleRegistry/);
+  assert.match(dashboard, /opsModuleRegistry/);
+  assert.match(modules, /extendedModuleRegistry\.map/);
   assert.match(sidebar, /extendedModuleRegistry/);
-  assert.match(sidebar, /shopling-price-adjustment-runner/);
+  assert.match(sidebar, /getWorkspaceGroup\(currentModule\.id\)/);
+  assert.match(workspace, /shopling-price-adjustment-runner/);
   assert.match(component, /\/api\/shopling-price-adjustment\/plan\/run/);
   assert.doesNotMatch(library, /fetch\s*\(/);
   assert.doesNotMatch(library, /supabase/i);

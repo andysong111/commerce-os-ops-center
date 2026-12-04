@@ -11,7 +11,7 @@ import { applyShoplingOptionStatus, readShoplingStockVariants } from "./shopling
 import { applyShoplingProductStatus } from "./shopling/shoplingProductStatus";
 import { requireProductMasterInventoryIdentity } from "./productMasterInventoryIdentity";
 
-import { planMarketRows, serialCursor, validateBatchReceipt, type MarketLink, type SerialEvent, type SerialReceipt } from "./receiptSerialFlow";
+import { assertStageLinks, planMarketRows, serialCursor, validateBatchReceipt, type MarketLink, type SerialEvent, type SerialReceipt } from "./receiptSerialFlow";
 
 const operation = "RECEIPT_MANUAL_TRANSMISSION";
 async function writeEvent(draftId: string, event: ManualEvent & SerialEvent) {
@@ -64,7 +64,7 @@ export async function readManualRun(id: unknown, month: unknown) {
     return [{stage:e.plan.stage,total:e.plan.rows.length,sent,failed}];
   });
   return {...progress,serialActive,serial,serialHistory,
-    codes:c.codes, priorTransmission:prices.items.some(i=>!!i.transmission),runId:prices.run?.id};
+    codes:c.codes, priorTransmission:!serialActive && prices.items.some(i=>!!i.transmission),runId:prices.run?.id};
 }
 export async function manualStockStep(draftId: string, scope: string, barcode: string) {
   const c = await readContext(draftId);
@@ -104,7 +104,7 @@ export async function recordManualStage(draftId: string, month: string, action: 
   const p = await readManualRun(draftId,month);
   if (p.serialActive && !serial && action!=="complete")throw new Error("자동 송신 중인 차시입니다. 묶음 결과를 먼저 확인하세요.");
   if (action==="externalComplete") {
-    if (!reviewed || !p.priorTransmission || !p.codes.length || fingerprint!==p.externalHash) throw new Error("기존 작업표와 이 차시의 입고 대상을 확인하세요.");
+    if (!reviewed || !p.priorTransmission || !p.externalReady || fingerprint!==p.externalHash) throw new Error("이 차시의 가격 저장·재조회와 기존 작업표의 송신 결과를 확인하세요.");
   } else {
     const hash = p.nextHash;
     if (action==="complete" && p.prices.held.length && !reviewed) throw new Error("가격 보류 대상의 처리 결과를 확인하세요.");
@@ -125,6 +125,11 @@ export async function serialReceiptStep(draftId:string,month:string,input:{actio
     if(!p.serial){
       const groups=p.next==="parent" || p.next==="options"?[{keys:p.next==="parent"?p.stock.keys:p.stock.optionKeys,malls:[]}]:p.prices.groups;
       const plan=planMarketRows(p.next,p.nextHash,groups,input.rows || []);
+      if (p.next !== "parent") {
+        const { events } = await readContext(draftId);
+        const parent = events.find(e => e.plan?.stage === "parent" && e.plan.stageHash === p.stockHash)?.plan;
+        assertStageLinks(plan, parent, groups);
+      }
       if(p.next==="pricedOptions"){
         const c=await readContext(draftId);
         const original=c.events.find(e=>e.plan?.stage==="price")?.plan;

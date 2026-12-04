@@ -119,7 +119,7 @@ async function advancePricePolicy(item: UnknownRecord, now: string) {
 
   if (["pending", "running"].includes(currentStatus) && requestId) {
     const actual = await fetchShoplingPriceModifyActionsResult(requestId);
-    if (isCanonicalPricePolicyResultSuccess(actual, targets.goodsKeys.length)) {
+    if (isCanonicalPricePolicyResultSuccess(actual, targets.goodsKeys)) {
       item.pricePolicy = {
         ...current,
         required: true,
@@ -133,7 +133,7 @@ async function advancePricePolicy(item: UnknownRecord, now: string) {
       };
       return true;
     }
-    if (isCanonicalPricePolicyResultTerminalFailure(actual)) {
+    if (isCanonicalPricePolicyResultTerminalFailure(actual, targets.goodsKeys)) {
       item.pricePolicy = {
         ...current,
         required: true,
@@ -141,7 +141,7 @@ async function advancePricePolicy(item: UnknownRecord, now: string) {
         requestId,
         policyVersion: SHOPLING_CANONICAL_PRICE_POLICY_VERSION,
         goodsKeyCount: targets.goodsKeys.length,
-        message: canonicalPricePolicyResultMessage(actual),
+        message: canonicalPricePolicyResultMessage(actual, targets.goodsKeys),
         failedAt: now,
         updatedAt: now,
       };

@@ -68,6 +68,7 @@ export type MonthlyPriceWrite = {
   mallKey: string | null;
   before: PriceValues;
   target: PriceValues;
+  consumerPolicy?: "DOUBLE_MALL_SELL_PRICE";
   options?: MonthlyOptionPriceTarget[];
 };
 export type MonthlyPricePlan = {
@@ -325,7 +326,16 @@ export function resolveMonthlyPriceGroup(
   observed: MonthlyObservation,
   registeredGroup?: unknown,
 ): MonthlyPriceGroupResolution {
+  if ([registeredGroup, ...liveRows.map(row => row.prod_group)].some(value => /도매\s*5(?:번|[^0-9]|$)/.test(String(value ?? "")))) {
+    return { group: null, source: "UNRESOLVED" };
+  }
   const registered = normalizeInternalPriceGroup(registeredGroup);
+  const rawGroups=[...new Set(liveRows.map(row=>String(row.prod_group ?? "").trim()).filter(Boolean))];
+  if (rawGroups.length) {
+    const liveGroup=normalizeInternalPriceGroup(rawGroups[0]);
+    if (rawGroups.length !== 1 || !liveGroup || (registered && liveGroup!==registered)) return {group:null,source:"UNRESOLVED"};
+    return {group:liveGroup,source:"EXACT"};
+  }
   if (registered) return { group: registered, source: "EXACT" };
 
   const live = monthlyLiveProduct(candidate, liveRows);
@@ -501,12 +511,25 @@ export function buildMonthlyPricePlan(
     const before = monthlyMallPrices(observed, mall.mallKey);
     monthlyMoney(mall.targetPrice);
     protectedDecreaseCount += Number(mall.targetPrice < before.sellPrice);
-    all.push({ kind: "MALL_PRICE", mallKey: mall.mallKey, before, target: { ...before, sellPrice: useReceiptCost ? mall.targetPrice : Math.max(before.sellPrice, mall.targetPrice) } });
+    const sellPrice = useReceiptCost ? mall.targetPrice : Math.max(before.sellPrice, mall.targetPrice);
+    if (useReceiptCost) {
+      for (const option of options) {
+        const policy = buildInternalMallPriceTargets({ productGroup: group, groupTargetPrice: option.policyTargetSellPrice })
+          .find(row => row.mallKey === mall.mallKey);
+        if (!policy || sellPrice + option.targetAmount !== policy.targetPrice) {
+          throw new Error("MONTHLY_PRICE_MARKET_OPTION_POLICY_CONFLICT");
+        }
+      }
+    }
+    all.push({ kind: "MALL_PRICE", mallKey: mall.mallKey, before,
+      ...(useReceiptCost && { consumerPolicy: "DOUBLE_MALL_SELL_PRICE" as const }),
+      target: { ...before, sellPrice, consumerPrice: useReceiptCost ? monthlyMoney(sellPrice * 2) : before.consumerPrice } });
   }
   const optionChangeCount = options.filter((row) => row.targetAmount !== row.beforeAmount).length;
   if (useReceiptCost && protectedDecreaseCount && planOptions.groupResolution && planOptions.groupResolution !== "EXACT") {
     throw new Error("MONTHLY_PRICE_GROUP_REQUIRED_FOR_DECREASE");
   }
+  if (useReceiptCost && planOptions.groupResolution && planOptions.groupResolution !== "EXACT") throw new Error("MONTHLY_PRICE_GROUP_REQUIRED");
   const writes: MonthlyPriceWrite[] = [];
   if (targetBaseSellPrice !== live.prices.sellPrice) {
     writes.push({
@@ -517,7 +540,7 @@ export function buildMonthlyPricePlan(
     });
   }
   for (const row of all.filter((target) => target.mallKey)) {
-    if (row.target.sellPrice !== row.before.sellPrice) writes.push(row);
+    if (!samePrices(row.target, row.before)) writes.push(row);
   }
   if (optionChangeCount > 0) {
     writes.push({
@@ -555,6 +578,7 @@ export function assertMonthlyPendingOptionPreimage(plan: MonthlyPricePlan, curre
 }
 
 export function assertMonthlyWritePreimage(write: MonthlyPriceWrite, current: PriceValues, currentOptions: MonthlyLiveOption[] = [], allowDecrease = false) {
+  const paired = isMonthlyPairedMallWrite(write);
   const optionTarget = write.options ?? [];
   const targetOptionsMatch = !optionTarget.length || sameOptionIdentityAndAmounts(currentOptions, optionTarget, "target");
   if (samePrices(current, write.target) && targetOptionsMatch) return "ALREADY_APPLIED" as const;
@@ -568,18 +592,29 @@ export function assertMonthlyWritePreimage(write: MonthlyPriceWrite, current: Pr
   if (
     !samePrices(current, write.before) ||
     !beforeOptionsMatch ||
-    (!baseChange && !optionChange) ||
+    (!baseChange && !optionChange && !(paired && write.target.consumerPrice !== current.consumerPrice)) ||
     (!allowDecrease && write.target.sellPrice < current.sellPrice) ||
     write.target.purchasePrice !== current.purchasePrice ||
-    write.target.consumerPrice !== current.consumerPrice ||
+    (!paired && write.target.consumerPrice !== current.consumerPrice) ||
     optionTarget.some((row) => (!allowDecrease && row.targetFinalSellPrice < row.beforeFinalSellPrice) || row.targetAmount < 0)
   ) throw new Error("MONTHLY_PRICE_CURRENT_PRICE_CHANGED");
   return "WRITE" as const;
+}
+export function isMonthlyPairedMallWrite(write: MonthlyPriceWrite) {
+  if (!write.consumerPolicy) return false;
+  if (write.consumerPolicy !== "DOUBLE_MALL_SELL_PRICE" || write.kind !== "MALL_PRICE" ||
+      !/^SMALL_\d{5}$/.test(write.mallKey ?? "") || write.options?.length ||
+      write.target.consumerPrice !== monthlyMoney(write.target.sellPrice * 2) ||
+      write.target.purchasePrice !== write.before.purchasePrice) throw new Error("MONTHLY_PRICE_WRITE_POLICY_VIOLATION");
+  return true;
 }
 export function verifyMonthlyPricePlan(plan: MonthlyPricePlan, candidate: MonthlyPriceCandidate, liveRows: Record<string, unknown>[], observed: MonthlyObservation) {
   const live = monthlyLiveProduct(candidate, liveRows);
   for (const target of plan.targets) {
     const current = target.mallKey ? monthlyMallPrices(observed, target.mallKey) : live.prices;
+    if (target.mallKey && plan.pricingBasis === "RECEIVED_COST" && current.consumerPrice !== current.sellPrice * 2) {
+      throw new Error("MONTHLY_PRICE_READBACK_MISMATCH");
+    }
     if (!samePrices(current, target.target)) throw new Error("MONTHLY_PRICE_READBACK_MISMATCH");
     if (!target.mallKey && target.options && !sameOptionAmounts(live.options, target.options, "target")) throw new Error("MONTHLY_PRICE_OPTION_READBACK_MISMATCH");
   }

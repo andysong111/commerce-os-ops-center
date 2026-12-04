@@ -2,7 +2,7 @@ import { shoplingReadConfigFromEnv, parseShoplingReadResponse } from "@/lib/shop
 import { buildShoplingProductIdLookupXml } from "@/lib/shopling/shoplingCurrentPriceResolver";
 import { postShoplingXml } from "@/lib/shopling/shoplingTlsTransport";
 import { parseSimpleXml } from "@/lib/shopling/simpleXml";
-import { monthlyRecord, monthlyMoney, type MonthlyOptionPriceTarget, type MonthlyPriceWrite } from "@/lib/monthlyPriceCore";
+import { isMonthlyPairedMallWrite, monthlyRecord, monthlyMoney, type MonthlyOptionPriceTarget, type MonthlyPriceWrite } from "@/lib/monthlyPriceCore";
 
 const PRODUCT_WRITE_URL = "https://api.shopling.co.kr/prod/prod_modify_api.phtml?mode=2";
 const MALL_WRITE_URL = "https://api.shopling.co.kr/prod/prod_each_mall_modify_api.phtml?mode=2";
@@ -12,7 +12,7 @@ function cdata(value: string) { return `<![CDATA[${value.replaceAll("]]>", "]]]]
 export async function readMonthlyLiveProduct(goodsKey: string) {
   if (!/^\d{5,9}$/.test(goodsKey)) throw new Error("MONTHLY_PRICE_GOODSKEY_INVALID");
   const cfg = config();
-  const xml = buildShoplingProductIdLookupXml(cfg, [goodsKey], "goods_key,ptn_goods_cd,prod_nm,org_price,sale_price,list_price,sale_status");
+  const xml = buildShoplingProductIdLookupXml(cfg, [goodsKey], "goods_key,ptn_goods_cd,prod_nm,prod_group,org_price,sale_price,list_price,sale_status");
   const result = await postShoplingXml(cfg.productsUrl, xml, { headers, timeoutMs: 15_000 });
   if (!result.ok) throw new Error("MONTHLY_PRICE_SHOPLING_READ_FAILED");
   return parseShoplingReadResponse("products", await result.text()) as Record<string, unknown>[];
@@ -62,6 +62,11 @@ export function buildMonthlyPriceWriteXml(goodsKey: string, write: MonthlyPriceW
   monthlyMoney(write.before.sellPrice, Boolean(write.mallKey));
   monthlyMoney(write.target.sellPrice);
   for (const values of [write.before, write.target]) { monthlyMoney(values.purchasePrice, true); monthlyMoney(values.consumerPrice, true); }
+  if (isMonthlyPairedMallWrite(write)) {
+    if ((!allowDecrease && write.target.sellPrice < write.before.sellPrice) ||
+        (write.target.sellPrice === write.before.sellPrice && write.target.consumerPrice === write.before.consumerPrice)) throw new Error("MONTHLY_PRICE_WRITE_POLICY_VIOLATION");
+    return `<?xml version="1.0" encoding="UTF-8"?><reqst><apiProdEachMdy><login_id>${cdata(auth.loginId)}</login_id><company_id>${cdata(auth.companyId)}</company_id><api_auth_key>${cdata(auth.authKey)}</api_auth_key><goodsInfo><mall_key>${write.mallKey}</mall_key><goods_key>${goodsKey}</goods_key><sale_price>${write.target.sellPrice}</sale_price><list_price>${write.target.consumerPrice}</list_price></goodsInfo></apiProdEachMdy></reqst>`;
+  }
   const optionChanged = (write.options ?? []).some((row) => row.targetAmount !== row.beforeAmount);
   if ((!allowDecrease && write.target.sellPrice < write.before.sellPrice) || (write.target.sellPrice === write.before.sellPrice && !optionChanged) || write.target.purchasePrice !== write.before.purchasePrice || write.target.consumerPrice !== write.before.consumerPrice || (write.mallKey && write.options?.length)) throw new Error("MONTHLY_PRICE_WRITE_POLICY_VIOLATION");
   const tag = write.mallKey ? "apiProdEachMdy" : "apiProdMdy";
