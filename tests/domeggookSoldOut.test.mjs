@@ -11,6 +11,8 @@ import { CdpSession } from "../local-agent/src/chrome-cdp.mjs";
 import { createDomeggookSubmissionGuard, domeggookFailureReceipt, runDomeggookPeriodExtension } from "../local-agent/src/domeggook-period-extension.mjs";
 import { matchesQuantityRequest, restoreSoldOutItems } from "../local-agent/src/domeggook-sold-out.mjs";
 
+import { matchesOptionRequest, planOptionStock, optionFingerprint } from "../local-agent/src/domeggook-option-stock.mjs";
+
 const itemNo = "58343580";
 const row = { itemNo, approved: true, state: "판매종료", quantity: 0 };
 const listed = (...rows) => ({ count: rows.length, rows });
@@ -198,7 +200,7 @@ test("low stock snapshots every page before changes and rechecks the 0..1000 bou
   const result = await restoreSoldOutItems(browser,{execute:true,lowStock:true,quantityGuard:guard,progress:{}});
   assert.deepEqual(result.restored.map(r=>r.before),[0,999,1000]);
   assert.equal(result.skipped.length,3);
-  assert.equal(result.skipped.filter(r=>r.reason==="옵션별 수량 관리").length,1);
+  assert.equal(result.skipped.filter(r=>r.reason==="옵션 구성 확인 불가").length,1);
   assert.equal(new Set(sent).size,3);
 });
 
@@ -215,4 +217,58 @@ test("a pending low-stock request cannot be submitted again through the sold-out
   await assert.rejects(restoreSoldOutItems(browser,{execute:true,lowStock:true,quantityGuard:pendingGuard,progress}),
     {code:"DOMEGGOOK_STOCK_READBACK"});
   assert.match(progress.stage,/1,000개 이내.*58343580/);
+});
+
+const optionSource = {type:"combination",optSort:"DA",set:[{name:"사이즈",changeKey:["0","1"]}],
+  orgSet:[{name:"사이즈"}],data:Object.fromEntries([
+    ["00",998,0,1],["01",1000,0,1],["02",999,1,1],["03",0,2,1],["04",1001,0,1],["05",1,0,0],
+  ].map(([code,qty,hid,dom])=>[code,{name:"옵션 "+code,qty:String(qty),hid:String(hid),dom:String(dom),domPrice:"250"}]))};
+
+test("option save validates the original product, frame, all option identities, prices, states and exact quantities", () => {
+  const plan=planOptionStock(JSON.stringify(optionSource));
+  assert.deepEqual(plan.codes,["00","01"]);
+  assert.equal(plan.total,21000);
+  const meta={charset:"utf-8",optionId:"12345"};
+  const request=(value=plan.expected, extra={})=>({frameId:"frame",request:{url:post,method:"POST",postData:
+    new URLSearchParams({itemNo,itemOptNo:meta.optionId,mode:"editItemSelOpt",qty:String(plan.total),setOpt:JSON.stringify(value),...extra}).toString()}});
+  assert.ok(matchesOptionRequest(request(),"frame",itemNo,meta,plan));
+  assert.equal(matchesOptionRequest(request(),"other",itemNo,meta,plan),false);
+  for(const extra of [{amt:"780"},{itemNo:"58343581"},{mode:"setQty"},{qty:"9999"}]) {
+    assert.equal(matchesOptionRequest(request(plan.expected,extra),"frame",itemNo,meta,plan),false);
+  }
+  for(const [key,value] of [["qty",9999],["hid",0],["name","other"],["domPrice",0]]) {
+    const changed=structuredClone(plan.expected); changed.data["02"][key]=value;
+    assert.equal(matchesOptionRequest(request(changed),"frame",itemNo,meta,plan),false);
+  }
+});
+
+test("option restart verifies the whole reloaded option set and does not replay a lost save", async () => {
+  let model=structuredClone(optionSource);
+  let pending=null, submitted=0;
+  const noGuard={read:()=>null};
+  const guard={read:()=>pending,begin(itemNos,details){pending={itemNos,...details}},clear(){pending=null}};
+  const makeRow=()=>({...row,state:"진행중",quantity:null,optionStock:true,optionSource:JSON.stringify(model)});
+  const browser={async read(mode){return mode==="LOW_STOCK" && pending && submitted ? listed() : listed(makeRow())},
+    async submitOptions(no,plan,g){submitted++;g.begin([no],{expectedHash:plan.expectedHash,codes:plan.codes});throw Error("lost response")}};
+  const run=()=>restoreSoldOutItems(browser,{execute:true,lowStock:true,quantityGuard:noGuard,optionGuard:guard,progress:{}});
+  await assert.rejects(run(),/lost response/);
+  await assert.rejects(run(),{code:"DOMEGGOOK_OPTION_READBACK"});
+  model=planOptionStock(JSON.stringify(optionSource)).expected;
+  browser.read=async mode=>mode==="ALL"?listed(makeRow()):listed();
+  const result=await run();
+  assert.deepEqual(result.optionReconciled,[{itemNo,codes:["00","01"]}]);
+  assert.equal(submitted,1);assert.equal(pending,null);
+  assert.equal(optionFingerprint(model),planOptionStock(JSON.stringify(optionSource)).expectedHash);
+});
+
+test("marketplace validation before POST excludes only that product and preserves successful option readbacks", async () => {
+  const numbers=[itemNo,"58343581"]; const models=new Map(numbers.map(no=>[no,structuredClone(optionSource)]));
+  const product=no=>({...row,itemNo:no,optionStock:true,quantity:null,optionSource:JSON.stringify(models.get(no))});
+  const browser={async read(mode,no){return no ? listed(product(no)) : listed(...numbers.map(product));},
+    async submitOptions(no,plan){if(no===itemNo)throw Object.assign(Error("추가금액 조건"),{code:"DOMEGGOOK_OPTION_VALIDATION"});
+      models.set(no,structuredClone(plan.expected));return 200;}};
+  const guard={read:()=>null,clear(){}};
+  const result=await restoreSoldOutItems(browser,{execute:true,lowStock:true,progress:{},quantityGuard:guard,optionGuard:guard});
+  assert.deepEqual(result.skipped,[{itemNo,reason:"옵션 저장 조건 미충족",message:"추가금액 조건"}]);
+  assert.deepEqual(result.optionRestored,[{itemNo:numbers[1],codes:["00","01"],after:9999,responseCode:200}]);
 });

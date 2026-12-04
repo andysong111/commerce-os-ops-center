@@ -113,13 +113,14 @@ try {
   const submissionGuard = createDomeggookSubmissionGuard(join(stateDir, "pending-submit.json"), accountKey);
   const quantityGuard = createDomeggookSubmissionGuard(join(stateDir, "pending-quantity.json"), accountKey);
   const lowStockGuard = createDomeggookSubmissionGuard(join(stateDir, "pending-low-stock.json"), accountKey);
+  const optionGuard = createDomeggookSubmissionGuard(join(stateDir, "pending-option-stock.json"), accountKey);
   function checkpoint() {
     const interrupted = new Error("최종 기록 전 실행이 중단되었습니다. 확인된 상품 수는 보존됩니다.");
     const partial = domeggookFailureReceipt(interrupted, progress, "execute", runStartedAt);
     persistDomeggookHistory(config, accountKey, { ...partial, accountId: accountKey });
   }
   const result = await runDomeggookPeriodExtension(config, {
-    ...flags, progress, submissionGuard, quantityGuard, lowStockGuard, monitorLowStock: true, onVerified: checkpoint,
+    ...flags, progress, submissionGuard, quantityGuard, lowStockGuard, optionGuard, monitorLowStock: true, onVerified: checkpoint,
   });
   result.startedAt = runStartedAt;
   progress.stage = "실행 결과 기록";

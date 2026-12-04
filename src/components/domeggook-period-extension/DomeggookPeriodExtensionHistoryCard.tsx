@@ -196,7 +196,7 @@ export function DomeggookPeriodExtensionHistoryCard() {
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.16em] text-emerald-700">다계정 로컬 자동화</p>
           <h2 className="mt-1 text-xl font-black text-slate-950">{DOMEGGOOK_RENEWAL_TITLE}</h2>
-          <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">기간종료 상품을 연장하고 판매종료·재고 0개 상품과 전체상품에서 재고 1,000개 이내로 조회되는 상품을 9,999개로 변경하고 상품별 수량을 다시 확인합니다. 비용 발생, 로그인 계정 불일치, 완료 재조회 실패 시 해당 계정만 중단합니다.</p>
+          <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">기간종료 상품을 연장하고 판매종료·재고 0개 상품과 전체상품에서 재고 1,000개 이내로 조회되는 상품을 9,999개로 변경합니다. 옵션 상품은 도매꾹에 노출된 판매중 옵션의 수량을 갱신합니다. 비용 발생, 로그인 계정 불일치, 완료 재조회 실패 시 해당 계정만 중단합니다.</p>
         </div>
         {!cloudOnly && <button onClick={addAccount} disabled={Boolean(busy) || settings.accounts.length >= 12} className="w-fit rounded-xl border border-blue-300 bg-blue-50 px-4 py-2 text-sm font-bold text-blue-800 disabled:opacity-50">+ 계정 추가</button>}
       </div>
@@ -272,7 +272,7 @@ export function DomeggookPeriodExtensionHistoryCard() {
                   <td className="px-4 py-3 font-bold">{run.afterCount === null ? "-" : `${run.afterCount}개`}</td>
                   <td className="px-4 py-3">{soldOutLabel(run)}</td>
                   <td className="px-4 py-3">{!run.lowStock ? "기록 없음" : run.lowStock.found === null ? "조회 미완료" :
-                    `${run.lowStock.found}개 조회${run.lowStock.optionCount ? ` · 옵션 제외 ${run.lowStock.optionCount}개` : ""}${run.lowStock.skipped > run.lowStock.optionCount ? ` · 기타 제외 ${run.lowStock.skipped - run.lowStock.optionCount}개` : ""}`}</td>
+                    `${run.lowStock.found}개 조회${run.lowStock.optionUpdated ? ` · 옵션 ${run.lowStock.optionUpdated}개 갱신` : ""}${run.lowStock.optionCount ? ` · 옵션 제외 ${run.lowStock.optionCount}개` : ""}${run.lowStock.skipped > run.lowStock.optionCount ? ` · 기타 제외 ${run.lowStock.skipped - run.lowStock.optionCount}개` : ""}`}</td>
                   <td className="whitespace-nowrap px-4 py-3 font-bold">{run.mode === "dry-run" ? "시험 실행" :
                     run.verifiedStockItemNos ? `${run.verifiedStockItemNos.length}개 상품` : "기록 없음"}</td>
                   <td className="px-4 py-3">

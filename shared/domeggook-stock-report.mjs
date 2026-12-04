@@ -7,6 +7,14 @@ function verifiedBatch(stock, maxBefore) {
     if (!Number.isInteger(entry?.before) || entry.before < 0 || entry.before > maxBefore || entry.after !== 9999) return null;
     items.add(entry.itemNo);
   }
+  const optionRestored = stock.optionRestored ?? [];
+  const optionReconciled = stock.optionReconciled ?? [];
+  if (!Array.isArray(optionRestored) || !Array.isArray(optionReconciled) || optionRestored.some(entry =>
+    entry?.after !== 9999 || !Number.isInteger(entry.responseCode) || entry.responseCode < 200 || entry.responseCode >= 400)) return null;
+  for (const entry of [...optionRestored, ...optionReconciled]) {
+    if (!Array.isArray(entry?.codes) || !entry.codes.length || !entry.codes.every(code => typeof code === "string" && /^\d{2,3}(?:_\d{2,3})*$/.test(code))) return null;
+    items.add(entry.itemNo);
+  }
   for (const itemNo of items) {
     if (typeof itemNo !== "string" || !/^\d{6,12}$/.test(itemNo)) return null;
   }

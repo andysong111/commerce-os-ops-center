@@ -168,3 +168,11 @@ test("low stock totals count only verified products across both lists and preser
   assert.equal(run.lowStock.found,2);
   assert.deepEqual(verifiedStockItems({...receipt,lowStock:{...report,restored:[{itemNo:"58343581",before:1001,after:9999}]}}),["58343580"]);
 });
+
+test("verified option quantities count once per product and preserve the number of individual options", () => {
+  const optionRestored=[{itemNo:"58343580",codes:["00","01"],after:9999,responseCode:200}];
+  const lowStock={found:2,candidates:["58343580"],skipped:[{reason:"옵션 저장 조건 미충족"}],restored:[],reconciled:[],optionRestored};
+  const built=buildDomeggookCloudRows({settings,runs:[{...success,lowStock}]});
+  const [result]=domeggookCloudStateFromRows(built.settingsRow,built.runRows).runs;
+  assert.deepEqual(result.verifiedStockItemNos,["58343580"]);assert.equal(result.lowStock.optionUpdated,2);assert.equal(result.lowStock.optionCount,1);
+});

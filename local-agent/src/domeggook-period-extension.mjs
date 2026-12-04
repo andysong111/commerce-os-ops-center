@@ -32,8 +32,8 @@ export function createDomeggookSubmissionGuard(path, accountId) {
       }
       return saved;
     },
-    begin(itemNos) {
-      writeFileSync(path, JSON.stringify({ accountId, itemNos, createdAt: new Date().toISOString() }),
+    begin(itemNos, details = {}) {
+      writeFileSync(path, JSON.stringify({ ...details, accountId, itemNos, createdAt: new Date().toISOString() }),
         { flag: "wx", flush: true });
     },
     clear() { unlinkSync(path); },
@@ -828,9 +828,9 @@ export async function runDomeggookPeriodExtension(config, options = {}, dependen
       { endpoint: config.chromeDebugBaseUrl },
     );
   }
-  let target = listing.targets.find((candidate) => (
-    candidate.type === "page" && /^https:\/\/(?:www\.)?domeggook\.com\//i.test(candidate.url || "")
-  ));
+  // The previous inspection popup or list may still appear briefly after Chrome closes it.
+  let target = listing.targets.find(t => t.type === "page" && t.url === DOMEGGOOK_LIST_URL)
+    ?? listing.targets.find(t => t.type === "page" && /^https:\/\/(?:www\.)?domeggook\.com\/$/i.test(t.url || ""));
   if (!target) target = await createDomeggookTarget(config, dependencies);
 
   const connect = dependencies.withBrowserCdpTarget
@@ -872,10 +872,10 @@ export async function runDomeggookPeriodExtension(config, options = {}, dependen
       await session.send("Page.enable");
       await session.send("Network.enable", { maxPostDataSize: 4096 });
       await session.send("Network.setCacheDisabled", { cacheDisabled: true });
-      const browser = createSoldOutBrowser(session, options.accountId, deadline, options.screenWaitMs);
+      const browser = createSoldOutBrowser(session, options.accountId, deadline, options.screenWaitMs, { connect, ownerId: tab.id });
       const pendingLow = options.monitorLowStock ? options.lowStockGuard?.read() : null;
       const soldOut = await restoreSoldOutItems(browser, {
-        ...options, progress, excludedItemNos: pendingLow?.itemNos || [],
+        ...options, progress, excludedItemNos: [...(pendingLow?.itemNos || []), ...(options.optionGuard?.read()?.itemNos || [])],
       });
       if (!options.monitorLowStock) return { soldOut };
       const lowStock = await restoreSoldOutItems(browser, {

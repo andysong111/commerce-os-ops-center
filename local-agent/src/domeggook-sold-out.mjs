@@ -1,3 +1,4 @@
+import { optionFingerprint, parseOptionSource, planOptionStock, submitOptionStock } from "./domeggook-option-stock.mjs";
 const LIST = "https://www.domeggook.com/main/mySell/register/my_sellList.php";
 const QUANTITY_POST = new URL("my_sellIng.php", LIST).href;
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -68,7 +69,8 @@ export function inspectSalePage({ url, accountId, submitItemNo, expectedQuantity
       ? Number(input.value.replaceAll(",", "")) : null;
     const approved = tr.querySelector('[id="itemStatus' + itemNo + '"]')?.value === "DONE";
     const optionStock = !forms.length && tr.innerText.includes("상품주문옵션 확인/수정");
-    rows.push({ itemNo, state, approved, quantity: value, optionStock });
+    const optionSource = optionStock && mode === "" ? document.getElementById("setOptInp" + itemNo)?.value : undefined;
+    rows.push({ itemNo, state, approved, quantity: value, optionStock, optionSource });
     const eligible = lowStock
       ? Number.isInteger(value) && value >= 0 && value <= 1000 && value === expectedQuantity
       : mode === "NONE" && approved && state === "판매종료" && value === 0;
@@ -95,7 +97,7 @@ export function matchesQuantityRequest(event, frameId, itemNo) {
     && body.get("mode") === "setQty" && body.get("no") === itemNo && body.get("qty") === "9999";
 }
 
-export function createSoldOutBrowser(session, accountId, deadline, screenWaitMs = 150_000) {
+export function createSoldOutBrowser(session, accountId, deadline, screenWaitMs = 150_000, popupContext) {
   function budget() {
     const left = Math.min(screenWaitMs, deadline - Date.now());
     if (left <= 0) fail("DOMEGGOOK_SOLD_OUT_DEADLINE", "판매종료 점검 시간을 초과했습니다.");
@@ -194,10 +196,13 @@ export function createSoldOutBrowser(session, accountId, deadline, screenWaitMs 
       if (!rejected && responseCode >= 200 && responseCode < 400) await session.send("Fetch.disable").catch(() => {});
     }
   }
-  return { read, submit };
+  function submitOptions(itemNo, plan, guard) {
+    return submitOptionStock({ session, ...popupContext, openerUrl: listUrl("LOW_STOCK", itemNo), itemNo, plan, guard, budget });
+  }
+  return { read, submit, submitOptions };
 }
 
-export async function restoreSoldOutItems(browser, { execute, quantityGuard, progress, lowStock = false, onVerified, excludedItemNos = [] }) {
+export async function restoreSoldOutItems(browser, { execute, quantityGuard, progress, lowStock = false, onVerified, excludedItemNos = [], optionGuard }) {
   const listMode = lowStock ? "LOW_STOCK" : "NONE";
   const label = lowStock ? "재고 1,000개 이내" : "판매종료";
   function eligible(row) {
@@ -206,6 +211,7 @@ export async function restoreSoldOutItems(browser, { execute, quantityGuard, pro
       : row?.state === "판매종료" && row.approved && row.quantity === 0;
   }
   const report = { found: null, candidates: [], skipped: [], restored: [], reconciled: [] };
+  if (lowStock) Object.assign(report, { optionCandidates: [], optionRestored: [], optionReconciled: [] });
   progress[lowStock ? "lowStock" : "soldOut"] = report;
   function stage(label, itemNo) {
     progress.stage = itemNo ? label + " · " + itemNo : label;
@@ -223,6 +229,29 @@ export async function restoreSoldOutItems(browser, { execute, quantityGuard, pro
       if (attempt === 1) await wait(500);
     }
     fail("DOMEGGOOK_STOCK_READBACK", label + " 상품의 갱신 결과를 확인하지 못해 재전송을 보류했습니다.");
+  }
+  async function verifyOptions(itemNo, targetHash) {
+    stage("옵션 수량 저장 후 재조회", itemNo);
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      progress.attempt = attempt;
+      const listing = await browser.read("ALL", itemNo);
+      const snapshot = parseOptionSource(listing.rows[0]?.optionSource);
+      if (listing.count === 1 && listing.rows[0].itemNo === itemNo && snapshot && optionFingerprint(snapshot) === targetHash) return;
+      if (attempt === 1) await wait(500);
+    }
+    fail("DOMEGGOOK_OPTION_READBACK", "옵션 수량·가격·노출·상태 재조회가 일치하지 않아 재전송을 보류했습니다.");
+  }
+  if (lowStock && optionGuard) {
+    const prior = optionGuard.read();
+    if (prior) {
+      const [itemNo] = prior.itemNos;
+      if (prior.itemNos.length !== 1 || !/^[a-f0-9]{64}$/.test(prior.expectedHash) || !Array.isArray(prior.codes) || !prior.codes.length) {
+        fail("DOMEGGOOK_OPTION_GUARD", "보류 중인 옵션 저장 기록이 올바르지 않습니다.");
+      }
+      await verifyOptions(itemNo, prior.expectedHash);
+      report.optionReconciled.push({itemNo, codes:prior.codes});
+      if (execute) { await onVerified?.(); optionGuard.clear(); }
+    }
   }
   stage(label + " 이전 수량 변경 결과 확인");
   if (execute && !quantityGuard) fail("DOMEGGOOK_STOCK_GUARD", "수량 변경 기록을 사용할 수 없습니다.");
@@ -244,7 +273,13 @@ export async function restoreSoldOutItems(browser, { execute, quantityGuard, pro
       if (seen.has(row.itemNo)) fail("DOMEGGOOK_STOCK_LIST_CHANGED", label + " 목록에서 중복 상품번호를 발견했습니다.");
       seen.add(row.itemNo);
       if (excludedItemNos.includes(row.itemNo)) report.skipped.push({ itemNo: row.itemNo, reason: "같은 상품의 갱신 요청이 이미 기록됨" });
-      else if (eligible(row)) report.candidates.push(row.itemNo);
+      else if (lowStock && row.optionStock) {
+        const plan = planOptionStock(row.optionSource);
+        if (plan?.codes.length) {
+          report.candidates.push(row.itemNo);
+          report.optionCandidates.push({ itemNo: row.itemNo, codes: plan.codes, baseHash: plan.baseHash });
+        } else report.skipped.push({ itemNo: row.itemNo, reason: plan ? "갱신 대상 판매중 옵션 없음" : "옵션 구성 확인 불가" });
+      } else if (eligible(row)) report.candidates.push(row.itemNo);
       else report.skipped.push({ itemNo: row.itemNo, quantity: row.quantity,
         reason: row.optionStock ? "옵션별 수량 관리" : "상태·수량 조건 미충족" });
     }
@@ -255,7 +290,29 @@ export async function restoreSoldOutItems(browser, { execute, quantityGuard, pro
     stage(label + " 수량 변경 전 상품 재조회", itemNo);
     const fresh = await browser.read(listMode, itemNo);
     const row = fresh.rows[0];
-    if (fresh.count !== 1 || row?.itemNo !== itemNo || !eligible(row)) {
+    const option = lowStock && report.optionCandidates.find(entry => entry.itemNo === itemNo);
+    if (option && fresh.count === 1 && row?.itemNo === itemNo && row.optionStock) {
+      const plan = planOptionStock(row.optionSource);
+      if (!plan || !plan.codes.length || plan.baseHash !== option.baseHash) {
+        report.skipped.push({ itemNo, reason: "제출 전 옵션 변경" });
+        continue;
+      }
+      if (!optionGuard) fail("DOMEGGOOK_OPTION_GUARD", "옵션 저장 기록을 사용할 수 없습니다.");
+      stage("옵션 수량 9,999개 저장", itemNo);
+      let responseCode;
+      try { responseCode = await browser.submitOptions(itemNo, plan, optionGuard); }
+      catch (error) {
+        if (error.code !== "DOMEGGOOK_OPTION_VALIDATION") throw error;
+        report.skipped.push({ itemNo, reason: "옵션 저장 조건 미충족", message: error.message });
+        continue;
+      }
+      await verifyOptions(itemNo, plan.expectedHash);
+      report.optionRestored.push({itemNo, codes:plan.codes, after:9999, responseCode});
+      await onVerified?.();
+      optionGuard.clear();
+      continue;
+    }
+    if (option || fresh.count !== 1 || row?.itemNo !== itemNo || !eligible(row)) {
       report.skipped.push({ itemNo, reason: "제출 전 상태 변경" });
       continue;
     }
