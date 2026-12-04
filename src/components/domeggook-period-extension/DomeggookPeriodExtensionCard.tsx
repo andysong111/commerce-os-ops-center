@@ -1,5 +1,7 @@
 "use client";
 
+import { DOMEGGOOK_RENEWAL_TITLE, verifiedStockItems } from "../../../shared/domeggook-stock-report.mjs";
+
 import { useEffect, useState } from "react";
 
 type AccountSettings = {
@@ -121,7 +123,7 @@ export function DomeggookPeriodExtensionCard() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.16em] text-emerald-700">다계정 로컬 자동화</p>
-          <h2 className="mt-1 text-xl font-black text-slate-950">도매꾹 상품 기간연장</h2>
+          <h2 className="mt-1 text-xl font-black text-slate-950">{DOMEGGOOK_RENEWAL_TITLE}</h2>
           <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">
             계정마다 전용 Chrome 프로필·예약·실행기록을 분리합니다. 비용 발생, 로그인 계정 불일치, 완료 재조회 실패 시 해당 계정만 중단합니다.
           </p>
@@ -135,6 +137,7 @@ export function DomeggookPeriodExtensionCard() {
           const receipt = state?.receipts.find((candidate) => candidate.accountId === account.accountId)?.receipt;
           const credentialSaved = state?.credentials?.find((candidate) => candidate.accountId === account.accountId)?.saved === true;
           const receiptStatus = typeof receipt?.status === "string" ? receipt.status : "기록 없음";
+          const verifiedItems = verifiedStockItems(receipt);
           const finishedAt = typeof receipt?.finishedAt === "string" ? receipt.finishedAt : null;
           return (
             <article key={`${account.accountId}:${index}`} className="rounded-2xl border border-slate-200 p-5">
@@ -156,6 +159,7 @@ export function DomeggookPeriodExtensionCard() {
                 <label className="flex items-center gap-2"><input type="checkbox" checked={account.liveExecution} onChange={(event) => updateAccount(index, { liveExecution: event.target.checked })} />예약시간에 실제 연장</label>
                 <span>다음 실행: <strong>{task?.nextRunTime ? new Date(task.nextRunTime).toLocaleString("ko-KR") : "-"}</strong></span>
                 <span>최근 결과: <strong>{receiptStatus}</strong>{finishedAt ? ` · ${new Date(finishedAt).toLocaleString("ko-KR")}` : ""}</span>
+                    <span>9,999개 갱신 확인 <strong>{receipt?.mode === "dry-run" ? "시험 실행" : verifiedItems ? `${verifiedItems.length}개 상품` : "기록 없음"}</strong></span>
               </div>
               <div className="mt-4 flex flex-wrap gap-2">
                 <button disabled={Boolean(busy) || !account.accountId} onClick={() => run("open-browser", account.accountId)} className="rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold text-slate-800 disabled:opacity-50">전용 로그인 열기</button>

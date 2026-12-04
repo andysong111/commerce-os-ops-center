@@ -1,5 +1,8 @@
 "use client";
 
+import { DOMEGGOOK_RENEWAL_TITLE, verifiedStockItems, dailyStockLabel } from "../../../shared/domeggook-stock-report.mjs";
+
+import type { DomeggookCloudRun as CloudRun } from "../../lib/domeggookPeriodExtensionCloud";
 import { useEffect, useMemo, useState } from "react";
 
 type AccountSettings = {
@@ -16,19 +19,7 @@ type TaskState = { accountId: string; installed: boolean; state: string | null; 
 type ReceiptState = { accountId: string; receipt: Record<string, unknown> | null };
 type LocalState = { settings: Settings; tasks: TaskState[]; receipts: ReceiptState[]; credentials: { accountId: string; saved: boolean }[]; localWindows: boolean };
 type BulkRun = { total: number; succeeded: string[]; failed: string[] };
-type CloudRun = {
-  sourceEventId: string;
-  accountId: string;
-  status: "succeeded" | "failed" | "planned";
-  mode: "execute" | "dry-run";
-  startedAt: string;
-  finishedAt: string;
-  beforeCount: number | null;
-  afterCount: number | null;
-  verification: string | null;
-  errorCode: string | null;
-  errorMessage: string | null;
-};
+
 
 const initialSettings: Settings = {
   accounts: [{ accountId: "everysale999", scheduleTime: "00:10", extensionDays: 90, liveExecution: true, enabled: true, debugPort: 0, updatedAt: null }],
@@ -46,6 +37,17 @@ function dateKey(value: string) {
 
 function timeLabel(value: string) {
   return new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(new Date(value));
+}
+
+function soldOutLabel(run: CloudRun) {
+  const stock = run.soldOut;
+  if (!stock) return "기록 없음";
+  if (stock.found === null) return "조회 미완료";
+  if (run.mode === "dry-run") return `시험 조회 · 대상 ${stock.candidates}개`;
+  const parts = [`판매종료 ${stock.found}개`];
+  if (stock.reconciled) parts.push(`이전 요청 확인 ${stock.reconciled}개`);
+  if (stock.skipped) parts.push(`제외 ${stock.skipped}개`);
+  return parts.join(" · ");
 }
 
 function runLabel(run: CloudRun) {
@@ -152,10 +154,10 @@ export function DomeggookPeriodExtensionHistoryCard() {
 
   async function run(action: string, accountId?: string) {
     const selected = settings.accounts.find((account) => account.accountId === accountId);
-    if (action === "execute-now" && selected && !window.confirm(`${selected.accountId}의 기간종료 상품을 실제로 ${selected.extensionDays}일 연장합니다. 계속할까요?`)) return;
+    if (action === "execute-now" && selected && !window.confirm(`${selected.accountId}의 기간종료 상품을 실제로 ${selected.extensionDays}일 연장하고, 판매종료 상품 중 현재수량이 0개인 상품을 9,999개로 변경합니다. 계속할까요?`)) return;
     if (action === "execute-all-now") {
       const accountSummary = settings.accounts.map((account) => `${account.accountId}(${account.extensionDays}일)`).join(", ");
-      if (!window.confirm(`저장된 ${settings.accounts.length}개 계정을 순서대로 실제 연장합니다.\n${accountSummary}\n한 계정이 실패해도 다음 계정은 계속합니다. 계속할까요?`)) return;
+      if (!window.confirm(`저장된 ${settings.accounts.length}개 계정의 기간을 연장하고 판매종료·수량 0개 상품을 9,999개로 변경합니다.\n${accountSummary}\n한 계정이 실패해도 다음 계정은 계속합니다. 계속할까요?`)) return;
     }
     setBusy(`${action}:${accountId || "all"}`);
     setMessage("처리 중입니다.");
@@ -193,8 +195,8 @@ export function DomeggookPeriodExtensionHistoryCard() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.16em] text-emerald-700">다계정 로컬 자동화</p>
-          <h2 className="mt-1 text-xl font-black text-slate-950">도매꾹 상품 기간연장</h2>
-          <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">계정마다 전용 Chrome 프로필·예약·검증 영수증을 분리합니다. 비용 발생, 로그인 계정 불일치, 완료 재조회 실패 시 해당 계정만 중단합니다.</p>
+          <h2 className="mt-1 text-xl font-black text-slate-950">{DOMEGGOOK_RENEWAL_TITLE}</h2>
+          <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">기간종료 상품을 연장하고 판매종료 상품 중 현재수량이 0개인 상품을 9,999개로 변경한 뒤 판매중 상태를 확인합니다. 비용 발생, 로그인 계정 불일치, 완료 재조회 실패 시 해당 계정만 중단합니다.</p>
         </div>
         {!cloudOnly && <button onClick={addAccount} disabled={Boolean(busy) || settings.accounts.length >= 12} className="w-fit rounded-xl border border-blue-300 bg-blue-50 px-4 py-2 text-sm font-bold text-blue-800 disabled:opacity-50">+ 계정 추가</button>}
       </div>
@@ -207,6 +209,7 @@ export function DomeggookPeriodExtensionHistoryCard() {
           const receipt = state?.receipts.find((candidate) => candidate.accountId === account.accountId)?.receipt;
           const credentialSaved = state?.credentials?.find((candidate) => candidate.accountId === account.accountId)?.saved === true;
           const receiptStatus = typeof receipt?.status === "string" ? receipt.status : "이력표 확인";
+          const verifiedItems = verifiedStockItems(receipt);
           const finishedAt = typeof receipt?.finishedAt === "string" ? receipt.finishedAt : null;
           return (
             <article key={`${account.accountId}:${index}`} className="rounded-2xl border border-slate-200 p-5">
@@ -227,14 +230,15 @@ export function DomeggookPeriodExtensionHistoryCard() {
                 <>
                   <div className="mt-4 flex flex-wrap gap-5 rounded-xl bg-slate-50 p-3 text-sm text-slate-700">
                     <label className="flex items-center gap-2"><input type="checkbox" checked={account.enabled} onChange={(event) => updateAccount(index, { enabled: event.target.checked })} />예약 사용</label>
-                    <label className="flex items-center gap-2"><input type="checkbox" checked={account.liveExecution} onChange={(event) => updateAccount(index, { liveExecution: event.target.checked })} />예약시간에 실제 연장</label>
+                    <label className="flex items-center gap-2"><input type="checkbox" checked={account.liveExecution} onChange={(event) => updateAccount(index, { liveExecution: event.target.checked })} />예약시간에 기간연장·판매수량 복구</label>
                     <span>다음 실행: <strong>{task?.nextRunTime ? new Date(task.nextRunTime).toLocaleString("ko-KR") : "-"}</strong></span>
                     <span>최근 결과: <strong>{receiptStatus}</strong>{finishedAt ? ` · ${new Date(finishedAt).toLocaleString("ko-KR")}` : ""}</span>
+                    <span>9,999개 갱신 확인 <strong>{receipt?.mode === "dry-run" ? "시험 실행" : verifiedItems ? `${verifiedItems.length}개 상품` : "기록 없음"}</strong></span>
                   </div>
                   <div className="mt-4 flex flex-wrap gap-2">
                     <button disabled={Boolean(busy) || !account.accountId} onClick={() => run("open-browser", account.accountId)} className="rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold text-slate-800 disabled:opacity-50">전용 로그인 열기</button>
                     <button disabled={Boolean(busy) || !account.accountId} onClick={() => run("dry-run", account.accountId)} className="rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold text-slate-800 disabled:opacity-50">시험 실행</button>
-                    <button disabled={Boolean(busy) || !account.accountId} onClick={() => run("execute-now", account.accountId)} className="rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-sm font-bold text-rose-800 disabled:opacity-50">지금 실제 연장</button>
+                    <button disabled={Boolean(busy) || !account.accountId} onClick={() => run("execute-now", account.accountId)} className="rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-sm font-bold text-rose-800 disabled:opacity-50">지금 기간연장·판매수량 복구</button>
                   </div>
                 </>
               )}
@@ -247,7 +251,37 @@ export function DomeggookPeriodExtensionHistoryCard() {
 
       <div className="mt-8 border-t border-slate-200 pt-6">
         <div className="flex flex-wrap items-end justify-between gap-2"><div><p className="text-xs font-bold uppercase tracking-[0.16em] text-blue-700">검증 영수증</p><h3 className="mt-1 text-lg font-black text-slate-950">날짜별 실행 성공·실패 이력</h3></div><p className="text-xs text-slate-500">연장 후 기간종료 목록 재조회가 0개여야 성공</p></div>
-        {groupedHistory.length === 0 ? <div className="mt-4 rounded-2xl bg-slate-50 p-5 text-sm text-slate-600">아직 서버에 동기화된 실행 이력이 없습니다.</div> : <div className="mt-4 space-y-5">{groupedHistory.map(([date, runs]) => <div key={date}><h4 className="mb-2 text-sm font-black text-slate-800">{date}</h4><div className="overflow-x-auto rounded-2xl border border-slate-200"><table className="min-w-full text-left text-sm"><thead className="bg-slate-50 text-xs text-slate-500"><tr><th className="px-4 py-3">시작</th><th className="px-4 py-3">계정</th><th className="px-4 py-3">실행 전 종료상품</th><th className="px-4 py-3">실행 후</th><th className="px-4 py-3">결과</th></tr></thead><tbody className="divide-y divide-slate-100">{runs.map((run) => <tr key={run.sourceEventId}><td className="whitespace-nowrap px-4 py-3 font-semibold text-slate-700">{timeLabel(run.startedAt)}</td><td className="px-4 py-3 font-black text-slate-900">{run.accountId}</td><td className="px-4 py-3">{run.beforeCount === null ? "확인 실패" : `${run.beforeCount}개`}</td><td className="px-4 py-3 font-bold">{run.afterCount === null ? "-" : `${run.afterCount}개`}</td><td className="px-4 py-3"><span className={`rounded-full px-2.5 py-1 text-xs font-bold ${run.status === "failed" ? "bg-rose-100 text-rose-800" : "bg-emerald-100 text-emerald-800"}`}>{runLabel(run)}</span>{run.errorMessage && <p className="mt-2 max-w-xl text-xs text-rose-700">{run.errorMessage}</p>}</td></tr>)}</tbody></table></div></div>)}</div>}
+        {groupedHistory.length === 0 ? (
+          <div className="mt-4 rounded-2xl bg-slate-50 p-5 text-sm text-slate-600">아직 서버에 동기화된 실행 이력이 없습니다.</div>
+        ) : <div className="mt-4 space-y-5">
+          {groupedHistory.map(([date, runs]) => <div key={date}>
+            <div className="mb-2 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm">
+              <h4 className="font-black text-slate-800">{date}</h4>
+              <p className="font-semibold text-slate-700">{dailyStockLabel(runs)}</p>
+            </div>
+            <div className="overflow-x-auto rounded-2xl border border-slate-200">
+              <table className="min-w-full text-left text-sm">
+                <thead className="bg-slate-50 text-xs text-slate-500"><tr>
+                  {["시작", "계정", "실행 전 종료상품", "실행 후", "판매종료 상품", "9,999개 갱신 확인", "결과"].map(label =>
+                    <th key={label} scope="col" className="whitespace-nowrap px-4 py-3">{label}</th>)}
+                </tr></thead>
+                <tbody className="divide-y divide-slate-100">{runs.map(run => <tr key={run.sourceEventId}>
+                  <td className="whitespace-nowrap px-4 py-3 font-semibold text-slate-700">{timeLabel(run.startedAt)}</td>
+                  <td className="px-4 py-3 font-black text-slate-900">{run.accountId}</td>
+                  <td className="px-4 py-3">{run.beforeCount === null ? "확인 실패" : `${run.beforeCount}개`}</td>
+                  <td className="px-4 py-3 font-bold">{run.afterCount === null ? "-" : `${run.afterCount}개`}</td>
+                  <td className="px-4 py-3">{soldOutLabel(run)}</td>
+                  <td className="whitespace-nowrap px-4 py-3 font-bold">{run.mode === "dry-run" ? "시험 실행" :
+                    run.verifiedStockItemNos ? `${run.verifiedStockItemNos.length}개 상품` : "기록 없음"}</td>
+                  <td className="px-4 py-3">
+                    <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${run.status === "failed" ? "bg-rose-100 text-rose-800" : "bg-emerald-100 text-emerald-800"}`}>{runLabel(run)}</span>
+                    {run.errorMessage && <p className="mt-2 max-w-xl text-xs text-rose-700">{run.errorMessage}</p>}
+                  </td>
+                </tr>)}</tbody>
+              </table>
+            </div>
+          </div>)}
+        </div>}
       </div>
 
       <p role="status" className="mt-5 text-sm font-medium text-slate-700">{busy ? "처리 중 · " : ""}{message}</p>

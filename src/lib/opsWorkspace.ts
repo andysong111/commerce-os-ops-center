@@ -1,3 +1,4 @@
+import { DOMEGGOOK_RENEWAL_TITLE } from "../../shared/domeggook-stock-report.mjs";
 import type { CommerceModule } from "@/lib/moduleRegistry";
 
 export type OpsWorkspaceId =
@@ -171,10 +172,10 @@ export type OpsCommandIntent = {
 
 const COMMAND_INTENTS: readonly (OpsCommandIntent & { patterns: readonly RegExp[] })[] = [
   {
-    label: "도매꾹 기간연장",
-    reason: "도매꾹 기간종료 상품 유지관리 표현을 인식했습니다.",
+    label: DOMEGGOOK_RENEWAL_TITLE,
+    reason: "도매꾹 기간연장 또는 판매종료 갱신 업무입니다.",
     moduleIds: ["domeggook-period-extension"],
-    patterns: [/도매꾹/, /기간.*연장/, /기간종료/],
+    patterns: [/도매꾹/, /기간.*연장/, /기간종료/, /판매종료.*갱신/],
   },
   {
     label: "가격 작업",

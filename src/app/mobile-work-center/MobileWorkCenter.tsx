@@ -257,7 +257,7 @@ export function MobileWorkCenter() {
         <section id={`group-${index}`} key={group} className="scroll-mt-6">
           <div className="mb-2 flex items-center justify-between gap-2">
             <h2 className="text-base font-bold text-slate-950">{group}</h2>
-            {group === "도매꾹" && <Link href="/domeggook-period-extension" prefetch={false} target="_blank" rel="noreferrer" className="text-sm font-semibold text-emerald-800 underline underline-offset-2">기간연장 전체 이력 ↗</Link>}
+            {group === "도매꾹" && <Link href="/domeggook-period-extension" prefetch={false} target="_blank" rel="noreferrer" className="text-sm font-semibold text-emerald-800 underline underline-offset-2">기간연장 및 판매종료 갱신 이력 ↗</Link>}
           </div>
           <div className="grid gap-2 sm:grid-cols-2">
             {ACTIONS.filter((action) => action.group === group).map((action) => {
