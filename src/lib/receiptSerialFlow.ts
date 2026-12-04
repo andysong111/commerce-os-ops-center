@@ -13,20 +13,33 @@ export function stageBatch(plan: SerialPlan, offset: number) {
   return { token, rows, offset };
 }
 export function planMarketRows(stage: SerialStage, stageHash: string, groups: {keys:string[]; malls:string[]}[], raw: MarketLink[]): SerialPlan {
-  const targets = new Map(groups.flatMap(g => g.keys.map(k => [k, g.malls] as const)));
-  const seenKeys = new Set<string>(), ids = new Set<string>();
+  const targets = new Map<string, Set<string>>();
+  for (const group of groups) {
+    for (const key of group.keys) {
+      if (targets.has(key)) throw new Error("가격 계획에 중복된 상품번호가 있습니다.");
+      targets.set(key, new Set(group.malls));
+    }
+  }
+  const seen = new Map<string, Set<string>>(), ids = new Set<string>();
   if (!targets.size || !Array.isArray(raw)) throw new Error("묶음 대상을 확인하세요.");
   const rows: MarketLink[] = [];
   for (const r of raw) {
     if (!r || !/^\d+$/.test(r.id) || !targets.has(r.key) || typeof r.mall !== "string" || !r.mall || typeof r.label!=="string" || !r.label || ids.has(r.id)) throw new Error("상품연동번호 또는 쇼핑몰 연결이 중복되거나 일치하지 않습니다.");
     ids.add(r.id);
     const allowed = targets.get(r.key)!;
-    if (!allowed.length || allowed.includes(r.mall)) {
+    if (!allowed.size || allowed.has(r.mall)) {
       rows.push({id:r.id,key:r.key,mall:r.mall,label:r.label});
-      seenKeys.add(r.key);
+      const markets = seen.get(r.key) ?? new Set<string>();
+      markets.add(r.mall);
+      seen.set(r.key, markets);
     }
   }
-  if (targets.size !== seenKeys.size) throw new Error("조회되지 않은 상품번호가 있어 송신을 보류했습니다.");
+  for (const [key, required] of targets) {
+    const found = seen.get(key);
+    if (!found) throw new Error("조회되지 않은 상품번호 " + key + "의 송신을 보류했습니다.");
+    const missing = [...required].filter(mall => !found.has(mall));
+    if (missing.length) throw new Error(key + "의 가격 계획에서 지정한 쇼핑몰이 조회 결과에 누락됐습니다. " + missing.join(", "));
+  }
   rows.sort((a,b)=>a.id.localeCompare(b.id,"en"));
   return {stage, stageHash, rows, fingerprint:manualHash(["receipt-serial-200-v1",stage,stageHash,rows])};
 }

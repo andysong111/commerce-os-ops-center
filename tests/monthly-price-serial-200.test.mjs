@@ -15,6 +15,14 @@ test("a missing account on a second market cannot disappear between on-sale and 
   }
 });
 const receipt=b=>({token:b.token,popup:15,frame:0,rows:b.rows.map((r,i)=>({id:r.id,outcome:i===0?"failure":"success"}))});
+test("a planned market missing from both original and current lookup cannot be silently treated as submitted",()=>{
+  const key=rows[0].key;
+  const policy=[{keys:[key],malls:["SMALL_00116","SMALL_00069"]}];
+  for(const stage of ["price","pricedOptions"]) {
+    assert.throws(()=>planMarketRows(stage,"scope",policy,[rows[0],rows[1]]),/120122.*누락.*SMALL_00069/);
+    assert.throws(()=>planMarketRows(stage,"scope",[...policy,...policy],[rows[0]]),/중복/);
+  }
+});
 test("price transmission requires a matching destination for each planned goods key",()=>{
   const scoped=[{keys:["120122","120123"],malls:["SMALL_00116"]}];
   assert.throws(()=>planMarketRows("price","receipt",scoped,[rows[0],{...rows[1],key:"120123",mall:"SMALL_00069"}]));
