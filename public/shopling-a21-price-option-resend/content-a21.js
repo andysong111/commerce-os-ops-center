@@ -182,13 +182,13 @@
     return changed > 0;
   }
 
-  function setPageSize500() {
+  function setPageSize500(size="500") {
     const selects = [...document.querySelectorAll("select")];
     const candidate = selects.find((select) => {
       const labels = [...select.options].map((option) => normalize(option.textContent));
       return labels.includes("500") && (labels.includes("200") || labels.includes("100") || labels.includes("50") || labels.includes("25"));
     });
-    return candidate ? selectOptionByText(candidate, "500") : false;
+    return candidate ? selectOptionByText(candidate, size) && normalize(candidate.selectedOptions[0]?.textContent)===size : false;
   }
 
   function enableAllDateSearch() {
@@ -413,7 +413,7 @@
       [...select.options].some(o=>normalize(o.textContent)==="상품연동번호"));
     if (!input || !field) throw Error("A21 다중검색 항목을 확인하세요.");
     if (command === "search") {
-      if (!enableAllDateSearch() || !setPageSize500() || !selectOptionByText(field,label) ||
+      if (!enableAllDateSearch() || !setPageSize500(query.oneProduct?"100":"500") || !selectOptionByText(field,label) ||
           normalize(field.selectedOptions[0]?.textContent)!==label || !selectMallSpecificPriceSource()) throw Error("A21 전체 기간·검색 항목·쇼핑몰별 판매가를 확인하세요.");
       input.value=query.ids.join(","); input.dispatchEvent(new Event("change",{bubbles:true}));
       if(!clickSearchNear(input)) throw Error("A21 검색을 시작하지 못했습니다.");
@@ -434,12 +434,19 @@
       const key=normalize(cell?.querySelector("a")?.textContent);
       const mall=normalize(market?.innerText.split("\n").map(s=>s.trim()).find(Boolean));
       if(!/^\d+$/.test(key)||!mall||!/^\d+$/.test(box.value)||box.disabled)throw Error("상품연동번호·상품번호·쇼핑몰을 확인할 수 없는 행이 있습니다.");
-      return {id:box.value,key,mall};
+      const priceColumn=header?[...header.cells].findIndex(c=>/몰별판매가|쇼핑몰별판매가/.test(compact(c.textContent))):-1;
+      const priceInputs=[...(tr.cells[priceColumn]?.querySelectorAll('input[type="text"]:not(:disabled)') || [])].filter(visible);
+      const text=priceInputs.length===1?priceInputs[0].value.trim():"";
+      const amount=/^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(text)?Number(text.replaceAll(",","")):null;
+      return {id:box.value,key,mall,amount};
     });
     if(command==="read")return {rows,source:selectMallSpecificPriceSource()};
     if(command!=="open" || !query.byId || !rows.length || rows.length>200 || rows.length!==expected.length)throw Error("묶음 대상 수가 다릅니다.");
     const source=selectMallSpecificPriceSource();
     if(!source || rows.some(row=>!expected.some(r=>r.id===row.id && r.key===row.key && r.label===row.mall)))throw Error("원래 상품·대상 쇼핑몰이 변경되었습니다.");
+    if(query.oneProduct && (new Set(rows.map(r=>r.key)).size!==1 || rows.length>100))throw Error("같은 상품의 마켓 행만 100개 이내로 선택하세요.");
+    if(query.requirePrices && rows.some(row=>{const expectedPrice=expected.find(r=>r.id===row.id)?.expectedPrice;return !Number.isSafeInteger(expectedPrice) || expectedPrice<=0 || row.amount!==expectedPrice;}))
+      throw Error("A21 쇼핑몰별 표시가가 저장·재조회한 정책가와 달라 송신을 보류했습니다.");
     for(const box of boxes)if(!setControl(box,true))throw Error("조회된 마켓 행을 모두 선택하지 못했습니다.");
     if(!clickModifySend())throw Error("상품 수정전송 창을 열지 못했습니다.");
     return {source};

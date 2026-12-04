@@ -16,6 +16,7 @@ export type ShoplingProductSearchType =
 export type ShoplingProductKeySearchType = "상품코드" | "자사코드";
 
 export type ShoplingReadOptions = {
+  verifyProductList?: boolean;
   analytics?: boolean;
   productSearchType?: ShoplingProductSearchType;
   productKeySearchType?: ShoplingProductKeySearchType;
@@ -359,6 +360,7 @@ export function parseShoplingReadResponse(
   resource: ShoplingReadResource,
   body: string,
   verifyCount = false,
+  expectedAccount?: Pick<ShoplingReadConfig,"companyId"|"loginId">,
 ) {
   let parsed: unknown;
   try {
@@ -380,7 +382,17 @@ export function parseShoplingReadResponse(
         `SHOPLING_PRODUCTS_RESPONSE_ERROR${message ? `:${message}` : ""}`,
       );
     }
-    return asObjects(container.goodsInfo).flatMap(flattenProduct);
+    const products = asObjects(container.goodsInfo);
+    if (expectedAccount) {
+      if (scalar(container.login_id) !== expectedAccount.loginId || scalar(container.company_id) !== expectedAccount.companyId ||
+          ["err_msg","error"].some(k=>scalar(container[k])) || scalar(container.msg) && !products.length)
+        throw new Error("SHOPLING_PRODUCT_LIST_IDENTITY_OR_RESPONSE");
+      const ids = products.map(p => scalar(p.goods_key));
+      if (ids.some(id=>!/^\d+$/.test(id)) || new Set(ids).size !== products.length ||
+          (container.cnt !== undefined && scalar(container.cnt) !== String(products.length)))
+        throw new Error("SHOPLING_PRODUCT_LIST_COUNT_MISMATCH");
+    }
+    return products.flatMap(flattenProduct);
   }
   if (resource === "orders") {
     const container = asObject(rspns?.apiOrdGatherRst);
@@ -481,7 +493,7 @@ export class ShoplingReadClient {
         `SHOPLING_${resource.toUpperCase()}_HTTP_${response.status}`,
       );
     }
-    return parseShoplingReadResponse(resource, body, options.analytics);
+    return parseShoplingReadResponse(resource, body, options.analytics, options.verifyProductList ? this.config : undefined);
   }
 
   async readRanges(

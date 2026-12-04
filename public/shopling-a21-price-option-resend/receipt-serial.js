@@ -16,7 +16,7 @@ const receiptSerial = (() => {
     if(origin && origin.frame===sourceFrameId)await chrome.storage.session.set({[childKey(origin.token,tabId)]:true});
   });
   const hostOK=url=>{try{return ["https://kt.shopling.co.kr","https://a.shopling.co.kr"].includes(new URL(url).origin);}catch{return false;}};
-  const resultHost=url=>hostOK(url) || /^https:\/\/oapi4\.shopling\.co\.kr\//.test(url || "");
+  const resultHost=url=>hostOK(url) || /^https:\/\/oapi[45]\.shopling\.co\.kr\//.test(url || "");
   const isPath=(url,path)=>hostOK(url) && new URL(url).pathname.toLowerCase()===path.toLowerCase();
   async function tab(id){return Number.isInteger(id)?chrome.tabs.get(id).catch(()=>null):null;}
   async function canonical(p){
@@ -72,15 +72,16 @@ const receiptSerial = (() => {
       /^(처리중입니다[.!]?|잠시만기다려주시기바랍니다[.!]?)$/.test(clean(el.textContent)) && el.checkVisibility({visibilityProperty:true}));
     const rows=[];
     for(const table of document.querySelectorAll("table")){
-      let id=-1,outcome=-1;
+      let id=-1,outcome=-1,reason=-1;
       for(const tr of table.rows){
         if(tr.closest("table")!==table)continue;
         const cells=[...tr.cells].map(c=>clean(c.innerText));
         const col=cells.findIndex(t=>/^상품연동(코드|번호)$/.test(t));
-        if(col>=0){id=col;outcome=cells.indexOf("성공여부");continue;}
+        if(col>=0){id=col;outcome=cells.indexOf("성공여부");reason=cells.findIndex(t=>/^실패(메시지|메세지|사유)$/.test(t));continue;}
         if(id<0 || outcome<0 || !/^\d+$/.test(cells[id]))continue;
         const label=cells[outcome];
-        rows.push({id:cells[id],outcome:/성공$/.test(label)?"success":/실패$/.test(label)?"failure":"pending"});
+        rows.push({id:cells[id],outcome:/성공$/.test(label)?"success":/실패$/.test(label)?"failure":"pending",
+          reason:reason>=0?String(tr.cells[reason]?.innerText??"").trim().slice(0,400):""});
       }
     }
     const footer={parent:/상품상태변경전송이?완료/,options:/상품옵션(?:수정)?전송이?완료/,pricedOptions:/상품옵션(?:수정)?전송이?완료/,price:/상품수정전송이?완료/}[stage];
@@ -90,7 +91,7 @@ const receiptSerial = (() => {
     const tabs=await chrome.tabs.query({});
     const records=await chrome.storage.session.get(tabs.map(t=>childKey(s.token,t.id)));
     const candidates=tabs.filter(t=>(t.id===s.popup || t.openerTabId===s.popup || records[childKey(s.token,t.id)]) && resultHost(t.url));
-    const found=new Map(), contributing=[];
+    const found=new Map(), reasons=new Map(), contributing=[];
     let ended=false;
     for(const t of candidates){
       const frames=await chrome.webNavigation.getAllFrames({tabId:t.id}).catch(()=>[]);
@@ -105,11 +106,12 @@ const receiptSerial = (() => {
         for(const row of doc.rows){
           if(!s.rows.some(r=>r.id===row.id) || !["success","failure"].includes(row.outcome) || (found.has(row.id)&&found.get(row.id)!==row.outcome))return null;
           found.set(row.id,row.outcome);
+          if(row.outcome==="failure" && row.reason)reasons.set(row.id,row.reason);
         }
       }
     }
     if(!ended || found.size!==s.rows.length)return null;
-    return {tabs:[...new Set(contributing)],receipt:{token:s.token,popup:s.popup,frame:s.frame,rows:[...found].map(([id,outcome])=>({id,outcome}))}};
+    return {tabs:[...new Set(contributing)],receipt:{token:s.token,popup:s.popup,frame:s.frame,rows:[...found].map(([id,outcome])=>({id,outcome,...(reasons.has(id)?{reason:reasons.get(id)}:{})}))}};
   }
   const waiting=new Map();
   async function step(p,init){
@@ -119,7 +121,7 @@ const receiptSerial = (() => {
       const v=await canonical(p);
       if(v.serial?.batch?.token!==p.token || v.serial.owner)throw Error("대기열과 묶음이 일치하지 않습니다.");
       if((await loadState())?.state==="RUNNING")throw Error("앞선 A21 작업이 실행 중입니다.");
-      s={token:p.token,ctx:{draftId:p.draftId,month:p.month,scope:p.scope,owner:p.owner},stage:v.next,rows:v.serial.batch.rows,phase:"reserved"};
+      s={token:p.token,ctx:{draftId:p.draftId,month:p.month,scope:p.scope,owner:p.owner},stage:v.next,rows:v.serial.batch.rows,oneProduct:v.verifiedFlow===true,phase:"reserved"};
       await save(s);
     }
     if(s.phase==="done")return {state:"DONE",receipt:s.receipt};
@@ -132,7 +134,7 @@ const receiptSerial = (() => {
       if(v.serial?.batch?.token!==s.token || v.serial.owner!==s.ctx.owner)throw Error("활성 묶음의 송신 차례를 확인하세요.");
       s.phase="list";await save(s);
     }
-    const q={byId:true,ids:s.rows.map(r=>r.id)};
+    const q={byId:true,ids:s.rows.map(r=>r.id),oneProduct:s.oneProduct,requirePrices:s.oneProduct && s.stage==="price"};
     if(!q.ids.length || q.ids.length>200)throw Error("묶음은 1~200행이어야 합니다.");
     if(s.phase==="list"){
       const t=await newList();s.list=t.id;await save(s);await search(t.id,q);s.phase="searched";await save(s);

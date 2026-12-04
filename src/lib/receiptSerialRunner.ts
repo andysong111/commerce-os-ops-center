@@ -14,7 +14,7 @@ for(const [label,key] of [["옥션 ESM","SMALL_00001"],["지마켓 ESM","SMALL_0
 export async function runReceiptSerial(ctx:{draftId:string;month:string}, io:{
   current:()=>Promise<State>; post:(body:object)=>Promise<{fresh?:boolean}>;
   stock:(s:State)=>Promise<void>; price:(s:State)=>Promise<void>;
-  active:()=>boolean; notice:(msg:string)=>void;
+  active:()=>boolean; notice:(msg:string)=>void; clearanceId?:string;
 }){
   const version=await monthlyPriceBridge("PING",{},5000);
   if(version.version!==MONTHLY_PRICE_EXTENSION_VERSION)throw Error("아래 A21 확장을 업데이트하고 OPS 화면을 새로고침하세요.");
@@ -22,28 +22,36 @@ export async function runReceiptSerial(ctx:{draftId:string;month:string}, io:{
   if(!owner){owner=crypto.randomUUID();localStorage.setItem("receipt-serial-browser-v1",owner);}
   let state=await io.current();
   if(state.done || state.priorTransmission || !io.active())return;
-  if(!state.serialActive)await io.post({action:"serialStart",scope:state.scope});
+  if(!state.serialActive)await io.post({action:"serialStart",scope:state.scope,clearanceId:io.clearanceId});
   let prepared="";
   while(io.active()){
     state=await io.current();
-    if(state.done || state.next==="complete"){io.notice("묶음 송신이 끝났습니다. 차시 결과를 확인해 주세요.");return;}
+    if(state.done){io.notice("차시 송신·반영 대조를 마쳤습니다.");return;}
+    if(state.next==="complete"){
+      if(state.verifiedFlow){
+        if(state.markets.pending){io.notice("실제 마켓 가격·판매상태 대조 · 남은 "+state.markets.pending+"건");await io.post({action:"marketCheck"});continue;}
+        if(state.markets.total && state.markets.verified===state.markets.total)await io.post({action:"marketCheck"});
+        else io.notice("송신 종료 · 마켓 반영 확인 필요 "+state.markets.unresolved+"건");
+      }else io.notice("묶음 송신이 끝났습니다. 차시 결과를 확인해 주세요.");
+      return;
+    }
     if(!state.next){
       const key=JSON.stringify([state.scope,state.stock.pending,state.hasRun,state.prices.waiting]);
       if(prepared===key)throw Error("저장 또는 검증이 필요한 상품이 남았습니다. 해당 상품의 원장을 확인하세요.");
       prepared=key;
       if(state.stock.pending.length)await io.stock(state);
-      else if(state.saleReady)await io.price(state);
+      else if(state.priceStorageReady || state.saleReady)await io.price(state);
       else throw Error("실입고 상품과 확정 원가를 확인하세요.");
       continue;
     }
     const stage=state.next,base={scope:state.scope,stage,stageHash:state.nextHash};
-    const turn=await acquireShoplingTurn("receipt","serial:"+ctx.draftId,"입고 200행 순차 송신",io.notice,io.active);
+    const turn=await acquireShoplingTurn("receipt","serial:"+ctx.draftId,"입고 상품 순차 송신",io.notice,io.active);
     try{
       const current=await io.current();
       if(current.next!==stage || current.nextHash!==base.stageHash)continue;
       const cursor=current.serial;
       if(!cursor){
-        const keys=stage==="parent"?current.stock.keys:stage==="options"?current.stock.optionKeys:current.prices.groups.flatMap(g=>g.keys);
+        const keys=stage==="parent"?current.applicableStock:stage==="options"?current.applicableOptions:current.prices.groups.flatMap(g=>g.keys);
         const rows:MarketLink[]=[];
         async function scan(ids:string[]){
           if(!io.active())throw Error("차시 화면에서 이어가세요.");
