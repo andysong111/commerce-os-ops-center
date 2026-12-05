@@ -85,7 +85,7 @@ const chrome = [process.env.CHROME_BIN, process.platform === "win32" && join(pro
 const openssl = process.platform === "win32" ? join(process.env.ProgramFiles, "Git/usr/bin/openssl.exe") : "/usr/bin/openssl";
 test("isolated Chrome recovers the 12-05 egg punch through the real confirm, form POST and both filtered lists", {
   skip: !(chrome && existsSync(openssl)) && "Chrome and OpenSSL required",
-  timeout: 90_000,
+  timeout: 150_000,
 }, async t => {
   const dir = await mkdtemp(join(tmpdir(), "stock-chrome-"));
   const crt = join(dir, "cert.pem"), key = join(dir, "key.pem");
@@ -124,15 +124,17 @@ test("isolated Chrome recovers the 12-05 egg punch through the real confirm, for
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   t.after(() => { server.closeAllConnections(); server.close(); });
-  const child = spawn(chrome, ["--headless=new", "--no-first-run", "--no-proxy-server", "--disable-background-networking",
+  const child = spawn(chrome, ["--headless=new", "--no-first-run", "--disable-dev-shm-usage", "--no-proxy-server", "--disable-background-networking",
     "--user-data-dir="+dir, "--remote-debugging-port=0", "--ignore-certificate-errors-spki-list="+pin,
-    "--host-resolver-rules=MAP www.domeggook.com 127.0.0.1:"+server.address().port+", MAP * ~NOTFOUND", "about:blank"], { windowsHide: true, stdio: "ignore" });
+    "--host-resolver-rules=MAP www.domeggook.com 127.0.0.1:"+server.address().port+", MAP * ~NOTFOUND", "about:blank"], { windowsHide: true, stdio: ["ignore","ignore","pipe"] });
+  let startupLog = "";
+  child.stderr.on("data", chunk => { startupLog = (startupLog + chunk).slice(-2000); });
   t.after(() => { if (child.exitCode === null) child.kill(); });
   let port;
-  for (let i = 0; !port && i < 100; i++) {
+  for (let i = 0; !port && i < 450 && child.exitCode === null; i++) {
     try { port = (await readFile(join(dir, "DevToolsActivePort"), "utf8")).split(/\r?\n/)[0]; } catch { await wait(100); }
   }
-  assert.ok(port);
+  assert.ok(port, "Fixture Chrome startup: " + (startupLog || String(child.exitCode)));
   const config = { chromeDebugBaseUrl: "http://127.0.0.1:"+port };
   const version = await (await fetch(config.chromeDebugBaseUrl+"/json/version")).json();
   const session = new CdpSession(version.webSocketDebuggerUrl);
