@@ -187,7 +187,18 @@ export function correctionDecision(
         stored.options.length)
   )
     throw Error("실제 판매 옵션의 이름·구성 수량 확인 필요");
-  if (!stored.options.length && market.options?.length)
+  if (
+    !stored.options.length &&
+    market.options?.length &&
+    !(
+      market.options.length === 1 &&
+      row.details.length === 1 &&
+      norm(market.options[0].name) === norm(row.details[0].name) &&
+      !!row.details[0].name &&
+      market.options[0].available &&
+      market.options[0].surcharge === 0
+    )
+  )
     throw Error("실제 마켓에 추가 옵션이 있어 상품 구성 확인 필요");
   if (stored.parent === "품절") edits.push({ kind: "parent" });
   for (const o of stored.options) {

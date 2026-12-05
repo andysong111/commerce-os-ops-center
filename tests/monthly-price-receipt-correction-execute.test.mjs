@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as model from "../src/lib/receiptCorrectionExecution.ts";
 import { validateBatchReceipt } from "../src/lib/receiptSerialFlow.ts";
+import { inspectStoredProduct } from "../src/lib/receiptCorrectionPreview.ts";
 import { loadModule } from "./monthly-price-module.mjs";
 
 const link = {
@@ -57,6 +58,40 @@ const source = (sellPrice = 7900, consumerPrice = 11850) => ({
   ],
 });
 const stored = { parent: "판매중", reason: "", options: [] };
+test("November BAB5-1 covers cannot reactivate four other designs sharing the leaf barcode", () => {
+  const duplicate = [
+    "27080549",
+    "27080550",
+    "27080551",
+    "27080552",
+    "27080553",
+  ].map((optionId) => ({ optionId, barcode: "BAB5-1", name: "나뭇잎" }));
+  assert.match(
+    inspectStoredProduct({ ...row, details: duplicate }, [], []).reason,
+    /같은 입고 B코드/,
+  );
+});
+test("single Shopling item with one zero-surcharge marketplace choice can correct its base price", () => {
+  const offer = {
+    ...quote(),
+    options: [{ name: "블랙", available: true, surcharge: 0 }],
+  };
+  assert.deepEqual(
+    model.correctionDecision(row, stored, source(), offer).stages,
+    ["price"],
+  );
+  for (const change of [
+    { name: "다른 옵션" },
+    { surcharge: 500 },
+    { available: false },
+  ])
+    assert.throws(() =>
+      model.correctionDecision(row, stored, source(), {
+        ...offer,
+        options: [{ ...offer.options[0], ...change }],
+      }),
+    );
+});
 test("option change addresses the exact selection; omits warehouse, numeric barcode, stock and parent price", () => {
   const option = loadModule("../src/lib/shopling/shoplingOptionStatus.ts", {
     "@/lib/shopling/simpleXml": {},

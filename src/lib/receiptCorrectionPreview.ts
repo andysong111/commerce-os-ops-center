@@ -50,6 +50,10 @@ export function inspectStoredProduct(
     options: [] as StoredOption[],
   });
   if (readError) return hold(readError);
+  if (new Set(r.details.map((d) => d.barcode)).size !== r.details.length)
+    return hold(
+      "같은 입고 B코드에 여러 샵플링 옵션이 연결됨 · 입고한 옵션과 나머지 옵션의 가격 적용 범위 확인 필요",
+    );
   const matching = links.filter((l) => l.id === link.id);
   const current = matching[0];
   if (
