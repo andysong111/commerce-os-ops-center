@@ -17,7 +17,8 @@ import { manualHash } from "./receiptManualFlow";
 import type { CorrectionRow } from "./receiptUniverseCorrections";
 import {
   exactDomeRow,
-  rejectionKind,
+  domeRecoveryKind,
+  dedicatedSourceKey,
   retainedProductCode,
   sameListing,
   splitOptionPrices,
@@ -26,6 +27,7 @@ import {
 type Product = Record<string, unknown>;
 export type SplitAnchor = {
   row: CorrectionRow;
+  existingSourceKey?: string;
   sourceCode: string;
   cloneCode: string;
   originalDigest: string;
@@ -66,6 +68,21 @@ function cloneIdentity(p: Product) {
     ["prod_group", "model_no", "optPtnOptCd", "optBarcode", "optionName"].map(
       (k) => p[k],
     ),
+  );
+}
+function sameOptionSet(source: Product[], copy: Product[]) {
+  const uniqueOptions = (rows: Product[]) =>
+    rows.every((p) => p.optId != null && String(p.optId) !== "") &&
+    new Set(rows.map((p) => String(p.optId))).size === rows.length &&
+    new Set(rows.map(cloneIdentity)).size === rows.length;
+  return (
+    source.length > 0 &&
+    source.length === copy.length &&
+    uniqueOptions(source) &&
+    uniqueOptions(copy) &&
+    source.every((p) =>
+      copy.some((other) => cloneIdentity(other) === cloneIdentity(p)),
+    )
   );
 }
 async function readAnchorSet(draftId: string, month: string) {
@@ -110,9 +127,10 @@ export async function prepareDomeSplits(
   if (original.error || !input || progress?.index !== input.length)
     throw Error("기존 송신 완료 기록이 필요합니다.");
   const failed = (progress.outcomes as Outcome[]).filter(
-    (o) => rejectionKind(o) === "split",
+    (o) => domeRecoveryKind(o) === "split",
   );
-  if (!failed.length) throw Error("분리 대상 옵션 거절이 없습니다.");
+  if (!failed.length)
+    throw Error("추가금 범위로 보류되거나 거절된 연동이 없습니다.");
   const basis = await correctionBasis(draftId, month);
   const config = shoplingReadConfigFromEnv(process.env),
     api = new ShoplingReadClient(config);
@@ -123,7 +141,8 @@ export async function prepareDomeSplits(
     api.readProductsByIds(keys, { verifyProductList: true }),
     readReceiptMarkets(config, keys),
   ]);
-  const snapshot = failed.map((o) => {
+  const snapshot: SplitAnchor[] = [];
+  for (const o of failed) {
     const old = input.find((r) => exactDomeRow(r, o)),
       row = basis.eligible.find((r) => exactDomeRow(r, o));
     if (
@@ -136,7 +155,11 @@ export async function prepareDomeSplits(
     )
       throw Error("입고·그룹 정책 재대조 필요");
     const leaves = products.filter((p) => String(p.goods_key) === o.key);
-    const sourceCode = retainedProductCode(leaves, o.key);
+    const currentCode = retainedProductCode(leaves, o.key);
+    const existingSourceKey = dedicatedSourceKey(currentCode);
+    const sourceCode = existingSourceKey
+      ? currentCode.slice(0, currentCode.lastIndexOf("_DOME_"))
+      : currentCode;
     if (
       !/^[A-Za-z0-9_-]{1,35}$/.test(sourceCode) ||
       leaves.length !== row.details.length ||
@@ -151,19 +174,83 @@ export async function prepareDomeSplits(
     const scope = links.filter((l) => l.key === o.key);
     if (scope.filter((l) => sameListing(row.link, l)).length !== 1)
       throw Error("기존 도매꾹 연동 확인 필요");
-    return {
+    if (existingSourceKey) {
+      const sourceLink = { ...row.link, key: existingSourceKey };
+      const prior = await db
+        .from("commerce_operation_runs")
+        .select("id")
+        .eq("operation_type", operation)
+        .contains("input_snapshot", {
+          anchors: [
+            {
+              sourceCode,
+              cloneCode: currentCode,
+              row: { group: row.group, link: sourceLink },
+            },
+          ],
+        })
+        .limit(1);
+      if (
+        prior.error ||
+        !Array.isArray(prior.data) ||
+        !prior.data.length ||
+        scope.length !== 1 ||
+        existingSourceKey === o.key
+      )
+        throw Error("기존 전용 코드의 분리 이력·단독 연결 확인 필요");
+      const [originalProducts, originalLinks] = await Promise.all([
+        api.readProductsByIds([existingSourceKey], { verifyProductList: true }),
+        readReceiptMarkets(config, [existingSourceKey]),
+      ]);
+      if (
+        retainedProductCode(originalProducts, existingSourceKey) !==
+          sourceCode ||
+        originalLinks.some((l) => l.id === row.link.id) ||
+        !sameOptionSet(originalProducts, leaves)
+      )
+        throw Error("전용 코드와 원본 옵션·계정 연결 확인 필요");
+      snapshot.push({
+        row,
+        existingSourceKey,
+        sourceCode,
+        cloneCode: currentCode,
+        originalDigest: originalDigest(originalProducts),
+        peerDigest: peers(originalLinks),
+      });
+      continue;
+    }
+    snapshot.push({
       row,
       sourceCode,
       cloneCode: sourceCode + "_DOME_" + o.key,
       originalDigest: originalDigest(leaves),
       peerDigest: peers(scope.filter((l) => l.id !== o.id)),
-    };
-  });
+    });
+  }
   const owners = await api.readProductsByPartnerCodes(
     snapshot.map((a) => a.cloneCode),
     { verifyProductList: true },
   );
-  if (owners.length)
+  if (
+    owners.some(
+      (p) =>
+        !snapshot.some(
+          (a) =>
+            a.existingSourceKey &&
+            a.cloneCode === p.ptn_goods_cd &&
+            a.row.link.key === String(p.goods_key),
+        ),
+    ) ||
+    snapshot.some(
+      (a) =>
+        a.existingSourceKey &&
+        !owners.some(
+          (p) =>
+            p.ptn_goods_cd === a.cloneCode &&
+            String(p.goods_key) === a.row.link.key,
+        ),
+    )
+  )
     throw Error(
       "분리 시작 전에 같은 전용 코드가 이미 있습니다. 중복 생성 보류",
     );
@@ -184,6 +271,7 @@ export async function prepareDomeSplits(
   return (await readAnchorSet(draftId, month)).anchors ?? [];
 }
 export async function inspectDomeSplit(a: SplitAnchor) {
+  const sourceKey = a.existingSourceKey ?? a.row.link.key;
   const config = shoplingReadConfigFromEnv(process.env),
     api = new ShoplingReadClient(config);
   const found = await api.readProductsByPartnerCodes([a.cloneCode], {
@@ -193,27 +281,32 @@ export async function inspectDomeSplit(a: SplitAnchor) {
   if (
     candidate.length > 1 ||
     found.some((p) => p.ptn_goods_cd !== a.cloneCode) ||
-    candidate.includes(a.row.link.key)
+    candidate.includes(sourceKey) ||
+    (a.existingSourceKey && candidate[0] !== a.row.link.key)
   )
     throw Error("전용 상품의 중복 또는 원본 일치");
   const clone = candidate[0];
   if (clone && !/^\d{5,9}$/.test(clone))
     throw Error("전용 샵플링 상품코드 확인 필요");
-  const keys = clone ? [a.row.link.key, clone] : [a.row.link.key];
+  const keys = clone ? [sourceKey, clone] : [sourceKey];
   const [products, links] = await Promise.all([
     api.readProductsByIds(keys, { verifyProductList: true }),
     readReceiptMarkets(config, keys),
   ]);
-  const source = products.filter((p) => String(p.goods_key) === a.row.link.key);
+  const source = products.filter((p) => String(p.goods_key) === sourceKey);
   if (
     originalDigest(source) !== a.originalDigest ||
     peers(
-      links.filter((l) => l.key === a.row.link.key && l.id !== a.row.link.id),
+      links.filter((l) => l.key === sourceKey && l.id !== a.row.link.id),
     ) !== a.peerDigest
   )
     throw Error("원본 가격·옵션 또는 다른 마켓 연동이 변경되어 보류");
   const current = links.filter((l) => l.id === a.row.link.id);
-  if (current.length !== 1 || !sameListing(a.row.link, current[0]))
+  if (
+    current.length !== 1 ||
+    !sameListing(a.row.link, current[0]) ||
+    (a.existingSourceKey && current[0].key !== clone)
+  )
     throw Error("기존 도매꾹 상품번호·계정 재확인 필요");
   const cloneLinks = links.filter((l) => l.key === clone);
   if (cloneLinks.some((l) => !sameListing(a.row.link, l)))
@@ -224,20 +317,14 @@ export async function inspectDomeSplit(a: SplitAnchor) {
     sourceCode: a.sourceCode,
     clone: clone || "",
     peerCount: links.filter(
-      (l) => l.key === a.row.link.key && l.id !== a.row.link.id,
+      (l) => l.key === sourceKey && l.id !== a.row.link.id,
     ).length,
   };
   if (!clone) return { ...info, state: "copy" as const };
   const copied = products.filter((p) => String(p.goods_key) === clone);
   if (
     retainedProductCode(copied, clone) !== a.cloneCode ||
-    copied.length !== source.length ||
-    new Set(copied.map((p) => String(p.optId))).size !== source.length ||
-    source.some(
-      (src) =>
-        copied.filter((p) => cloneIdentity(src) === cloneIdentity(p)).length !==
-        1,
-    )
+    !sameOptionSet(source, copied)
   )
     throw Error("복사본의 그룹·모델·옵션·바코드 불일치");
   const { base, amounts } = splitOptionPrices(
@@ -248,7 +335,10 @@ export async function inspectDomeSplit(a: SplitAnchor) {
     target: base,
     link: { ...a.row.link, key: clone },
     details: a.row.details.map((d, i) => {
-      const src = source.find((p) => String(p.optId) === d.optionId)!;
+      const src = (a.existingSourceKey ? copied : source).find(
+        (p) => String(p.optId) === d.optionId && p.optPtnOptCd === d.barcode,
+      );
+      if (!src) throw Error("입고 옵션번호·바코드 재조회 필요");
       return {
         ...d,
         optionId: String(

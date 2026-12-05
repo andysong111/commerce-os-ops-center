@@ -3,8 +3,10 @@ import type { StorefrontLink, StorefrontObservation } from "./receiptMarketObser
 import type { CorrectionRow } from "./receiptUniverseCorrections";
 
 export const sharedPolicyHold = "저장가를 공유하는 다른 마켓 계정의 정책가 확인 필요";
+export const supplierCodeHold = "도매꾹 공급사상품코드 허용 문자·길이 확인 필요 · 주문 연결용 자사상품코드 변경 전 보류";
+export const optionRangeHold = "도매꾹 옵션 추가금 허용범위 초과 · 기본가와 옵션별 구매가 배분 확인 필요";
 
-export type RecoveryMode = "held" | "wholesale4" | "silverMinimum" | "supplier" | "split" | "splitFloor";
+export type RecoveryMode = "held" | "wholesale4" | "silverMinimum" | "supplier" | "supplierReadback" | "split" | "splitFloor";
 export function wholesaleFourTarget(row: CorrectionRow) {
   return row.group === "도매4" && row.link.mall === "SMALL_00069" && row.link.account === "andy80101";
 }
@@ -40,7 +42,7 @@ export function domeSupplierCodeIssue(row: CorrectionRow, products: Record<strin
     return /[^가-힣A-Za-z0-9,_-]/u.test(code) ||
       [...code].reduce((bytes, char) => bytes + (char.charCodeAt(0) > 127 ? 2 : 1), 0) > 60;
   });
-  return invalid ? "도매꾹 공급사상품코드 허용 문자·길이 확인 필요 · 주문 연결용 자사상품코드 변경 전 보류" : "";
+  return invalid ? supplierCodeHold : "";
 }
 
 export function domePriceConstraint(row: CorrectionRow, market: StorefrontObservation) {
@@ -49,6 +51,6 @@ export function domePriceConstraint(row: CorrectionRow, market: StorefrontObserv
     return `도매꾹 최소판매금액 5,000원 미달 · ${row.target}원 × ${market.minimumQuantity}개 · 최소주문수량 또는 정책가 확인 필요`;
   const base = row.target;
   if (row.details.some(d => d.targetSurcharge != null && (d.targetSurcharge <= -base || d.targetSurcharge > base)))
-    return "도매꾹 옵션 추가금 허용범위 초과 · 기본가와 옵션별 구매가 배분 확인 필요";
+    return optionRangeHold;
   return "";
 }

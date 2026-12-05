@@ -130,6 +130,7 @@ test("the authorized fallback changes only the negative one-metre choices after 
     false,
   );
   const before = {
+    name: "붙이는 줄자",
     target: 2150,
     details: [
       { name: "1미터 정방향", offer: 1720, targetSurcharge: -430 },
@@ -141,6 +142,7 @@ test("the authorized fallback changes only the negative one-metre choices after 
     [2150, 4230],
   );
   assert.equal(before.details[0].offer, 1720);
+  assert.throws(() => floorTapeOptions({...before, name:"다른 상품"}));
   assert.throws(() =>
     floorTapeOptions({
       ...before,

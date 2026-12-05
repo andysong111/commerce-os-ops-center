@@ -53,6 +53,19 @@ test("admin query executes PostgREST in, order and limit filters with GET auth p
   });
 });
 
+test("dedicated listing history uses one encoded JSON containment filter on a read", async () => {
+  await withMockedAdmin(async () => {
+    const admin = await createSupabaseAdminClient();
+    const anchor = {anchors:[{cloneCode:"BCE5-1_DOME_121080", row:{link:{account:"shop+buyer", id:"3377209"}}}]};
+    globalThis.fetch = async (url, init) => {
+      assert.equal(init.method,"GET");
+      assert.equal(new URL(url).searchParams.get("input_snapshot"),"cs."+JSON.stringify(anchor));
+      return Response.json([]);
+    };
+    assert.equal((await admin.from("commerce_operation_runs").select("id").contains("input_snapshot",anchor).limit(1)).error,null);
+  });
+});
+
 test("gt filter emits a stable cursor for ordered pagination", async () => {
   await withMockedAdmin(async () => {
     const admin = await createSupabaseAdminClient();

@@ -2,6 +2,7 @@ import type { Outcome } from "./receiptCorrectionExecution";
 import type { CorrectionRow } from "./receiptUniverseCorrections";
 import type { StorefrontLink } from "./receiptMarketObservation";
 import { PRODUCT_GROUP_MARKET_REGISTRY } from "./productGroupMarketRegistry.ts";
+import { optionRangeHold, supplierCodeHold } from "./receiptSharedPolicy.ts";
 
 export function rejectionKind(o: Outcome) {
   if (
@@ -13,16 +14,41 @@ export function rejectionKind(o: Outcome) {
   const last = o.receipts.at(-1);
   if (
     !last ||
-    !["price", "options"].includes(o.stages.at(-1) ?? "") ||
+    o.stages.length !== o.receipts.length ||
     last.rows.length !== 1 ||
     last.rows[0].id !== o.id ||
     last.rows[0].outcome !== "failure"
   )
     return;
   const reason = last.rows[0].reason ?? "";
-  if (reason.includes("공급사상품코드 값이 잘못되었습니다")) return "supplier";
-  if (reason.includes("주문옵션의 추가금액이 허용구간을 넘습니다"))
+  const stage = o.stages.at(-1);
+  if (
+    stage &&
+    ["parent", "price", "options"].includes(stage) &&
+    reason.includes("공급사상품코드 값이 잘못되었습니다")
+  )
+    return "supplier";
+  if (
+    (stage === "options" || stage === "price") &&
+    reason.includes("주문옵션의 추가금액이 허용구간을 넘습니다")
+  )
     return "split";
+}
+
+export function domeRecoveryKind(o: Outcome) {
+  if (
+    o.result === "확인 필요" &&
+    o.beforeWrites === true &&
+    !o.marketChecked &&
+    o.market === "도매꾹" &&
+    o.account !== "sns@276588" &&
+    !o.stages.length &&
+    !o.receipts.length
+  ) {
+    if (o.reason === supplierCodeHold) return "supplier";
+    if (o.reason === optionRangeHold) return "split";
+  }
+  return rejectionKind(o);
 }
 
 export function exactDomeRow(row: CorrectionRow, outcome: Outcome) {
@@ -44,7 +70,26 @@ export function exactDomeRow(row: CorrectionRow, outcome: Outcome) {
   );
 }
 
+export function dedicatedSourceKey(code: string) {
+  if (!code.includes("_DOME_")) return;
+  const match = /^[A-Za-z0-9_-]{1,35}_DOME_(\d{5,9})$/.exec(code);
+  if (!match || code.indexOf("_DOME_") !== code.lastIndexOf("_DOME_"))
+    throw Error("전용 코드의 원본 식별 확인 필요");
+  return match[1];
+}
+
 export type SupplierChange = { before: string; after: string };
+export function supplierReadbackHold(o: Outcome) {
+  return (
+    o.market === "도매꾹" &&
+    o.account !== "sns@276588" &&
+    o.result === "확인 필요" &&
+    !o.marketChecked &&
+    !o.receipts.length &&
+    !o.stages.length &&
+    o.reason === "저장 시도 후 원장 재조회 불일치 · supplier"
+  );
+}
 export function supplierChange(
   before: string,
   codes: string[],
@@ -127,6 +172,7 @@ export function negativeOptionRefusal(o: Outcome) {
 }
 export function floorTapeOptions(row: CorrectionRow): CorrectionRow {
   if (
+    !row.name?.includes("줄자") ||
     !row.target ||
     !row.details.some((d) => (d.targetSurcharge ?? 0) < 0) ||
     row.details.some(

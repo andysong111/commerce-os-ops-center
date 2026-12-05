@@ -67,6 +67,8 @@ export type Outcome = {
   market: string;
   account: string;
   marketChecked?: boolean;
+  beforeWrites?: true;
+  writeNote?: string;
   target?: number | null;
   observed?: StorefrontObservation;
   result: "반영 확인" | "확인 필요" | "마켓 거절" | "샵플링 송신 확인";
@@ -75,6 +77,7 @@ export type Outcome = {
   stages: Stage[];
 };
 export type Progress = {
+  writeNote?: string;
   version: number;
   index: number;
   phase: "inspect" | "writing" | "send" | "market";
@@ -294,9 +297,12 @@ export function finishLink(
         account: row.link.account,
         result,
         reason,
+        ...(p.writeNote ? {writeNote:p.writeNote} : {}),
         target: row.target,
         observed,
         marketChecked: p.phase === "market",
+        ...(result === "확인 필요" && p.phase === "inspect" && !p.permit &&
+          !p.attempts.length && !p.stages.length && !p.receipts.length ? {beforeWrites: true as const} : {}),
         stages: p.stages.slice(0, p.receipts.length),
         receipts: p.receipts,
       },

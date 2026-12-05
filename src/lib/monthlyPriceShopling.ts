@@ -1,4 +1,4 @@
-import { shoplingReadConfigFromEnv, parseShoplingReadResponse } from "@/lib/shopling/shoplingReadClient";
+import { ShoplingReadClient, shoplingReadConfigFromEnv, parseShoplingReadResponse } from "@/lib/shopling/shoplingReadClient";
 import { buildShoplingProductIdLookupXml } from "@/lib/shopling/shoplingCurrentPriceResolver";
 import { postShoplingXml } from "@/lib/shopling/shoplingTlsTransport";
 import { parseSimpleXml } from "@/lib/shopling/simpleXml";
@@ -13,7 +13,7 @@ export async function repairShoplingSupplierCode(key: string, before: string, af
   if (!/^\d{5,9}$/.test(key) || !/^[A-Z]{3}\d+-\d+\(\d+\)$/.test(before) ||
       after !== before.replace("(", "_").slice(0, -1)) throw Error("자사상품코드 수정 범위 확인 필요");
   const cfg = config();
-  const current = await readMonthlyLiveProduct(key);
+  const current = await new ShoplingReadClient(cfg).readProductsByIds([key], {verifyProductList:true});
   if (!current.length || current.some(p => String(p.goods_key) !== key || p.ptn_goods_cd !== before))
     throw Error("자사상품코드 변경 전 원장 불일치");
   const xml = `<?xml version="1.0" encoding="UTF-8"?><reqst><apiProdMdy><login_id>${cdata(cfg.loginId)}</login_id><company_id>${cdata(cfg.companyId)}</company_id><api_auth_key>${cdata(cfg.authKey)}</api_auth_key><goodsInfo><goods_key>${key}</goods_key><ptn_goods_cd>${cdata(after)}</ptn_goods_cd></goodsInfo></apiProdMdy></reqst>`;

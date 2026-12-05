@@ -161,7 +161,7 @@ try {
   }, fixture);
   await page.addScriptTag({ content: build.outputFiles[0].text });
   await page
-    .getByRole("button", { name: "붙이는 줄자 도매꾹 전용 코드 분리" })
+    .getByRole("button", { name: "도매꾹 옵션 상품 전용 코드 분리" })
     .click();
   assert.ok(
     (
@@ -189,6 +189,39 @@ try {
     .click();
   await page.getByRole("button", { name: "QA 실제 송신" }).waitFor();
   assert.equal(await page.evaluate(() => window.qaWrites), 1);
+  const controls = await tools("esbuild").build({
+    stdin: {
+      contents: 'import React from "react";import {createRoot} from "react-dom/client";import {ReceiptCorrectionExecutionPanel as Panel} from "./src/components/china-order-manager/ReceiptCorrectionExecutionPanel";createRoot(document.getElementById("qa-controls")).render(<Panel draftId="next" month="2027-01" activity={()=>{}} getProof={async()=>undefined} previewBusy={false}/>);',
+      loader: "tsx", resolveDir: process.cwd(),
+    },
+    write:false, bundle:true, jsx:"automatic", platform:"browser", format:"iife",
+    define:{"process.env.NODE_ENV":'"production"'},
+  });
+  const blank=await browser.newPage();
+  await blank.route("**/*",r=>r.abort());
+  await blank.evaluate(()=>{
+    document.body.innerHTML='<div id="qa-controls"></div>';
+    window.sent=0;
+    const changes={id:"3359348",key:"117412",before:"BAB5-1(36)",after:"BAB5-1_36"};
+    const outcome={id:changes.id,key:changes.key,account:"andy8010",market:"도매꾹",result:"확인 필요",
+      beforeWrites:true,receipts:[],stages:[],reason:"도매꾹 공급사상품코드 허용 문자·길이 확인 필요 · 주문 연결용 자사상품코드 변경 전 보류"};
+    const job={id:"parent",index:1,total:1,done:true,outcomes:[outcome],stageResults:[]};
+    window.fetch=async(input,opts)=>{
+      if(opts?.method==="POST") {window.sent++;throw Error("unexpected write");}
+      const u=new URL(String(input),"https://test.invalid");
+      const mode=u.searchParams.get("mode");
+      if(u.searchParams.get("plan"))return Response.json({ids:[],held:[{key:"117412",reason:"원장 불일치"}]});
+      return Response.json({job:mode==="supplierReadback"?null:mode==="supplier"?{...job,supplierReview:[changes]}:job});
+    };
+  });
+  await blank.addScriptTag({content:controls.outputFiles[0].text});
+  const editLink=blank.getByRole("link",{name:"117412 상품수정 열기"});
+  assert.ok((await editLink.getAttribute("href")).endsWith("prod_id=117412"));
+  await blank.getByRole("button",{name:"수정값만 확인 (송신 없음)"}).click();
+  await blank.getByText("원장 확인 필요 117412 (원장 불일치)").waitFor();
+  await blank.getByRole("button",{name:"수정한 공급사코드 확인·미송신 건 이어가기"}).waitFor();
+  assert.equal(await blank.evaluate(()=>window.sent),0);
+  console.log("Future-cycle held supplier recovery rendered; readback check caused zero writes.");
   console.log(
     "A25 passed: only F2 changed, all other sheet cells and package parts retained; four mismatched targets blocked.",
   );

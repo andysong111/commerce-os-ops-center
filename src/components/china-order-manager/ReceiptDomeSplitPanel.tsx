@@ -77,7 +77,7 @@ export function ReceiptDomeSplitPanel({
           ? "원본·전용 코드 확인 중…"
           : items.length
             ? "도매꾹 전용 연결 다시 확인"
-            : "붙이는 줄자 도매꾹 전용 코드 분리"}
+            : "도매꾹 옵션 상품 전용 코드 분리"}
       </button>
       {!!items.length && (
         <div>
