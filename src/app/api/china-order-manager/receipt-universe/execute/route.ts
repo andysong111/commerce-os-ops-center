@@ -28,10 +28,13 @@ export async function GET(request: Request) {
     const q = new URL(request.url).searchParams;
     const token = q.get("receiptToken");
     if (token !== null) return Response.json({ recorded: await hasCorrectionReceipt(q.get("draftId"), q.get("month"), token) }, { headers });
-    if (q.get("mode") === "held" && q.get("plan") === "1")
-      return Response.json(await sharedRecoveryPlan(q.get("draftId"), q.get("month")), { headers });
+    const mode = q.get("mode");
+    const recovery = mode === "held" || mode === "wholesale4" ? mode : undefined;
+    if (mode && !recovery) return Response.json({message:"실행 구분 확인 필요"}, {status:400, headers});
+    if (recovery && q.get("plan") === "1")
+      return Response.json(await sharedRecoveryPlan(q.get("draftId"), q.get("month"), recovery), { headers });
     return Response.json(
-      { job: await correctionStatus(q.get("draftId"), q.get("month"), q.get("mode") === "held") },
+      { job: await correctionStatus(q.get("draftId"), q.get("month"), recovery) },
       { headers },
     );
   } catch (error) {
@@ -46,7 +49,7 @@ export async function POST(request: Request) {
   try {
     const b = await request.json();
     if (
-      (b?.mode !== undefined && b.mode !== "held") ||
+      (b?.mode !== undefined && b.mode !== "held" && b.mode !== "wholesale4") ||
       !["start", "inspect", "permit", "receipt", "market", "recheck"].includes(
         b?.action,
       ) ||
