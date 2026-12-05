@@ -1,3 +1,5 @@
+import { prepareDomeSplits, inspectDomeSplit, type SplitAnchor } from "./receiptDomeSplitStore";
+import { floorTapeOptions, negativeOptionRefusal, supplierChange, retainedProductCode, checkSupplierOwners, exactDomeRow, rejectionKind, type SupplierChange } from "./receiptDomeRepair";
 import { isSilverMinimumReceipt, isSilverMinimumRow } from "./receiptSilverMinimum";
 import { monthlyValidateObservation, monthlyMallPrices } from "./monthlyPriceObservation";
 import { retiringDomeAccount, wholesaleFourTarget, type RecoveryMode, domePriceConstraint, domeSupplierCodeIssue, sharedPolicyHold, sharedPolicyScope } from "./receiptSharedPolicy";
@@ -13,6 +15,7 @@ import {
   shoplingReadConfigFromEnv,
 } from "./shopling/shoplingReadClient";
 import {
+  repairShoplingSupplierCode,
   ensureMonthlyShoplingSaleStatus,
   writeMonthlyShoplingPrice,
 } from "./monthlyPriceShopling";
@@ -39,6 +42,9 @@ type Scope = {
   revision: string;
   parentId?: string;
   silverMinimum?: true;
+  floorTape?: true;
+  splitAnchors?: SplitAnchor[];
+  supplierChanges?: Record<string, SupplierChange>;
   rows: CorrectionRow[];
 };
 type Job = { id: string; input_snapshot: Scope; result_snapshot: Progress };
@@ -85,6 +91,9 @@ function view(j: Job) {
 }
 export type CorrectionView = ReturnType<typeof view>;
 function recoverySuffix(mode?: RecoveryMode) {
+  if (mode === "splitFloor") return ":split-1m-floor-v1";
+  if (mode === "split") return ":split-options-v1";
+  if (mode === "supplier") return ":supplier-code-v1";
   if (mode === "silverMinimum") return ":silver-minimum-v1";
   return mode === "wholesale4" ? ":wholesale4-price-v1" : mode === "held" ? ":held-price-v1" : "";
 }
@@ -109,7 +118,7 @@ export async function correctionStatus(id: unknown, cycle: unknown, recovery?: R
 export async function hasCorrectionReceipt(id: unknown, cycle: unknown, token: string) {
   if (!/^[0-9a-f]{64}$/.test(token)) return false;
   const db = await monthlyDb();
-  for (const recovery of [undefined, "held", "wholesale4", "silverMinimum"] as const) {
+  for (const recovery of [undefined, "held", "wholesale4", "silverMinimum", "supplier", "split","splitFloor"] as const) {
     const job = await lookup(db, purchaseRunDraftId(id), monthlyMonth(cycle), recovery);
     if (!job) continue;
     const progress = job.result_snapshot;
@@ -179,12 +188,65 @@ function silverTargets(parent: Job | null, draftId: string, month: string) {
       !parent.result_snapshot.outcomes.some(isSilverMinimumReceipt)) return [];
   return parent.input_snapshot.rows.filter(isSilverMinimumRow);
 }
+async function supplierPlan(parent: Job | null, basis: Awaited<ReturnType<typeof correctionBasis>>) {
+  if (!parent || parent.result_snapshot.index !== parent.input_snapshot.rows.length) throw Error("기존 송신 결과 확인 필요");
+  const rejected = parent.result_snapshot.outcomes.filter(o => rejectionKind(o) === "supplier");
+  const api = new ShoplingReadClient(shoplingReadConfigFromEnv(process.env));
+  const products = await api.readProductsByIds(rejected.map(o => o.key), {verifyProductList:true});
+  const changes: Record<string, SupplierChange> = {};
+  const held: {key:string; reason:string}[] = [];
+  for (const o of rejected) {
+    try {
+      const old = parent.input_snapshot.rows.find(r => exactDomeRow(r,o));
+      const fresh = basis.eligible.find(r => exactDomeRow(r,o));
+      if (!old || !fresh || correctionPolicyKey(old) !== correctionPolicyKey(fresh)) throw Error("입고 정책 또는 계정 변경");
+      const current = retainedProductCode(products.filter(p => String(p.goods_key) === o.key), o.key);
+      changes[o.id] = supplierChange(current, fresh.codes);
+    } catch (e) { held.push({key:o.key, reason:message(e)}); }
+  }
+  const proposed = Object.entries(changes);
+  const owners = await api.readProductsByPartnerCodes(proposed.map(([,v])=>v.after), {verifyProductList:true});
+  for (const [id,c] of proposed) {
+    const key = rejected.find(o => o.id === id)!.key;
+    if (proposed.some(([other,x]) => other !== id && x.after === c.after) ||
+        owners.some(p => p.ptn_goods_cd === c.after)) {
+      delete changes[id]; held.push({key,reason:"새 자사상품코드 중복"});
+    }
+  }
+  return {changes, held};
+}
+async function splitAnchorsFor(draftId:string, month:string, mode:RecoveryMode) {
+  const anchors=await prepareDomeSplits(draftId,month);
+  if(mode!=="splitFloor") return anchors;
+  const original=await lookup(await monthlyDb(),draftId,month,"split");
+  if(!original || original.result_snapshot.index!==original.input_snapshot.rows.length) throw Error("전용 코드의 첫 송신 결과 확인 필요");
+  return anchors.filter(a=>original.result_snapshot.outcomes.some(o=>o.id===a.row.link.id && o.account===a.row.link.account &&
+    original.input_snapshot.rows.some(r=>r.link.id===o.id && r.link.key===o.key && r.details.some(d=>(d.targetSurcharge??0)<0)) && negativeOptionRefusal(o)));
+}
 function inRecoveryLane(row: CorrectionRow, mode: RecoveryMode) {
   return mode === "held" || wholesaleFourTarget(row);
 }
 export async function sharedRecoveryPlan(id: unknown, cycle: unknown, recovery: RecoveryMode = "held") {
   const draftId = purchaseRunDraftId(id), month = monthlyMonth(cycle);
   const parent = await lookup(await monthlyDb(), draftId, month);
+  if (recovery === "split" || recovery === "splitFloor") {
+    const b = await correctionBasis(draftId, month);
+    const anchors = await splitAnchorsFor(draftId,month,recovery);
+    const ids:string[]=[], held:{key:string;reason:string}[]=[];
+    for(const a of anchors) {
+      const inspection=await inspectDomeSplit(a);
+      const fresh=b.eligible.find(r=>r.link.id===a.row.link.id);
+      if(inspection.state==="ready" && fresh && correctionPolicyKey(fresh)===correctionPolicyKey(a.row)) ids.push(a.row.link.id);
+      else held.push({key:a.row.link.key,reason:"정책 또는 도매꾹 전용 연결 확인 필요"});
+    }
+    if(held.length) return {draftId,month,revision:b.revision,ids:[],held};
+    return {draftId,month,revision:b.revision,ids,held};
+  }
+  if (recovery === "supplier") {
+    const basis = await correctionBasis(draftId, month);
+    const { changes, held } = await supplierPlan(parent, basis);
+    return {draftId, month, revision:basis.revision, ids:Object.keys(changes), held};
+  }
   if (recovery === "silverMinimum") {
     const basis = await correctionBasis(draftId, month);
     const fresh = basis.eligible.filter(isSilverMinimumRow);
@@ -272,7 +334,15 @@ async function liveDecision(
     readReceiptMarkets(config, [key]),
     readReceiptStorefront(row.link),
   ]);
-  if (basis.revision !== s.revision) {
+  const isolated = s.splitAnchors?.find(a=>a.row.link.id===row.link.id);
+  if (s.splitAnchors) {
+    const fresh=basis.eligible.find(r=>r.link.id===row.link.id);
+    if(!isolated || !fresh || correctionPolicyKey(isolated.row)!==correctionPolicyKey(fresh))
+      throw new CorrectionHold("분리 승인 시점의 입고 정책을 다시 확인하세요.");
+    const verified=await inspectDomeSplit(isolated);
+    if(verified.state!=="ready" || !verified.row || correctionPolicyKey(s.floorTape ? floorTapeOptions(verified.row) : verified.row)!==correctionPolicyKey(row) ||
+       links.length!==1 || links[0].id!==row.link.id) throw new CorrectionHold("도매꾹 전용 연결 또는 원본 보존 확인 필요");
+  } else if (basis.revision !== s.revision) {
     const fresh = basis.eligible.find((r) => r.link.id === row.link.id);
     if (!fresh || correctionPolicyKey(fresh) !== correctionPolicyKey(row))
       throw new CorrectionHold("입고 또는 가격 정책 변경 · 새 대조 필요");
@@ -281,9 +351,21 @@ async function liveDecision(
   const stored = inspectStoredProduct(row, products, links);
   let result: ReturnType<typeof correctionDecision>;
   try {
-    result = correctionDecision(row, stored, observation, market);
+    result = correctionDecision(row, stored, observation, market, !!isolated);
   } catch (error) {
     throw new CorrectionHold(message(error));
+  }
+  if (isolated) return result;
+  if (s.supplierChanges) {
+    const change = s.supplierChanges[row.link.id];
+    if (!change || !await sharedPolicyScope(row,links,readReceiptStorefront)) throw new CorrectionHold("도매꾹 송신 계정과 그룹 확인 필요");
+    if (result.edits.some(e=>e.kind === "option" || e.kind === "parent") && links.some(l=>l.id !== row.link.id))
+      throw new CorrectionHold("공유 옵션·판매상태 변경이 필요해 다른 마켓 보호");
+    const current = retainedProductCode(products,key);
+    const owners = await new ShoplingReadClient(config).readProductsByPartnerCodes([change.after], {verifyProductList:true});
+    try { checkSupplierOwners(key, change, current, owners); } catch(e) { throw new CorrectionHold(message(e)); }
+    if (current === change.before) result.edits.unshift({kind:"supplier", ...change});
+    return result;
   }
   const codeIssue = domeSupplierCodeIssue(row, products);
   if (codeIssue && (result.stages.length || result.edits.length)) throw new CorrectionHold(codeIssue);
@@ -313,7 +395,8 @@ async function liveDecision(
   }
   return result;
 }
-async function applyEdit(row: CorrectionRow, e: Edit) {
+async function applyEdit(row: CorrectionRow, e: Edit, isolated=false) {
+  if (e.kind === "supplier") return repairShoplingSupplierCode(row.link.key, e.before, e.after);
   if (e.kind === "parent")
     return ensureMonthlyShoplingSaleStatus(row.link.key, "B");
   if (e.kind === "option")
@@ -323,6 +406,7 @@ async function applyEdit(row: CorrectionRow, e: Edit) {
       e.code,
       { state: e.state, amount: e.saved },
       { amount: e.amount, status: e.status },
+      isolated ? row.target ?? undefined : undefined,
     );
   return writeMonthlyShoplingPrice(
     row.link.key,
@@ -359,7 +443,23 @@ export async function correctionAction(body: RequestBody) {
     if (rows.length !== ids.length)
       throw Error("미리보기 범위 밖의 상품이 포함됐습니다.");
     const parent = recovery ? await lookup(db, id, month) : null;
-    if (recovery === "silverMinimum") {
+    let splitAnchors: SplitAnchor[] | undefined;
+    let supplierChanges: Record<string, SupplierChange> | undefined;
+    if(recovery==="split" || recovery==="splitFloor") {
+      splitAnchors=await splitAnchorsFor(id,month,recovery);
+      if(!splitAnchors.length || splitAnchors.length!==rows.length) throw Error("전용 코드 전체 연결 확인 필요");
+      for(const [i,original] of rows.entries()){
+        const a=splitAnchors.find(x=>x.row.link.id===original.link.id);
+        if(!a || correctionPolicyKey(a.row)!==correctionPolicyKey(original)) throw Error("원본 정책 변경");
+        const check=await inspectDomeSplit(a);
+        if(check.state!=="ready" || !check.row) throw Error("도매꾹 전용 코드 연결 재조회 필요");
+        rows[i]=recovery==="splitFloor"?floorTapeOptions(check.row):check.row;
+      }
+    } else if (recovery === "supplier") {
+      const plan = await supplierPlan(parent,b);
+      if (ids.length !== Object.keys(plan.changes).length || ids.some(id => !Object.hasOwn(plan.changes,id))) throw Error("공급사상품코드 수정 대상이 변경되었습니다.");
+      supplierChanges = plan.changes;
+    } else if (recovery === "silverMinimum") {
       const old = silverTargets(parent,id,month);
       if (old.length !== 1 || rows.length !== 1 || !isSilverMinimumRow(rows[0]) ||
           correctionPolicyKey(rows[0]) !== correctionPolicyKey(old[0])) throw Error("기존 은세척천 최소금액 거절 영수증과 최신 정책이 필요합니다.");
@@ -371,7 +471,7 @@ export async function correctionAction(body: RequestBody) {
       if (rows.some(r => !allowed.some(old => correctionPolicyKey(old) === correctionPolicyKey(r))))
         throw Error("원래 작업에서 송신 전 보류한 정책가만 처리할 수 있습니다.");
     }
-    const scope: Scope = { draftId: id, month, revision: b.revision, rows, ...(parent ? { parentId: parent.id } : {}), ...(recovery === "silverMinimum" ? {silverMinimum:true} : {}) };
+    const scope: Scope = { draftId: id, month, revision: b.revision, rows, ...(recovery==="splitFloor"?{floorTape:true}:{}), ...(splitAnchors ? {splitAnchors} : {}), ...(supplierChanges ? {supplierChanges} : {}), ...(parent ? { parentId: parent.id } : {}), ...(recovery === "silverMinimum" ? {silverMinimum:true} : {}) };
     const ins = await db.from("commerce_operation_runs").upsert(
       {
         operation_type: operation,
@@ -477,7 +577,7 @@ export async function correctionAction(body: RequestBody) {
       until: Date.now() + 125000,
     });
     try {
-      await applyEdit(row, edit);
+      await applyEdit(row, edit, !!s.splitAnchors);
     } catch {
       return view(claimed);
     }

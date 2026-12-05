@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import * as domeRepair from "../src/lib/receiptDomeRepair.ts";
 import * as silver from "../src/lib/receiptSilverMinimum.ts";
 import * as observation from "../src/lib/monthlyPriceObservation.ts";
 import * as shared from "../src/lib/receiptSharedPolicy.ts";
@@ -226,7 +227,7 @@ test("Dome price and supplier contract prevents the three observed refusals befo
   assert.equal(shared.domePriceConstraint({...row,target:1720,details:[{targetSurcharge:1720}]},quote()),"");
 });
 
-function harness({ initiallyCorrect = false, ambiguous = false, parent = null, peers = [], activeRow = row, forbidMarket = false } = {}) {
+function harness({ initiallyCorrect = false, ambiguous = false, parent = null, peers = [], activeRow = row, forbidMarket = false, supplierCode = "", collision = false } = {}) {
   let j = null,
     writeCalls = 0,
     verifiedPrice = 9500,
@@ -245,7 +246,7 @@ function harness({ initiallyCorrect = false, ambiguous = false, parent = null, p
           return q;
         },
         async maybeSingle() {
-          return { data: structuredClone(source?.endsWith(":wholesale4-price-v1") ? null : parent && source && !source.endsWith(":held-price-v1") && !source.endsWith(":silver-minimum-v1") ? parent : j) };
+          return { data: structuredClone(source?.endsWith(":wholesale4-price-v1") ? null : parent && source && !source.endsWith(":supplier-code-v1") && !source.endsWith(":held-price-v1") && !source.endsWith(":silver-minimum-v1") ? parent : j) };
         },
         async upsert(x) {
           if (!j)
@@ -272,6 +273,8 @@ function harness({ initiallyCorrect = false, ambiguous = false, parent = null, p
   const modules = {
     "./receiptSharedPolicy": shared,
     "./receiptSilverMinimum": silver,
+    "./receiptDomeRepair": domeRepair,
+    "./receiptDomeSplitStore": {},
     "./monthlyPriceObservation": observation,
     "./monthlyPriceStore": { monthlyDb: async () => db },
     "./monthlyPriceCore": {
@@ -293,11 +296,15 @@ function harness({ initiallyCorrect = false, ambiguous = false, parent = null, p
       shoplingReadConfigFromEnv: () => ({}),
       ShoplingReadClient: class {
         async readProductsByIds() {
-          return [];
+          return supplierCode?[{goods_key:activeRow.link.key,ptn_goods_cd:supplierCode}]:[];
+        }
+        async readProductsByPartnerCodes(keys){
+          return collision?[{goods_key:"999999",ptn_goods_cd:keys[0]}]:keys.includes(supplierCode)?[{goods_key:activeRow.link.key,ptn_goods_cd:supplierCode}]:[];
         }
       },
     },
     "./monthlyPriceShopling": {
+      repairShoplingSupplierCode: async (key,before,after)=>{assert.equal(key,activeRow.link.key);assert.equal(before,supplierCode);supplierCode=after;writeCalls++;},
       writeMonthlyShoplingPrice: async (key, w) => {
         assert.equal(w.target.sellPrice, target);
         assert.equal(w.target.consumerPrice, target * 2);
@@ -461,4 +468,26 @@ test("expired login recovery only checks the dedicated login window before resum
   commands.length=0;
   assert.equal(await runner.waitForCorrectionLogin(()=>false),false);
   assert.deepEqual(commands,[]);
+});
+
+test("supplier decline repairs only an unclaimed supplier key, then sends once to the original account",async()=>{
+  const active={...row,codes:["BDE1-1"]};
+  const receipt={token:"original",rows:[{id:link.id,outcome:"failure",reason:"공급사상품코드 값이 잘못되었습니다"}]};
+  const p={...model.initialProgress(),stages:["price"],receipts:[receipt]};
+  const parent={id:"original",input_snapshot:{rows:[active]},result_snapshot:model.finishLink(active,p,"마켓 거절","원래 거절")};
+  for(const collision of [true,false]){
+    const h=harness({parent,activeRow:active,initiallyCorrect:true,supplierCode:"BDE1-1(36)",collision});
+    const plan=await h.api.sharedRecoveryPlan("draft","2026-11","supplier");
+    assert.equal(plan.ids.length,collision?0:1);
+    if(collision){await assert.rejects(()=>h.call("start",{mode:"supplier"}));assert.equal(h.count(),0);continue;}
+    await h.call("start",{mode:"supplier"});
+    await h.call("inspect",{mode:"supplier"});
+    assert.equal(h.count(),1);
+    const ready=await h.call("inspect",{mode:"supplier"});
+    assert.equal(ready.phase,"send");assert.equal(ready.batch.stage,"price");assert.equal(ready.batch.rows[0].id,link.id);
+    const owner="11111111-1111-4111-8111-111111111112",token=ready.batch.token;
+    await h.call("permit",{mode:"supplier",owner,token});
+    await h.call("receipt",{mode:"supplier",owner,token,receipt:{token,popup:10,frame:0,rows:[{id:link.id,outcome:"success"}]}});
+    const final=await h.call("market",{mode:"supplier"});assert.equal(final.done,true);assert.equal(h.count(),1);
+  }
 });

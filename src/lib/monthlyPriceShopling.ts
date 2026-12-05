@@ -9,6 +9,18 @@ const MALL_WRITE_URL = "https://api.shopling.co.kr/prod/prod_each_mall_modify_ap
 const headers = { accept: "application/xml, text/xml", "content-type": "application/xml; charset=utf-8" };
 function config() { return shoplingReadConfigFromEnv(process.env); }
 function cdata(value: string) { return `<![CDATA[${value.replaceAll("]]>", "]]]]><![CDATA[>")}]]>`; }
+export async function repairShoplingSupplierCode(key: string, before: string, after: string) {
+  if (!/^\d{5,9}$/.test(key) || !/^[A-Z]{3}\d+-\d+\(\d+\)$/.test(before) ||
+      after !== before.replace("(", "_").slice(0, -1)) throw Error("자사상품코드 수정 범위 확인 필요");
+  const cfg = config();
+  const current = await readMonthlyLiveProduct(key);
+  if (!current.length || current.some(p => String(p.goods_key) !== key || p.ptn_goods_cd !== before))
+    throw Error("자사상품코드 변경 전 원장 불일치");
+  const xml = `<?xml version="1.0" encoding="UTF-8"?><reqst><apiProdMdy><login_id>${cdata(cfg.loginId)}</login_id><company_id>${cdata(cfg.companyId)}</company_id><api_auth_key>${cdata(cfg.authKey)}</api_auth_key><goodsInfo><goods_key>${key}</goods_key><ptn_goods_cd>${cdata(after)}</ptn_goods_cd></goodsInfo></apiProdMdy></reqst>`;
+  const response = await postShoplingXml(PRODUCT_WRITE_URL, xml, { headers, timeoutMs: 15000 });
+  if (!response.ok) throw Error("자사상품코드 저장 결과 재조회 필요");
+  assertMonthlyWriteAcknowledgement(await response.text(), key);
+}
 export async function readMonthlyLiveProduct(goodsKey: string) {
   if (!/^\d{5,9}$/.test(goodsKey)) throw new Error("MONTHLY_PRICE_GOODSKEY_INVALID");
   const cfg = config();

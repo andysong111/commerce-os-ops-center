@@ -46,6 +46,7 @@ export function correctionPolicyKey(r: CorrectionRow) {
 export type Stage = (typeof stages)[number];
 export type Edit =
   | { kind: "parent" }
+  | { kind: "supplier"; before: string; after: string }
   | {
       kind: "option";
       id: string;
@@ -133,6 +134,7 @@ export function correctionDecision(
   stored: PreviewItem["stored"],
   evidence: unknown,
   market: StorefrontObservation,
+  isolatedDome = false,
 ) {
   const edits: Edit[] = [];
   if (
@@ -152,7 +154,7 @@ export function correctionDecision(
         d.units !== row.pack ||
         !d.offer ||
         (row.options !== "해당 없음" &&
-          (d.targetSurcharge === null || d.targetSurcharge < 0)) ||
+          (d.targetSurcharge === null || (d.targetSurcharge < 0 && !(isolatedDome && row.link.mall === "SMALL_00069" && d.targetSurcharge > -row.target!)))) ||
         row.target! + (row.options === "해당 없음" ? 0 : d.targetSurcharge!) !==
           d.offer,
     )
