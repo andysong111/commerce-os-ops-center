@@ -4,7 +4,7 @@ import type { CorrectionRow } from "./receiptUniverseCorrections";
 
 export const sharedPolicyHold = "저장가를 공유하는 다른 마켓 계정의 정책가 확인 필요";
 
-export type RecoveryMode = "held" | "wholesale4" | "silverMinimum";
+export type RecoveryMode = "held" | "wholesale4" | "silverMinimum" | "supplier" | "split" | "splitFloor";
 export function wholesaleFourTarget(row: CorrectionRow) {
   return row.group === "도매4" && row.link.mall === "SMALL_00069" && row.link.account === "andy80101";
 }
