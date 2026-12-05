@@ -13,16 +13,11 @@ import {
 
 // Page by goods so accounts sharing a popup always use the same price observation.
 const goodsPerPage = 4;
-export async function readCorrectionPreview(
-  id: unknown,
-  month: unknown,
-  page: number,
-  previousRevision: string | null,
-) {
+export async function correctionBasis(id: unknown, month: unknown) {
   const scope = await readReceiptCorrectionScope(id, month);
   const { eligible, pending } = previewTargets(scope.rows);
   const revision = monthlyHash([
-    "receipt-preview-v1",
+    "receipt-preview-v2",
     id,
     month,
     scope.checkedAt,
@@ -33,6 +28,18 @@ export async function readCorrectionPreview(
       ),
     })),
   ]);
+  return { eligible, pending, revision, checkedAt: scope.checkedAt };
+}
+export async function readCorrectionPreview(
+  id: unknown,
+  month: unknown,
+  page: number,
+  previousRevision: string | null,
+) {
+  const { eligible, pending, revision, checkedAt } = await correctionBasis(
+    id,
+    month,
+  );
   if ((page > 0 || previousRevision !== null) && previousRevision !== revision)
     throw Error(
       "입고 대조 또는 가격 정책이 바뀌었습니다. 미리보기를 다시 시작하세요.",
@@ -79,7 +86,7 @@ export async function readCorrectionPreview(
   }
   return {
     revision,
-    checkedAt: scope.checkedAt,
+    checkedAt,
     total: eligible.length,
     pending,
     page,

@@ -8,6 +8,10 @@ import {
 import type { readCorrectionPreview } from "@/lib/receiptCorrectionPreviewStore";
 import { monthlyPriceBridge } from "@/lib/monthlyPriceBridge";
 import { acquireShoplingTurn, type ShoplingTurn } from "@/lib/shoplingCardTurn";
+import {
+  ReceiptCorrectionExecutionPanel,
+  type PreviewProof,
+} from "./ReceiptCorrectionExecutionPanel";
 
 type Page = Awaited<ReturnType<typeof readCorrectionPreview>>;
 const won = (n: number | null) =>
@@ -29,6 +33,8 @@ export function ReceiptPreviewPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const active = useRef<AbortController | null>(null);
+  const lastProof = useRef<PreviewProof | undefined>(undefined);
+  const [executing, setExecuting] = useState(false);
   useEffect(
     () => () => {
       active.current?.abort();
@@ -39,6 +45,8 @@ export function ReceiptPreviewPanel({
 
   async function start() {
     if (active.current) return;
+    lastProof.current = undefined;
+    const ids: string[] = [];
     const controller = new AbortController();
     active.current = controller;
     const running = () =>
@@ -112,6 +120,9 @@ export function ReceiptPreviewPanel({
             compareSavedPrices(r, observation, r.stored.reason || issue),
           );
           setRows((prev) => [...prev, ...checked]);
+          ids.push(
+            ...checked.filter((r) => !r.issues.length).map((r) => r.link.id),
+          );
           count += checked.length;
         }
         if (turn) {
@@ -122,7 +133,8 @@ export function ReceiptPreviewPanel({
           if (count !== data.total)
             throw Error("연동 건수가 일치하지 않아 다시 조회해야 합니다.");
           setNotice("조회 종료");
-          break;
+          lastProof.current = { revision, ids, draftId, month };
+          return lastProof.current;
         }
       }
     } catch (e) {
@@ -149,7 +161,7 @@ export function ReceiptPreviewPanel({
     >
       <button
         type="button"
-        disabled={busy}
+        disabled={busy || executing}
         className="rounded bg-cyan-200 px-2 py-1 text-xs text-slate-950 disabled:opacity-60"
         onClick={() => void start()}
       >
@@ -183,6 +195,19 @@ export function ReceiptPreviewPanel({
           {error}
         </p>
       )}
+      <ReceiptCorrectionExecutionPanel
+        key={draftId + ":" + month}
+        draftId={draftId}
+        month={month}
+        previewBusy={busy}
+        activity={setExecuting}
+        getProof={async () => {
+          const previous = lastProof.current;
+          return previous?.draftId === draftId && previous.month === month
+            ? previous
+            : start();
+        }}
+      />
       {summary && (
         <p>
           마켓 구매가는 위 대조표의 조회 시점 기준입니다. 원장이 일치해도 마켓

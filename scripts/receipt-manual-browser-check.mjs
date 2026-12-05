@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import path from "node:path";
 import { planMarketRows, serialCursor } from "../src/lib/receiptSerialFlow.ts";
 import { manualProgress } from "../src/lib/receiptManualFlow.ts";
+import { MONTHLY_PRICE_EXTENSION_VERSION } from "../src/lib/monthlyPriceContract.ts";
 
 const tools = createRequire(path.resolve(process.env.MONTHLY_PRICE_BROWSER_TOOLS || "/tmp/monthly-price-browser","package.json"));
 const {build} = tools("esbuild");
@@ -87,16 +88,19 @@ try{
   const item={link:priceLink,name:"검증 상품",market:"도매꾹",target:1200,base:900,direction:"인상 필요",group:"도매1",stored:{parent:"판매중",reason:"",options:[]}};
   const commands=[];
   await page.exposeFunction("notePreviewCommand",cmd=>commands.push(cmd));
-  await page.evaluate(()=>{
+  const previewBridge=(version)=>{
     window.addEventListener("message",e=>{
       const m=e.data;
       if(m?.channel!=="commerce-os-monthly-price-v1" || m.direction!=="request")return;
       window.notePreviewCommand(m.command);
       const observation=m.command==="READ"?{goodsKey:"112839",observedAt:Date.now(),pageUrl:"https://kt.shopling.co.kr/prod/prodShopInfo.phtml?mode=price_chg&prod_id=112839",
         rows:[{mallKey:"SMALL_00069",source:"header",sellPrice:1200,consumerPrice:2400,purchasePrice:600}]}:undefined;
-      window.postMessage({...m,direction:"response",response:{ok:true,observation}},location.origin);
+      const report=m.command==="SERIAL_POLL"?{state:"DONE",receipt:{token:m.payload.token,popup:21,frame:0,rows:[{id:"3251441",outcome:"success"}]}}:undefined;
+      window.postMessage({...m,direction:"response",response:{ok:true,version,observation,report}},location.origin);
     });
-  });
+  };
+  await page.addInitScript(previewBridge,MONTHLY_PRICE_EXTENSION_VERSION);
+  await page.evaluate(previewBridge,MONTHLY_PRICE_EXTENSION_VERSION);
   await page.route("**/api/shopling-card-queue",r=>{
     assert.ok(["take","leave"].includes(r.request().postDataJSON().action));
     return r.fulfill({json:{state:"active"}});
@@ -113,6 +117,38 @@ try{
   await preview.getByText("확인 필요 1건").waitFor();
   assert.deepEqual(commands,["PING","READ"]);assert.equal(calls,auditCalls);assert.equal(events.length,before);
   console.log("PASS · saved-price preview reads one popup per goods, holds changed links and never submits");
+  let correction=null;
+  let markPermit;
+  const permitPersisted=new Promise(resolve=>{markPermit=resolve;});
+  const actualActions=[];
+  const exId="11111111-1111-4111-8111-111111111112",token="c".repeat(64);
+  await page.route("**/api/shopling-card-queue",r=>r.fulfill({json:{state:"active"}}));
+  await page.route("**/api/china-order-manager/receipt-universe/execute**",r=>{
+    if(r.request().method()==="POST"){
+      const b=r.request().postDataJSON();actualActions.push(b.action);assert.ok(b.ticket.id && b.ticket.secret);
+      if(b.action==="start"){
+        assert.deepEqual(b.ids,["3251441","3251442"]);
+        correction={id:exId,index:0,total:2,version:0,phase:"inspect",done:false,key:priceLink.key,market:"도매꾹",outcomes:[]};
+      }else{
+        assert.equal(b.version,correction.version);
+        correction.version++;
+        if(b.action==="inspect"){assert.ok(b.observation);correction.phase=correction.index?"market":"send";correction.batch={token,stage:"price"};}
+        if(b.action==="permit"){assert.equal(b.token,token);assert.ok(b.observation);correction.owner=b.owner;markPermit();return r.abort("failed");}
+        if(b.action==="receipt"){assert.equal(b.owner,correction.owner);assert.equal(b.receipt.popup,21);correction.phase="market";}
+        if(b.action==="market"){const i=correction.index++;correction.outcomes.push({id:String(3251441+i),key:priceLink.key,market:"도매꾹",account:"seller",result:"반영 확인",reason:"실판매가 일치",receipts:i?[]:[{token}]});correction.phase="inspect";correction.done=correction.index===2;}
+      }
+    }
+    return r.fulfill({json:{job:correction}});
+  });
+  const execution=page.getByRole("region",{name:"확정 정책가 실제 송신"});
+  await execution.getByRole("button",{name:"확정 정책가 원장 수정·실제 송신"}).click();
+  await Promise.race([permitPersisted,new Promise((_,reject)=>{const t=setTimeout(()=>reject(Error("실제 송신 버튼의 원래 허가 기록 누락")),30000);t.unref();})]);
+  await page.reload();
+  await execution.getByText(/처리 2\/2개 연동 · 반영 확인 2/).waitFor();
+  assert.deepEqual(actualActions,["start","inspect","permit","receipt","market","inspect","market"]);
+  assert.equal(commands.filter(c=>c==="SERIAL_POLL").length,1);
+  assert.equal(commands.filter(c=>c==="SERIAL_INIT").length,1);
+  console.log("PASS · one explicit click includes stored matches; refresh after lost permit response resumes the original popup and verifies market without duplicate submission");
   assert.equal(await page.getByRole("textbox").last().inputValue(),"10001,10002");
   await page.getByRole("button",{name:"상품 판매중 송신 접수 기록",exact:true}).click();
   await page.getByRole("button",{name:"입고 옵션 송신 접수 기록"}).waitFor();
