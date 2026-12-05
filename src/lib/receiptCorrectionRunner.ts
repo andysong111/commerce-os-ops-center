@@ -69,7 +69,7 @@ export async function runCorrection(
   if (!checking && job?.done) return;
   if (!checking) {
     const bridge = await monthlyPriceBridge("PING", {}, 5000);
-    if (bridge.version !== MONTHLY_PRICE_EXTENSION_VERSION && !(ctx.mode !== "silverMinimum" && bridge.version === "0.5.30"))
+    if (bridge.version !== MONTHLY_PRICE_EXTENSION_VERSION && bridge.version !== "0.5.31" && !(ctx.mode !== "silverMinimum" && bridge.version === "0.5.30"))
       throw Error("A21 확장 버전을 확인하고 OPS를 새로고침하세요.");
   }
   const proof = !job && !checking ? await io.proof() : undefined;

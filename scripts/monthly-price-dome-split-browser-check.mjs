@@ -198,7 +198,9 @@ try {
     define:{"process.env.NODE_ENV":'"production"'},
   });
   const blank=await browser.newPage();
-  await blank.route("**/*",r=>r.abort());
+  const opsUrl="https://commerce-os-ops-center.vercel.app/china-order-manager";
+  await blank.route("**/*",r=>r.request().url()===opsUrl?r.fulfill({contentType:"text/html",body:"<html><body></body></html>"}):r.abort());
+  await blank.goto(opsUrl);
   await blank.evaluate(()=>{
     document.body.innerHTML='<div id="qa-controls"></div>';
     window.sent=0;
@@ -215,11 +217,30 @@ try {
     };
   });
   await blank.addScriptTag({content:controls.outputFiles[0].text});
+  await blank.getByText("상품별 수정값과 결과 (1건)").click();
+  await blank.getByRole("button",{name:"자사상품코드 자동 수정 (1건 · 송신 없음)"}).waitFor();
   const editLink=blank.getByRole("link",{name:"117412 상품수정 열기"});
   assert.ok((await editLink.getAttribute("href")).endsWith("prod_id=117412"));
   await blank.getByRole("button",{name:"수정값만 확인 (송신 없음)"}).click();
   await blank.getByText("원장 확인 필요 117412 (원장 불일치)").waitFor();
   await blank.getByRole("button",{name:"수정한 공급사코드 확인·미송신 건 이어가기"}).waitFor();
+  assert.equal(await blank.evaluate(()=>window.sent),0);
+  await blank.evaluate(()=>{
+    const prior=window.fetch;
+    window.localCommands=[];
+    window.fetch=async(input,opts)=>String(input)==="/api/shopling-card-queue" ?
+      Response.json({state:"active"}) : prior(input,opts);
+    window.addEventListener("message",e=>{
+      const m=e.data;
+      if(m?.direction!=="request" || m.channel!=="commerce-os-monthly-price-v1")return;
+      window.localCommands.push(m.command);
+      const report=m.command==="PING"?{supplierEditor:true}:m.command==="SUPPLIER_EDIT" && m.payload.linkId==="3359348" && m.payload.expectedKey==="117412" ? {state:"confirmed",key:"117412"}:{};
+      window.postMessage({channel:m.channel,direction:"response",requestId:m.requestId,response:{ok:true,report}},location.origin);
+    });
+  });
+  await blank.getByRole("button",{name:"자사상품코드 자동 수정 (1건 · 송신 없음)"}).click();
+  await blank.getByText("원장 확인 1/1건 · 확인 필요 0건").waitFor();
+  assert.deepEqual(await blank.evaluate(()=>window.localCommands),["PING","SUPPLIER_EDIT"]);
   assert.equal(await blank.evaluate(()=>window.sent),0);
   console.log("Future-cycle held supplier recovery rendered; readback check caused zero writes.");
   console.log(

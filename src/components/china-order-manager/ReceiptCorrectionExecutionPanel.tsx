@@ -10,6 +10,7 @@ import {
 import type { CorrectionView } from "@/lib/receiptCorrectionExecutionStore";
 import { correctionReceiptRecorded, ReceiptResultReview } from "@/lib/shoplingCardTurn";
 import { ReceiptDomeSplitPanel } from "./ReceiptDomeSplitPanel";
+import { ReceiptSupplierEditor } from "./ReceiptSupplierEditor";
 import { negativeOptionRefusal, domeRecoveryKind } from "@/lib/receiptDomeRepair";
 import { isSilverMinimumReceipt } from "@/lib/receiptSilverMinimum";
 import { sharedPolicyHold, type RecoveryMode } from "@/lib/receiptSharedPolicy";
@@ -34,6 +35,7 @@ export function ReceiptCorrectionExecutionPanel({
   const [job, setJob] = useState<CorrectionView | null>(null);
   const [busy, setBusy] = useState(false),
     [notice, setNotice] = useState("");
+  const [editorBusy, setEditorBusy] = useState(false);
   const [heldToken, setHeldToken] = useState("");
   const running = useRef<AbortController | null>(null);
   const marker = "receipt-correction-run:" + draftId + ":" + month + (recovery ? ":" + recovery : "");
@@ -193,7 +195,7 @@ export function ReceiptCorrectionExecutionPanel({
               ? "저장된 단계부터 이어가기"
               : recovery === "supplierReadback" ? "수정한 공급사코드 확인·미송신 건 이어가기" : recovery === "splitFloor" ? "거절된 줄자 1m 추가금 0원으로 보정·송신" : recovery === "split" ? "도매꾹 전용 상품 옵션·가격 송신" : recovery === "supplier" ? "도매꾹 공급사상품코드 수정·송신" : recovery === "silverMinimum" ? "은세척천 63개 임시 적용·가격 송신" : recovery === "wholesale4" ? "도매4 확정 가격 수정·송신" : recovery ? "보류 계정 대조 후 확정 가격 수정·송신" : "확정 정책가 원장 수정·실제 송신"}
       </button>
-      {recovery === "silverMinimum" && <a className="text-cyan-200 underline" href="/api/shopling-a21-price-option-resend/download">A21 확장 0.5.31 받기</a>}
+      {recovery === "silverMinimum" && <a className="text-cyan-200 underline" href="/api/shopling-a21-price-option-resend/download">A21 확장 0.5.32 받기</a>}
       {recovery === "supplierReadback" && !job && (
         <button type="button" className="underline" disabled={busy || previewBusy}
           onClick={async () => {
@@ -278,13 +280,9 @@ export function ReceiptCorrectionExecutionPanel({
             )}
           {recovery === "supplier" && job.done && !!job.supplierReview?.length && (
             <div className="space-y-2 border-t border-slate-600 pt-2">
-              <p>저장 후 코드가 일치하지 않은 {job.supplierReview.length}건입니다. 샵플링 기본정보에서 자사상품코드를 표시된 값으로 바꾸고 중복확인 후 저장하세요.</p>
-              {job.supplierReview.map(item => <p key={item.id}>
-                <a className="underline" target="_blank" rel="noreferrer"
-                  href={"https://kt.shopling.co.kr/prod/prodInfo.phtml?mode=modify&opt_mode=modify&popup=Y&prod_id="+item.key}>
-                  {item.key} 상품수정 열기</a> · {item.before} → <b className="select-all">{item.after}</b>
-              </p>)}
-              <ReceiptCorrectionExecutionPanel draftId={draftId} month={month} previewBusy={busy || previewBusy}
+              <ReceiptSupplierEditor draftId={draftId} month={month} jobId={job.id} items={job.supplierReview}
+                disabled={busy || previewBusy} activity={value => {setEditorBusy(value); activity(value);}} />
+              <ReceiptCorrectionExecutionPanel draftId={draftId} month={month} previewBusy={editorBusy || busy || previewBusy}
                 activity={activity} getProof={getProof} recovery="supplierReadback" />
             </div>
           )}
