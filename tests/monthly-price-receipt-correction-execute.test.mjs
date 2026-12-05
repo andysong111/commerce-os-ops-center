@@ -246,7 +246,7 @@ function harness({ initiallyCorrect = false, ambiguous = false, parent = null, p
           return q;
         },
         async maybeSingle() {
-          return { data: structuredClone(source?.endsWith(":wholesale4-price-v1") ? null : parent && source && !source.endsWith(":supplier-code-v1") && !source.endsWith(":held-price-v1") && !source.endsWith(":silver-minimum-v1") ? parent : j) };
+          return { data: structuredClone(source?.endsWith(":supplier-code-v1") && parent?.input_snapshot.supplierChanges ? parent : source?.endsWith(":wholesale4-price-v1") ? null : parent && source && !source.endsWith(":supplier-readback-v1") && !source.endsWith(":supplier-code-v1") && !source.endsWith(":held-price-v1") && !source.endsWith(":silver-minimum-v1") ? parent : j) };
         },
         async upsert(x) {
           if (!j)
@@ -490,4 +490,54 @@ test("supplier decline repairs only an unclaimed supplier key, then sends once t
     await h.call("receipt",{mode:"supplier",owner,token,receipt:{token,popup:10,frame:0,rows:[{id:link.id,outcome:"success"}]}});
     const final=await h.call("market",{mode:"supplier"});assert.equal(final.done,true);assert.equal(h.count(),1);
   }
+});
+
+test("a new cycle can repair a supplier-code hold before any writes or marketplace receipt", async () => {
+  const active = {...row, codes:["BDE1-1"]};
+  const options = {activeRow:active, supplierCode:"BDE1-1(36)", initiallyCorrect:true};
+  const first = harness(options);
+  const cycle = {month:"2027-01"};
+  await first.call("start",cycle);
+  const stopped = await first.call("inspect",cycle);
+  const held = stopped.outcomes[0];
+  assert.equal(domeRepair.domeRecoveryKind(held),"supplier");
+  assert.equal(held.receipts.length,0);
+  assert.equal(first.count(),0);
+  const h = harness({...options, parent:first.dbJob()});
+  const recovery = {...cycle, mode:"supplier"};
+  const plan = await h.api.sharedRecoveryPlan("draft",cycle.month,"supplier");
+  assert.deepEqual(Array.from(plan.ids),[link.id]);
+  assert.equal(h.count(),0);
+  await h.call("start",recovery);
+  await h.call("inspect",recovery);
+  assert.equal(h.count(),1);
+  const next = await h.call("inspect",recovery);
+  assert.equal(next.batch.stage,"price");
+  assert.equal(next.batch.rows[0].id,link.id);
+  for (const prior of [
+    {...held,beforeWrites:undefined}, {...held,marketChecked:true}, {...held,reason:"연동 변경"},
+    {...held,market:"옥션"}, {...held,account:"sns@276588"}, {...held,receipts:[{rows:[]}]},
+    model.finishLink(active,{...model.initialProgress(),phase:"writing",attempts:["price"]},"확인 필요",held.reason).outcomes[0],
+  ]) assert.equal(domeRepair.domeRecoveryKind(prior),undefined);
+});
+
+test("November supplier readback mismatch can resume after native edit; no repeat supplier write or send on ambiguous results", async () => {
+  const active = {...row, codes:["BDE1-1"]};
+  const prior = {...model.initialProgress(), phase:"writing", attempts:["supplier"], stages:["price"]};
+  const reason = "저장 시도 후 원장 재조회 불일치 · supplier";
+  const parent = {id:"supplier-job",input_snapshot:{rows:[active],supplierChanges:{[link.id]:{before:"BDE1-1(36)",after:"BDE1-1_36"}}},
+    result_snapshot:model.finishLink(active,prior,"확인 필요",reason)};
+  for(const [code,collision,ready] of [["BDE1-1(36)",false,false],["BDE1-1_36",true,false],["BDE1-1_36",false,true]]) {
+    const h=harness({activeRow:active,parent,initiallyCorrect:true,supplierCode:code,collision});
+    const ctx={mode:"supplierReadback"};
+    const plan=await h.api.sharedRecoveryPlan("draft","2026-11",ctx.mode);
+    assert.equal(plan.ids.length,ready ? 1 : 0);
+    if(!ready) await assert.rejects(()=>h.call("start",ctx));
+    else {
+      await h.call("start",ctx); const next=await h.call("inspect",ctx);
+      assert.equal(next.phase,"send");assert.equal(next.batch.stage,"price");
+    }
+    assert.equal(h.count(),0);
+  }
+  assert.equal(domeRepair.supplierReadbackHold({...parent.result_snapshot.outcomes[0],receipts:[{}]}),false);
 });

@@ -89,6 +89,14 @@ test("compares exact stored mall and consumer price independently of actual mark
     ["소비자가"],
   );
 });
+
+test("a policy-matched price still previews confirmed parent and option changes on future receipts", () => {
+  const normal = {link, price:"일치", target:11130, parent:"일치", options:"일치"};
+  const parent = {...normal, parent:"전환 필요"}, option = {...normal,options:"수정 필요"};
+  const both = {...parent, options:"수정 필요"};
+  assert.deepEqual(previewTargets([normal,parent,option,both,{...option,price:"현재가 유지"},
+    {...parent,price:"제외"},{...normal,options:"확인 필요"}]).eligible,[parent,option,both]);
+});
 test("account, product group and exact option membership must still agree with the saved audit", () => {
   for (const [variants, links] of [
     [goods, [{ ...link, account: "other" }]],

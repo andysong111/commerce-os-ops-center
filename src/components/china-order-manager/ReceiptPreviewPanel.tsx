@@ -180,8 +180,8 @@ export function ReceiptPreviewPanel({
         </button>
       )}
       <p>
-        정책 기본가가 확정된 인상·인하 건의 쇼핑몰별 저장 가격, 판매상태와
-        옵션을 조회합니다.
+        정책 기본가가 확정된 가격·판매상태·옵션 변경 건의 쇼핑몰별 저장 가격과
+        판매상태·옵션을 조회합니다.
       </p>
       {notice && (
         <p role="status">

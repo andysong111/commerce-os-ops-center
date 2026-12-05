@@ -115,6 +115,11 @@ class SupabaseRestQuery implements PromiseLike<AdminResult> {
     return this;
   }
 
+  contains(column: string, object: Record<string, unknown>) {
+    this.params.append(column, `cs.${JSON.stringify(object)}`);
+    return this;
+  }
+
   gt(column: string, value: unknown) {
     this.params.append(column, `gt.${String(value)}`);
     return this;
