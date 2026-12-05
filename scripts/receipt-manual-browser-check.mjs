@@ -82,6 +82,37 @@ try{
   await correctionRegion.getByRole("button",{name:/저장된 대조로/}).waitFor();
   assert.equal(lookups.at(-1),"112838");assert.equal(calls,auditCalls);assert.equal(events.length,before);
   console.log("PASS · saved November correction sheet filters without starting an audit or transmission");
+  const preview=page.getByRole("region",{name:"샵플링 송신 전 미리보기"});
+  const priceLink={id:"3251441",key:"112839",mall:"SMALL_00069",account:"seller",code:"44068149"};
+  const item={link:priceLink,name:"검증 상품",market:"도매꾹",target:1200,base:900,direction:"인상 필요",group:"도매1",stored:{parent:"판매중",reason:"",options:[]}};
+  const commands=[];
+  await page.exposeFunction("notePreviewCommand",cmd=>commands.push(cmd));
+  await page.evaluate(()=>{
+    window.addEventListener("message",e=>{
+      const m=e.data;
+      if(m?.channel!=="commerce-os-monthly-price-v1" || m.direction!=="request")return;
+      window.notePreviewCommand(m.command);
+      const observation=m.command==="READ"?{goodsKey:"112839",observedAt:Date.now(),pageUrl:"https://kt.shopling.co.kr/prod/prodShopInfo.phtml?mode=price_chg&prod_id=112839",
+        rows:[{mallKey:"SMALL_00069",source:"header",sellPrice:1200,consumerPrice:2400,purchasePrice:600}]}:undefined;
+      window.postMessage({...m,direction:"response",response:{ok:true,observation}},location.origin);
+    });
+  });
+  await page.route("**/api/shopling-card-queue",r=>{
+    assert.ok(["take","leave"].includes(r.request().postDataJSON().action));
+    return r.fulfill({json:{state:"active"}});
+  });
+  await page.route("**/api/china-order-manager/receipt-universe/preview?**",r=>{
+    assert.equal(r.request().method(),"GET");
+    return r.fulfill({json:{revision:"a".repeat(64),pending:1,total:3,page:0,pages:1,rows:[item,{...item,link:{...priceLink,id:"3251442",account:"another"}},
+      {...item,link:{...priceLink,id:"3251443",key:"112840"},stored:{reason:"마켓 상품번호·계정 연동 변경",parent:"미확인",options:[]}}]}});
+  });
+  await preview.getByRole("button",{name:"송신 전 미리보기 (송신 없음)"}).click();
+  await preview.getByText(/조회 종료 · 3\/3/).waitFor();
+  await preview.getByText("원장 일치 2건").click();
+  await preview.getByText(/샵플링 저장가 1,200원/).first().waitFor();
+  await preview.getByText("확인 필요 1건").waitFor();
+  assert.deepEqual(commands,["PING","READ"]);assert.equal(calls,auditCalls);assert.equal(events.length,before);
+  console.log("PASS · saved-price preview reads one popup per goods, holds changed links and never submits");
   assert.equal(await page.getByRole("textbox").last().inputValue(),"10001,10002");
   await page.getByRole("button",{name:"상품 판매중 송신 접수 기록",exact:true}).click();
   await page.getByRole("button",{name:"입고 옵션 송신 접수 기록"}).waitFor();

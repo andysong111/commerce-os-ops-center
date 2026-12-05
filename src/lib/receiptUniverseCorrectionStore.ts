@@ -34,12 +34,9 @@ const append = (map: Map<string, CatalogHit[]>, h: CatalogHit) => {
   if (list) list.push(h);
   else map.set(h.goodsKey, [h]);
 };
-export async function readReceiptCorrections(
+export async function readReceiptCorrectionScope(
   id: unknown,
   cycle: unknown,
-  filter: CorrectionFilter,
-  search: string,
-  page: number,
 ) {
   const draftId = purchaseRunDraftId(id),
     month = monthlyMonth(cycle);
@@ -168,6 +165,14 @@ export async function readReceiptCorrections(
         .map((h) => h.barcode),
     ),
   );
+  const unlinkedCodes = targets.filter((t) => !provenCodes.has(t.barcode)).map((t) => t.barcode);
+  return { rows, checkedAt: audit.finished_at, unlinkedCodes };
+}
+
+export async function readReceiptCorrections(
+  id: unknown, cycle: unknown, filter: CorrectionFilter, search: string, page: number,
+) {
+  const { rows, checkedAt, unlinkedCodes } = await readReceiptCorrectionScope(id, cycle);
   const counts = Object.fromEntries(
     correctionFilters.map((f) => [
       f,
@@ -208,11 +213,9 @@ export async function readReceiptCorrections(
   );
   const size = 30;
   return {
-    checkedAt: audit.finished_at,
+    checkedAt,
     counts,
-    unlinkedCodes: targets
-      .filter((t) => !provenCodes.has(t.barcode))
-      .map((t) => t.barcode),
+    unlinkedCodes,
     total: filtered.length,
     page,
     size,

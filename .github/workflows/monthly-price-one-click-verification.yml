@@ -16,6 +16,7 @@ on:
       - 'src/lib/receiptManual*'
       - 'src/lib/receiptSerial*'
       - 'src/lib/receiptUniverse*'
+      - 'src/lib/receiptCorrectionPreview*'
       - 'src/lib/receiptMarketObservation.ts'
       - 'src/components/china-order-manager/ReceiptUniversePanel.tsx'
       - 'src/app/api/china-order-manager/receipt-universe/**'
