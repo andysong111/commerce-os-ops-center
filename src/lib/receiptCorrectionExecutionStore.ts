@@ -1,3 +1,4 @@
+import { domePriceConstraint, domeSupplierCodeIssue, sharedPolicyHold, sharedPolicyScope } from "./receiptSharedPolicy";
 import { monthlyDb } from "./monthlyPriceStore";
 import { monthlyMonth, purchaseRunDraftId } from "./monthlyPriceCore";
 import { correctionBasis } from "./receiptCorrectionPreviewStore";
@@ -34,6 +35,7 @@ type Scope = {
   draftId: string;
   month: string;
   revision: string;
+  parentId?: string;
   rows: CorrectionRow[];
 };
 type Job = { id: string; input_snapshot: Scope; result_snapshot: Progress };
@@ -79,30 +81,34 @@ function view(j: Job) {
   };
 }
 export type CorrectionView = ReturnType<typeof view>;
-async function lookup(db: Db, draftId: string, month: string) {
+async function lookup(db: Db, draftId: string, month: string, recovery = false) {
   const q = await db
     .from("commerce_operation_runs")
     .select(fields)
     .eq("operation_type", operation)
-    .eq("source_event_id", sourceId(draftId, month))
+    .eq("source_event_id", sourceId(draftId, month) + (recovery ? ":held-price-v1" : ""))
     .maybeSingle();
   if (q.error) throw Error("원장 수정 실행 기록 조회 실패");
   return q.data as Job | null;
 }
-export async function correctionStatus(id: unknown, cycle: unknown) {
+export async function correctionStatus(id: unknown, cycle: unknown, recovery = false) {
   const job = await lookup(
     await monthlyDb(),
     purchaseRunDraftId(id),
-    monthlyMonth(cycle),
+    monthlyMonth(cycle), recovery,
   );
   return job ? view(job) : null;
 }
 export async function hasCorrectionReceipt(id: unknown, cycle: unknown, token: string) {
   if (!/^[0-9a-f]{64}$/.test(token)) return false;
-  const job = await lookup(await monthlyDb(), purchaseRunDraftId(id), monthlyMonth(cycle));
-  if (!job) return false;
-  const progress = job.result_snapshot;
-  return [progress, ...progress.outcomes].some(item => item.receipts.some(receipt => receipt.token === token));
+  const db = await monthlyDb();
+  for (const recovery of [false, true]) {
+    const job = await lookup(db, purchaseRunDraftId(id), monthlyMonth(cycle), recovery);
+    if (!job) continue;
+    const progress = job.result_snapshot;
+    if ([progress, ...progress.outcomes].some(item => item.receipts.some(receipt => receipt.token === token))) return true;
+  }
+  return false;
 }
 async function update(db: Db, j: Job, next: Progress) {
   const p = { ...next, version: j.result_snapshot.version + 1 };
@@ -150,7 +156,50 @@ export async function correctionCanonical(virtualId: string, cycle: unknown) {
     serial: v.batch ? { batch: v.batch, owner: v.owner } : null,
   };
 }
+function pendingSharedRows(parent: Job | null) {
+  if (!parent || parent.result_snapshot.index !== parent.input_snapshot.rows.length)
+    throw Error("원래 송신 작업 종료 후 보류 대상을 확인하세요.");
+  const held = new Set(parent.result_snapshot.outcomes.filter(o =>
+    o.result === "확인 필요" && !o.marketChecked && !o.receipts.length &&
+    o.reason === sharedPolicyHold).map(o => o.id));
+  return parent.input_snapshot.rows.filter(r => held.has(r.link.id));
+}
+export async function sharedRecoveryPlan(id: unknown, cycle: unknown) {
+  const draftId = purchaseRunDraftId(id), month = monthlyMonth(cycle);
+  const parent = await lookup(await monthlyDb(), draftId, month);
+  const pending = pendingSharedRows(parent);
+  const basis = await correctionBasis(draftId, month);
+  const config = shoplingReadConfigFromEnv(process.env);
+  const ids: string[] = [], held: {key: string; reason: string}[] = [];
+  for (let i = 0; i < pending.length; i += 4) {
+    const batch = pending.slice(i, i + 4);
+    const keys = [...new Set(batch.map(r => r.link.key))];
+    const [links, variants] = await Promise.all([
+      readReceiptMarkets(config, keys),
+      new ShoplingReadClient(config).readProductsByIds(keys, { verifyProductList: true }),
+    ]);
+    const checks = await Promise.all(batch.map(async row => {
+      const fresh = basis.eligible.find(r => r.link.id === row.link.id);
+      if (!fresh || correctionPolicyKey(fresh) !== correctionPolicyKey(row)) return "최신 입고·정책가 재대조 필요";
+      if (!await sharedPolicyScope(row, links, readReceiptStorefront)) return sharedPolicyHold;
+      const product = variants.filter(p => String(p.goods_key) === row.link.key);
+      const stored = inspectStoredProduct(row, product, links);
+      if (stored.reason || stored.parent !== "판매중") return stored.reason || "상품 판매상태 재확인 필요";
+      const market = await readReceiptStorefront(row.link);
+      const issue = domeSupplierCodeIssue(row, product) || domePriceConstraint(row, market);
+      if (issue) return issue;
+      if (!market.onSale || market.state !== "observed" || market.pack !== row.pack || !market.base ||
+          stored.options.some(o => o.saved !== o.target || o.state !== "판매중") ||
+          policyMarketResult({ ...row, target: market.base }, market))
+        return "실제 마켓 판매상태·구성·옵션 재확인 필요";
+      return "";
+    }));
+    batch.forEach((r, index) => checks[index] ? held.push({key: r.link.key, reason: checks[index]}) : ids.push(r.link.id));
+  }
+  return { draftId, month, revision: basis.revision, ids, held };
+}
 type RequestBody = {
+  mode?: "held";
   draftId: string;
   month: string;
   action: string;
@@ -193,9 +242,9 @@ async function liveDecision(
   } catch (error) {
     throw new CorrectionHold(message(error));
   }
-  if (
-    result.edits.some((e) => e.kind === "price") &&
-    links.some(
+  const codeIssue = domeSupplierCodeIssue(row, products);
+  if (codeIssue && (result.stages.length || result.edits.length)) throw new CorrectionHold(codeIssue);
+  const unresolvedPeer = links.some(
       (l) =>
         l.mall === row.link.mall &&
         !(
@@ -211,11 +260,14 @@ async function liveDecision(
             (r) => r.link.id === l.id && r.target === row.target,
           )
         ),
-    )
-  )
-    throw new CorrectionHold(
-      "저장가를 공유하는 다른 마켓 계정의 정책가 확인 필요",
     );
+  if ((s.parentId || (unresolvedPeer && result.edits.some(e => e.kind === "price"))) &&
+      !await sharedPolicyScope(row, links, readReceiptStorefront))
+    throw new CorrectionHold(sharedPolicyHold);
+  if (s.parentId) {
+    if (result.edits.some(e => e.kind !== "price") || result.stages.some(stage => stage !== "price"))
+      throw new CorrectionHold("판매상태·옵션 변경도 필요해 가격 전용 송신 보류");
+  }
   return result;
 }
 async function applyEdit(row: CorrectionRow, e: Edit) {
@@ -246,8 +298,9 @@ export async function correctionAction(body: RequestBody) {
     month = monthlyMonth(body.month),
     db = await monthlyDb(),
     source = sourceId(id, month);
+  const recovery = body.mode === "held";
   await requireCorrectionTurn(source, body.ticket);
-  let j = await lookup(db, id, month);
+  let j = await lookup(db, id, month, recovery);
   if (body.action === "start") {
     if (j) return view(j);
     const b = await correctionBasis(id, month),
@@ -262,13 +315,19 @@ export async function correctionAction(body: RequestBody) {
       rows = b.eligible.filter((r) => selected.has(r.link.id));
     if (rows.length !== ids.length)
       throw Error("미리보기 범위 밖의 상품이 포함됐습니다.");
-    const scope: Scope = { draftId: id, month, revision: b.revision, rows };
+    const parent = recovery ? await lookup(db, id, month) : null;
+    if (recovery) {
+      const allowed = pendingSharedRows(parent);
+      if (rows.some(r => !allowed.some(old => correctionPolicyKey(old) === correctionPolicyKey(r))))
+        throw Error("원래 작업에서 송신 전 보류한 정책가만 처리할 수 있습니다.");
+    }
+    const scope: Scope = { draftId: id, month, revision: b.revision, rows, ...(parent ? { parentId: parent.id } : {}) };
     const ins = await db.from("commerce_operation_runs").upsert(
       {
         operation_type: operation,
         status: "RUNNING",
         source: "ops-center",
-        source_event_id: source,
+        source_event_id: source + (recovery ? ":held-price-v1" : ""),
         correlation_id: source,
         input_snapshot: scope,
         result_snapshot: initialProgress(),
@@ -276,7 +335,7 @@ export async function correctionAction(body: RequestBody) {
       { onConflict: "source_event_id", ignoreDuplicates: true },
     );
     if (ins.error) throw Error("원장 수정 시작 기록 실패");
-    j = await lookup(db, id, month);
+    j = await lookup(db, id, month, recovery);
     if (!j) throw Error("시작 기록을 다시 확인하세요.");
     return view(j);
   }

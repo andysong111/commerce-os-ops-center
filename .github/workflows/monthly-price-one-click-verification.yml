@@ -19,6 +19,8 @@ on:
       - 'src/lib/receiptCorrectionPreview*'
       - 'src/lib/receiptCorrectionExecution*'
       - 'src/lib/receiptCorrectionRunner.ts'
+      - 'src/lib/receiptSharedPolicy.ts'
+      - 'src/components/china-order-manager/ReceiptCorrectionExecutionPanel.tsx'
       - 'src/lib/receiptMarketObservation.ts'
       - 'src/components/china-order-manager/ReceiptUniversePanel.tsx'
       - 'src/app/api/china-order-manager/receipt-universe/**'

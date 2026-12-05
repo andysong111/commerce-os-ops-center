@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import * as shared from "../src/lib/receiptSharedPolicy.ts";
 import * as model from "../src/lib/receiptCorrectionExecution.ts";
+import { domeObservation } from "../src/lib/receiptMarketObservation.ts";
 import { validateBatchReceipt } from "../src/lib/receiptSerialFlow.ts";
 import { inspectStoredProduct } from "../src/lib/receiptCorrectionPreview.ts";
 import { loadModule } from "./monthly-price-module.mjs";
@@ -189,7 +191,29 @@ test("parent first, one option send for amount and availability together; unsupp
   assert.ok(model.policyMarketResult(r, actual));
 });
 
-function harness({ initiallyCorrect = false, ambiguous = false } = {}) {
+test("same-account retired November 116457 listing is price-compatible only on definitive market evidence", async () => {
+  const current = {key:"116457", account:"buzz1237", mall:"SMALL_00069", code:"70187714", id:"3385274"};
+  const old = {...current, id:"3346117", code:"47704188"};
+  const r = {...row, link:current, group:"도매2", target:1330};
+  const check = (peer, raw) => shared.sharedPolicyScope(r, [current, peer], async l=>domeObservation(l,raw,"now"));
+  assert.ok(await check(old, {result:false,error:"구매할 수 없는 상품 입니다."}));
+  assert.equal(await check(old, {result:false,error:"권한 확인 필요"}), false);
+  assert.equal(await check({...old, account:"sns@276588"}, {result:false,error:"구매할 수 없는 상품 입니다."}), false);
+  assert.equal(await check({...old, code:current.code}, {result:false,error:"구매할 수 없는 상품 입니다."}), false);
+  assert.equal(await shared.sharedPolicyScope({...r,group:"도매3"},[current],async()=>null),false);
+});
+
+test("Dome price and supplier contract prevents the three observed refusals before writes", () => {
+  assert.match(shared.domeSupplierCodeIssue(row,[{ptn_goods_cd:"BAB5-1(36)"}]), /공급사상품코드/);
+  assert.equal(shared.domeSupplierCodeIssue(row,[{ptn_goods_cd:"BAB5-1_36"}]), "");
+  assert.equal(shared.domeSupplierCodeIssue(row,[{ptn_goods_cd:""}]), "");
+  assert.match(shared.domePriceConstraint({...row,target:80,pack:1},{minimumQuantity:50}),/5,000/);
+  assert.equal(shared.domePriceConstraint({...row,target:100,pack:1},{minimumQuantity:50}),"");
+  assert.match(shared.domePriceConstraint({...row,target:1720,details:[{targetSurcharge:2510}]},quote()),/허용범위/);
+  assert.equal(shared.domePriceConstraint({...row,target:1720,details:[{targetSurcharge:1720}]},quote()),"");
+});
+
+function harness({ initiallyCorrect = false, ambiguous = false, parent = null, peers = [] } = {}) {
   let j = null,
     writeCalls = 0,
     verifiedPrice = 9500,
@@ -197,17 +221,18 @@ function harness({ initiallyCorrect = false, ambiguous = false } = {}) {
   const db = {
     from() {
       let update = null,
-        version;
+        version, source;
       const q = {
         select() {
           return q;
         },
         eq(k, v) {
+          if (k === "source_event_id") source = v;
           if (k === "result_snapshot->>version") version = Number(v);
           return q;
         },
         async maybeSingle() {
-          return { data: structuredClone(j) };
+          return { data: structuredClone(parent && source && !source.endsWith(":held-price-v1") ? parent : j) };
         },
         async upsert(x) {
           if (!j)
@@ -232,6 +257,7 @@ function harness({ initiallyCorrect = false, ambiguous = false } = {}) {
     },
   };
   const modules = {
+    "./receiptSharedPolicy": shared,
     "./monthlyPriceStore": { monthlyDb: async () => db },
     "./monthlyPriceCore": {
       monthlyMonth: (x) => x,
@@ -241,9 +267,9 @@ function harness({ initiallyCorrect = false, ambiguous = false } = {}) {
       correctionBasis: async () => ({ revision: "r", eligible: [row] }),
     },
     "./receiptCorrectionPreview": { inspectStoredProduct: () => stored },
-    "./receiptUniverseMarkets": { readReceiptMarkets: async () => [link] },
+    "./receiptUniverseMarkets": { readReceiptMarkets: async () => [link, ...peers] },
     "./receiptMarketObservation": {
-      readReceiptStorefront: async () => quote(verifiedPrice),
+      readReceiptStorefront: async l => l.id === link.id ? quote(verifiedPrice) : ({ link:l, state:"unavailable", notPurchasable:true }),
     },
     "./shopling/shoplingReadClient": {
       shoplingReadConfigFromEnv: () => ({}),
@@ -295,6 +321,24 @@ function harness({ initiallyCorrect = false, ambiguous = false } = {}) {
     },
   };
 }
+test("operator recovery keeps the original closed journal and validates changed siblings before market writes", async () => {
+  const progress = model.finishLink(row, model.initialProgress(), "확인 필요", shared.sharedPolicyHold);
+  const parent = {id:"original", input_snapshot:{rows:[row]}, result_snapshot:progress};
+  const peers = [{...link,id:"2",code:"44068001"}];
+  const h = harness({parent,peers});
+  const plan = await h.api.sharedRecoveryPlan("draft","2026-11");
+  assert.deepEqual(Array.from(plan.ids),[link.id]);
+  assert.equal(h.count(),0); assert.equal(h.dbJob(),null);
+  assert.equal((await h.call("start",{mode:"held"})).total,1);
+  assert.equal(h.dbJob().input_snapshot.parentId,parent.id);
+  peers[0] = {...peers[0],account:"sns@276588"};
+  const outcome = (await h.call("inspect",{mode:"held"})).outcomes[0];
+  assert.equal(outcome.result,"확인 필요"); assert.equal(h.count(),0); assert.equal(parent.result_snapshot.index,1);
+  for(const result of ["반영 확인","마켓 거절"]){
+    const p={...parent,result_snapshot:{...progress,outcomes:[{...progress.outcomes[0],result}]}};
+    await assert.rejects(()=>harness({parent:p}).call("start",{mode:"held"}),/송신 전 보류/);
+  }
+});
 test("restart after a lost write acknowledgement may only inspect; original popup and independent market read gate completion", async () => {
   const h = harness({ ambiguous: true });
   await h.call("start");

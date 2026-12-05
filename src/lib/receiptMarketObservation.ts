@@ -17,6 +17,8 @@ export type StorefrontObservation = {
   onSale?: boolean;
   pack?: number;
   stock?: number;
+  minimumQuantity?: number;
+  notPurchasable?: true;
   options?: { name: string; available: boolean; surcharge: number }[];
 };
 const money = (v: unknown) =>
@@ -38,6 +40,9 @@ export function domeObservation(
     state: "unavailable",
     reason,
   });
+  if (/^\d+$/.test(link.code) && record(body).result === false &&
+      record(body).error === "구매할 수 없는 상품 입니다." && !record(body).data)
+    return { ...failure("도매꾹 구매 불가 상품"), notPurchasable: true };
   const data = record(record(body).data),
     basis = record(data.basis),
     qty = record(data.qty);
@@ -91,6 +96,7 @@ export function domeObservation(
     base,
     pack,
     stock,
+    ...(Number(qty.domeMoq) > 0 && money(qty.domeMoq) !== null ? { minimumQuantity: Number(qty.domeMoq) } : {}),
     options,
     onSale:
       basis.status === "판매중" &&
