@@ -74,10 +74,9 @@ async function release(entry: Journal) {
   await request(entry.ticket, "leave");
   localStorage.removeItem(storageKey(entry.ticket.id));
 }
-async function correctionReceiptRecorded(ticket: CardTicket, token: unknown) {
-  const match = ticket.kind === "receipt" && /^receipt-correction:(.+):(\d{4}-\d{2})$/.exec(ticket.key);
-  if (!match || typeof token !== "string" || !/^[0-9a-f]{64}$/.test(token)) return false;
-  const query = new URLSearchParams({draftId:match[1], month:match[2], receiptToken:token});
+export async function correctionReceiptRecorded(draftId: string, month: string, token: unknown) {
+  if (typeof token !== "string" || !/^[0-9a-f]{64}$/.test(token)) return false;
+  const query = new URLSearchParams({draftId, month, receiptToken:token});
   const response = await fetch("/api/china-order-manager/receipt-universe/execute?" + query, {
     cache:"no-store", signal:AbortSignal.timeout(8000),
   });
@@ -95,7 +94,8 @@ async function reconcile(id: string) {
       if (!await stockReceipt(p) && !await archivedWorkerEnded(entry.ticket, p)) return;
       await waitForShoplingStockIdle();
     } else if (p) {
-      if (p.type === "serial" && await correctionReceiptRecorded(entry.ticket, p.payload.token).catch(() => false)) {
+      const scope = entry.ticket.kind === "receipt" && /^receipt-correction:(.+):(\d{4}-\d{2})$/.exec(entry.ticket.key);
+      if (p.type === "serial" && scope && await correctionReceiptRecorded(scope[1], scope[2], p.payload.token).catch(() => false)) {
         await release(entry);
         return true;
       }

@@ -334,7 +334,11 @@ test("one accepted correction, duplicate start and receipt cannot resubmit; late
   await assert.rejects(() =>
     h.call("receipt", { owner, token, receipt: { ...receipt, popup: 0 } }),
   );
+  const recorded = t => h.api.hasCorrectionReceipt("draft", "2026-11", t);
+  assert.equal(await recorded(token), false);
   const b = await h.call("receipt", { owner, token, receipt });
+  assert.equal(await recorded(token), true);
+  assert.equal(await recorded("0".repeat(64)), false);
   assert.equal(b.phase, "market");
   assert.equal(
     (await h.call("receipt", { owner, token, receipt, version: p.version }))
@@ -343,6 +347,7 @@ test("one accepted correction, duplicate start and receipt cannot resubmit; late
   );
   const end = await h.call("market");
   assert.equal(end.done, true);
+  assert.equal(await recorded(token), true);
   assert.equal(end.outcomes[0].result, "확인 필요");
   h.reflect();
   const recheck = await h.call("recheck", { linkId: link.id });

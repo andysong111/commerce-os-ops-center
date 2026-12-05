@@ -6,7 +6,7 @@ import {
   type PreviewProof,
 } from "@/lib/receiptCorrectionRunner";
 import type { CorrectionView } from "@/lib/receiptCorrectionExecutionStore";
-import { ReceiptResultReview } from "@/lib/shoplingCardTurn";
+import { correctionReceiptRecorded, ReceiptResultReview } from "@/lib/shoplingCardTurn";
 import { monthlyPriceBridge } from "@/lib/monthlyPriceBridge";
 export type { PreviewProof } from "@/lib/receiptCorrectionRunner";
 
@@ -123,15 +123,20 @@ export function ReceiptCorrectionExecutionPanel({
     };
   }, [draftId, month, marker]);
   useEffect(() => {
-    if (!heldToken || !job?.id || job.done) return;
+    const jobId = job?.id;
+    if (!heldToken || !jobId || job?.done) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
     async function checkOriginal() {
       try {
+        if (await correctionReceiptRecorded(draftId, month, heldToken).catch(() => false)) {
+          if (!cancelled) void resume.current(jobId);
+          return;
+        }
         const { report } = await monthlyPriceBridge("SERIAL_RESULT", { token: heldToken }, 15000);
         if (cancelled) return;
         if (report?.state === "DONE" && (report.receipt as { token?: string })?.token === heldToken) {
-          void resume.current(job!.id);
+          void resume.current(jobId);
           return;
         }
       } catch {
@@ -141,7 +146,7 @@ export function ReceiptCorrectionExecutionPanel({
     }
     timer = setTimeout(checkOriginal, 30000);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [heldToken, job?.id, job?.done]);
+  }, [draftId, month, heldToken, job?.id, job?.done]);
   const confirmed =
     job?.outcomes.filter((o) => o.result === "반영 확인").length ?? 0;
   const refused =
