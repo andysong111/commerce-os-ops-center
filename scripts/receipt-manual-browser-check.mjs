@@ -149,6 +149,37 @@ try{
   assert.equal(commands.filter(c=>c==="SERIAL_POLL").length,1);
   assert.equal(commands.filter(c=>c==="SERIAL_INIT").length,1);
   console.log("PASS · one explicit click includes stored matches; refresh after lost permit response resumes the original popup and verifies market without duplicate submission");
+  // A completed parent can expose a separately authorized, price-only follow-up.
+  const sharedReason = "저장가를 공유하는 다른 마켓 계정의 정책가 확인 필요";
+  correction.outcomes[0] = {...correction.outcomes[0], result:"확인 필요", reason:sharedReason, receipts:[]};
+  const followActions=[];
+  let follow=null;
+  await page.route("**/api/china-order-manager/receipt-universe/execute**", async route=>{
+    const req=route.request(), params=new URL(req.url()).searchParams;
+    const b=req.method()==="POST"?req.postDataJSON():null;
+    if((b?.mode ?? params.get("mode"))!=="held") return route.fallback();
+    if(params.get("plan")==="1") return route.fulfill({json:{draftId:"fixture",month:"2026-11",revision:"b".repeat(64),ids:["3251441"],held:[{key:"other",reason:sharedReason}]}});
+    if(b){
+      followActions.push(b.action);
+      if(b.action==="start") {
+        assert.deepEqual(b.ids,["3251441"]);
+        follow={id:"11111111-1111-4111-8111-111111111117",index:0,total:1,version:0,phase:"inspect",done:false,key:priceLink.key,market:"도매꾹",outcomes:[]};
+      }else if(b.action==="inspect"){follow.phase="market";follow.version++;}
+      else if(b.action==="market"){
+        follow.done=true;follow.index=1;follow.outcomes=[{...correction.outcomes[0],result:"반영 확인",reason:"실판매가 일치"}];
+      }else throw Error("unexpected follow-up transmission");
+    }
+    return route.fulfill({json:{job:follow}});
+  });
+  await page.reload();
+  const followButton=page.getByRole("button",{name:"보류 계정 대조 후 확정 가격 수정·송신"});
+  await followButton.waitFor();
+  assert.deepEqual(followActions,[]);
+  await followButton.click();
+  await page.getByRole("region",{name:"송신 전 보류 가격 복구"}).getByText(/처리 1\/1개 연동 · 반영 확인 1/).waitFor();
+  assert.deepEqual(followActions,["start","inspect","market"]);
+  assert.equal(correction.outcomes[0].result,"확인 필요");
+  console.log("PASS · separate operator click uses held identities only and keeps prior market receipts");
   assert.equal(await page.getByRole("textbox").last().inputValue(),"10001,10002");
   await page.getByRole("button",{name:"상품 판매중 송신 접수 기록",exact:true}).click();
   await page.getByRole("button",{name:"입고 옵션 송신 접수 기록"}).waitFor();

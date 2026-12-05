@@ -1,3 +1,4 @@
+import { domePriceConstraint } from "./receiptSharedPolicy.ts";
 import type { CorrectionRow } from "./receiptUniverseCorrections";
 import {
   compareSavedPrices,
@@ -157,6 +158,8 @@ export function correctionDecision(
     )
   )
     throw Error("최신 입고원가로 계산한 마켓·그룹별 옵션 구매가 확인 필요");
+  const constraint = domePriceConstraint(row, market);
+  if (constraint) throw Error(constraint);
   const preview = compareSavedPrices(
     {
       link: row.link,

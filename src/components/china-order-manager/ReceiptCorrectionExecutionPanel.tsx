@@ -2,12 +2,14 @@
 import { useEffect, useRef, useState } from "react";
 import {
   readCorrectionJob,
+  readSharedRecoveryPlan,
   runCorrection,
   waitForCorrectionLogin,
   type PreviewProof,
 } from "@/lib/receiptCorrectionRunner";
 import type { CorrectionView } from "@/lib/receiptCorrectionExecutionStore";
 import { correctionReceiptRecorded, ReceiptResultReview } from "@/lib/shoplingCardTurn";
+import { sharedPolicyHold } from "@/lib/receiptSharedPolicy";
 import { monthlyPriceBridge } from "@/lib/monthlyPriceBridge";
 export type { PreviewProof } from "@/lib/receiptCorrectionRunner";
 
@@ -17,10 +19,12 @@ export function ReceiptCorrectionExecutionPanel({
   previewBusy,
   activity,
   getProof,
+  recovery = false,
 }: {
   draftId: string;
   month: string;
   previewBusy: boolean;
+  recovery?: boolean;
   activity: (busy: boolean) => void;
   getProof: () => Promise<PreviewProof | undefined>;
 }) {
@@ -29,7 +33,9 @@ export function ReceiptCorrectionExecutionPanel({
     [notice, setNotice] = useState("");
   const [heldToken, setHeldToken] = useState("");
   const running = useRef<AbortController | null>(null);
-  const marker = "receipt-correction-run:" + draftId + ":" + month;
+  const marker = "receipt-correction-run:" + draftId + ":" + month + (recovery ? ":held" : "");
+  const [policySummary, setPolicySummary] = useState("");
+  const ctx = () => ({ draftId, month, ...(recovery ? { mode: "held" as const } : {}) });
   const inputs = useRef({ activity, getProof });
   useEffect(() => {
     inputs.current = { activity, getProof };
@@ -48,7 +54,7 @@ export function ReceiptCorrectionExecutionPanel({
       while (active()) {
         try {
           await runCorrection(
-            { draftId, month },
+            ctx(),
             {
               active,
               notice: (s) => {
@@ -56,7 +62,13 @@ export function ReceiptCorrectionExecutionPanel({
               },
               resumeId,
               verifyOnly,
-              proof: () => inputs.current.getProof(),
+              proof: async () => {
+                if (!recovery) return inputs.current.getProof();
+                const plan = await readSharedRecoveryPlan(draftId, month);
+                if (active()) setPolicySummary(`계정·그룹 대조 결과 · 확정 ${plan.ids.length}건 · 보류 ${plan.held.length}건`);
+                if (!plan.ids.length) throw Error("확정된 가격 송신 대상이 없습니다.");
+                return plan;
+              },
               progress: (j) => {
                 if (!active()) return;
                 setJob(j);
@@ -109,7 +121,7 @@ export function ReceiptCorrectionExecutionPanel({
   });
   useEffect(() => {
     let mounted = true;
-    readCorrectionJob({ draftId, month })
+    readCorrectionJob({ draftId, month, ...(recovery ? { mode: "held" as const } : {}) })
       .then((existing) => {
         if (!mounted || running.current) return;
         setJob(existing);
@@ -127,7 +139,7 @@ export function ReceiptCorrectionExecutionPanel({
       running.current = null;
       inputs.current.activity(false);
     };
-  }, [draftId, month, marker]);
+  }, [draftId, month, marker, recovery]);
   useEffect(() => {
     const jobId = job?.id;
     if (!heldToken || !jobId || job?.done) return;
@@ -160,7 +172,7 @@ export function ReceiptCorrectionExecutionPanel({
   const held = (job?.index ?? 0) - confirmed - refused;
   return (
     <section
-      aria-label="확정 정책가 실제 송신"
+      aria-label={recovery ? "송신 전 보류 가격 복구" : "확정 정책가 실제 송신"}
       className="space-y-1 rounded border border-cyan-700 p-2"
     >
       <button
@@ -175,12 +187,13 @@ export function ReceiptCorrectionExecutionPanel({
             ? "송신 작업 종료"
             : job
               ? "저장된 단계부터 이어가기"
-              : "확정 정책가 원장 수정·실제 송신"}
+              : recovery ? "보류 계정 대조 후 확정 가격 수정·송신" : "확정 정책가 원장 수정·실제 송신"}
       </button>
       <p>
-        확정된 인상·인하 대상의 원장을 다시 읽고 필요한 판매중·옵션·가격 변경을
-        실제 마켓에 송신합니다.
+        {recovery ? "송신 전 보류된 연동의 가격을 다시 대조합니다. 확정분은 현재 판매 중인 상품번호로 송신하고 실제 구매가를 확인합니다." :
+          "확정된 인상·인하 대상의 원장을 다시 읽고 필요한 판매중·옵션·가격 변경을 실제 마켓에 송신합니다."}
       </p>
+      {policySummary && <p>{policySummary}</p>}
       {notice && <p role="status">{notice}</p>}
       {job && (
         <>
@@ -245,6 +258,10 @@ export function ReceiptCorrectionExecutionPanel({
                 미반영 마켓 다시 조회 (송신 없음)
               </button>
             )}
+          {!recovery && job.done && job.outcomes.some(o => o.result === "확인 필요" && !o.receipts.length && o.reason === sharedPolicyHold) && (
+            <ReceiptCorrectionExecutionPanel draftId={draftId} month={month} previewBusy={busy || previewBusy}
+              activity={activity} getProof={getProof} recovery />
+          )}
         </>
       )}
     </section>

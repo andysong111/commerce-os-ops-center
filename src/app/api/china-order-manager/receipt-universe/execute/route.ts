@@ -4,6 +4,7 @@ import {
   correctionAction,
   correctionStatus,
   hasCorrectionReceipt,
+  sharedRecoveryPlan,
 } from "@/lib/receiptCorrectionExecutionStore";
 
 export const dynamic = "force-dynamic";
@@ -27,8 +28,10 @@ export async function GET(request: Request) {
     const q = new URL(request.url).searchParams;
     const token = q.get("receiptToken");
     if (token !== null) return Response.json({ recorded: await hasCorrectionReceipt(q.get("draftId"), q.get("month"), token) }, { headers });
+    if (q.get("mode") === "held" && q.get("plan") === "1")
+      return Response.json(await sharedRecoveryPlan(q.get("draftId"), q.get("month")), { headers });
     return Response.json(
-      { job: await correctionStatus(q.get("draftId"), q.get("month")) },
+      { job: await correctionStatus(q.get("draftId"), q.get("month"), q.get("mode") === "held") },
       { headers },
     );
   } catch (error) {
@@ -43,6 +46,7 @@ export async function POST(request: Request) {
   try {
     const b = await request.json();
     if (
+      (b?.mode !== undefined && b.mode !== "held") ||
       !["start", "inspect", "permit", "receipt", "market", "recheck"].includes(
         b?.action,
       ) ||
