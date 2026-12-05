@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   readCorrectionJob,
   runCorrection,
+  waitForCorrectionLogin,
   type PreviewProof,
 } from "@/lib/receiptCorrectionRunner";
 import type { CorrectionView } from "@/lib/receiptCorrectionExecutionStore";
@@ -70,6 +71,11 @@ export function ReceiptCorrectionExecutionPanel({
           const msg =
             e instanceof Error ? e.message : "실행 기록을 확인하세요.";
           if (!active()) return;
+          if (msg === "MONTHLY_PRICE_SHOPLING_LOGIN_REQUIRED") {
+            setNotice("샵플링 로그인 대기 · 전용 창에서 로그인하면 기존 상품부터 자동으로 이어갑니다.");
+            if (await waitForCorrectionLogin(active)) continue;
+            break;
+          }
           if (e instanceof ReceiptResultReview) {
             setHeldToken(e.token);
             setNotice(e.message);

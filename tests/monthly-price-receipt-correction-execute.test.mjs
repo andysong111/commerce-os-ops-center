@@ -355,3 +355,22 @@ test("one accepted correction, duplicate start and receipt cannot resubmit; late
   assert.equal(recheck.outcomes[0].receipts.length, 1);
   assert.equal(h.count(), 1);
 });
+
+
+test("expired login recovery only checks the dedicated login window before resuming", async () => {
+  const commands=[];
+  let state="READY";
+  const runner=loadModule("../src/lib/receiptCorrectionRunner.ts",{
+    "./shoplingCardTurn":{}, "./monthlyPriceContract":{},
+    "./monthlyPriceBridge":{monthlyPriceBridge:async command=>{
+      commands.push(command);return {loginState:state};
+    }},
+  });
+  assert.equal(await runner.waitForCorrectionLogin(()=>true),true);
+  assert.deepEqual(commands,["LOGIN_OPEN","LOGIN_STATUS"]);
+  state="CLOSED";
+  await assert.rejects(()=>runner.waitForCorrectionLogin(()=>true),/로그인 창/);
+  commands.length=0;
+  assert.equal(await runner.waitForCorrectionLogin(()=>false),false);
+  assert.deepEqual(commands,[]);
+});

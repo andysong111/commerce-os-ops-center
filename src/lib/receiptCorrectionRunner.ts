@@ -30,6 +30,18 @@ const stageNames = {
   options: "입고 옵션",
   price: "쇼핑몰별 판매가",
 };
+export async function waitForCorrectionLogin(active: () => boolean) {
+  if (!active()) return false;
+  await monthlyPriceBridge("LOGIN_OPEN", { expired: true }, 15000);
+  while (active()) {
+    const { loginState } = await monthlyPriceBridge("LOGIN_STATUS", {}, 10000);
+    if (loginState === "READY") return active();
+    if (loginState === "CLOSED") throw Error("샵플링 로그인 창이 닫혔습니다. 기존 단계에서 이어갈 수 있습니다.");
+    if (loginState !== "WAITING") throw Error("샵플링 로그인 상태 확인이 필요합니다.");
+    await sleep(5000);
+  }
+  return false;
+}
 export async function runCorrection(
   ctx: Context,
   io: {
@@ -44,10 +56,8 @@ export async function runCorrection(
   let job = await readCorrectionJob(ctx);
   if (io.resumeId && io.resumeId !== job?.id) return;
   const checking = io.verifyOnly === true;
-  if (!checking && job?.done) {
-    io.progress(job);
-    return;
-  }
+  if (job) io.progress(job);
+  if (!checking && job?.done) return;
   if (!checking) {
     const bridge = await monthlyPriceBridge("PING", {}, 5000);
     if (bridge.version !== MONTHLY_PRICE_EXTENSION_VERSION)
