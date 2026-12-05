@@ -82,12 +82,39 @@ const silverMinimum = (() => {
     }
   }
   async function getQuantity() { return withEditor(async (_,value) => value); }
+  async function saveAndObserve(id, from, to) {
+    // Shopling can show a native confirmation before POST and an alert on its response.
+    // Watch only the popup newly opened by this operation and the expected save dialog.
+    const target = {tabId:id};
+    const handleDialog = (source, method, params) => {
+      if (source.tabId !== id || method !== "Page.javascriptDialogOpening") return;
+      if (params.url?.split("?")[0] !== home+"/preProd/SMALL_00069/pInfo_SMALL_00069.php" &&
+          !(params.type === "alert" && params.url?.startsWith(home+"/preProd/SMALL_00069/"))) return;
+      const message = String(params.message || "").replace(/\s/g,"");
+      const confirmSave = params.type === "confirm" &&
+        /^(?:(?:쇼핑몰)?기본(?:설정|정보)(?:를|을)?|(?:입력|수정)한(?:내용|정보)(?:을|를)?)?(?:수정|저장)(?:하시겠습니까|할까요)\??$/.test(message);
+      // An alert has no affirmative branch. A successful independent readback is still mandatory.
+      if (params.type === "alert" || confirmSave)
+        void chrome.debugger.sendCommand(target,"Page.handleJavaScriptDialog",{accept:true}).catch(()=>{});
+    };
+    await chrome.debugger.attach(target,"1.3");
+    chrome.debugger.onEvent.addListener(handleDialog);
+    try {
+      await chrome.debugger.sendCommand(target,"Page.enable");
+      const request = await page(id,quantity,"save",from,to);
+      if (request?.requested !== to) throw Error("기본정보 저장 대상 확인 필요");
+      await until(async () => !(await chrome.tabs.get(id).catch(()=>null)), "샵플링 기본정보 저장 결과 확인 필요")
+        .catch(()=>null); // Some Shopling responses leave the editor open. Reopen A15 and verify the value.
+    } finally {
+      chrome.debugger.onEvent.removeListener(handleDialog);
+      await chrome.debugger.detach(target).catch(()=>{});
+    }
+  }
   async function change(from,to) {
     await withEditor(async (id,current) => {
       if (current === to) return;
       if (current !== from) throw Error("다른 작업에서 최소판매수량이 변경되었습니다.");
-      await page(id,quantity,"save",from,to);
-      await until(async () => !(await chrome.tabs.get(id).catch(()=>null)), "샵플링 기본정보의 저장 결과 확인 필요");
+      await saveAndObserve(id,from,to);
     });
     if (await getQuantity() !== to) throw Error("샵플링 기본정보 저장 후 재조회 불일치");
   }
