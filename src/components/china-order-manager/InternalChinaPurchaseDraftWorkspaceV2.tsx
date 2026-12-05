@@ -224,6 +224,18 @@ export function InternalChinaPurchaseDraftWorkspaceV2({
     ? requestedPurchaseIssue
     : "";
   const [draft, setDraft] = useState(initialDraft);
+  const [optionWarnings, setOptionWarnings] = useState<Record<string, string[]>>({});
+  const [warningLoadFailed, setWarningLoadFailed] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/china-order-manager/option-price-warnings", {signal:controller.signal, cache:"no-store"})
+      .then(async r => {
+        if (!r.ok) throw Error();
+        const {warnings} = await r.json();
+        if (!controller.signal.aborted) setOptionWarnings(warnings);
+      }).catch(() => { if (!controller.signal.aborted) setWarningLoadFailed(true); });
+    return () => controller.abort();
+  }, []);
   const [notice, setNotice] = useState(focusedPurchaseIssue
     ? `${focusedPurchaseIssue}의 1688 링크와 중국 옵션을 확인하세요. 저장 후 로컬 업무 화면에서 오류 품목만 다시 실행할 수 있습니다.`
     : initialNotice);
@@ -1331,6 +1343,7 @@ export function InternalChinaPurchaseDraftWorkspaceV2({
                     <td className="px-3 py-3" style={stickyCellStyle(0, freezeThrough)}>
                       <label className="flex cursor-pointer items-center gap-2"><input type="checkbox" checked={selectedRows[line.barcode] === true} onChange={(event) => toggleSelectedBarcode(line.barcode, event.target.checked)} disabled={!editable} aria-label={`${line.barcode} 작업할 상품 선택`} className="size-4" /><strong className="font-mono text-sm text-slate-950">{line.barcode}</strong>{stagedDiscontinuations[line.barcode] === true ? <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-black text-amber-800">단종예정 대기</span> : stagedExclusions[line.barcode] === true ? <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-black text-rose-700">제외 대기</span> : null}</label>
                       <span className="mt-1 block font-semibold text-slate-700">모델명 · {line.modelName || "-"}</span>
+                      {optionWarnings[line.barcode]?.length > 0 && <strong className="block text-xs text-amber-800">{optionWarnings[line.barcode].join(", ")} 옵션 추가금 거절 이력 · 발주 전 옵션별 판매가 확인</strong>}
                       <span className="mt-1 block font-mono text-[11px] text-slate-500">모델번호 · {line.modelNo || "-"}</span>
                       <span className="mt-2 inline-flex rounded-md bg-blue-50 px-2 py-1 font-bold text-blue-800">옵션명 · {line.saleOption || "-"}</span>
                       {stagedDiscontinuations[line.barcode] === true ? (
@@ -1404,7 +1417,9 @@ export function InternalChinaPurchaseDraftWorkspaceV2({
         </div>
       </section>
 
+      {warningLoadFailed && <p role="status" className="text-sm text-amber-800">옵션 추가금 거절 이력을 불러오지 못했습니다. 발주 전 마켓별 옵션 가격을 확인하세요.</p>}
       <InternalChinaManualDraftLineAdder
+        optionWarnings={optionWarnings}
         draftId={draft.draftId}
         status={draft.status}
         stagedAdditions={stagedAdditions}

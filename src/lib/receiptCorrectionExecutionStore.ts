@@ -1,3 +1,5 @@
+import { isSilverMinimumReceipt, isSilverMinimumRow } from "./receiptSilverMinimum";
+import { monthlyValidateObservation, monthlyMallPrices } from "./monthlyPriceObservation";
 import { retiringDomeAccount, wholesaleFourTarget, type RecoveryMode, domePriceConstraint, domeSupplierCodeIssue, sharedPolicyHold, sharedPolicyScope } from "./receiptSharedPolicy";
 import { monthlyDb } from "./monthlyPriceStore";
 import { monthlyMonth, purchaseRunDraftId } from "./monthlyPriceCore";
@@ -36,6 +38,7 @@ type Scope = {
   month: string;
   revision: string;
   parentId?: string;
+  silverMinimum?: true;
   rows: CorrectionRow[];
 };
 type Job = { id: string; input_snapshot: Scope; result_snapshot: Progress };
@@ -82,6 +85,7 @@ function view(j: Job) {
 }
 export type CorrectionView = ReturnType<typeof view>;
 function recoverySuffix(mode?: RecoveryMode) {
+  if (mode === "silverMinimum") return ":silver-minimum-v1";
   return mode === "wholesale4" ? ":wholesale4-price-v1" : mode === "held" ? ":held-price-v1" : "";
 }
 async function lookup(db: Db, draftId: string, month: string, recovery?: RecoveryMode) {
@@ -105,7 +109,7 @@ export async function correctionStatus(id: unknown, cycle: unknown, recovery?: R
 export async function hasCorrectionReceipt(id: unknown, cycle: unknown, token: string) {
   if (!/^[0-9a-f]{64}$/.test(token)) return false;
   const db = await monthlyDb();
-  for (const recovery of [undefined, "held", "wholesale4"] as const) {
+  for (const recovery of [undefined, "held", "wholesale4", "silverMinimum"] as const) {
     const job = await lookup(db, purchaseRunDraftId(id), monthlyMonth(cycle), recovery);
     if (!job) continue;
     const progress = job.result_snapshot;
@@ -121,7 +125,7 @@ async function update(db: Db, j: Job, next: Progress) {
     .update({
       result_snapshot: p,
       status: done
-        ? p.outcomes.every((o) => o.result === "반영 확인")
+        ? p.outcomes.every((o) => o.result === "반영 확인" || o.result === "샵플링 송신 확인")
           ? "SUCCEEDED"
           : "AWAITING_APPROVAL"
         : "RUNNING",
@@ -134,7 +138,7 @@ async function update(db: Db, j: Job, next: Progress) {
     throw Error("실행 기록이 변경되었습니다. 기존 기록에서 이어가세요.");
   return result.data[0] as Job;
 }
-export async function correctionCanonical(virtualId: string, cycle: unknown) {
+export async function correctionCanonical(virtualId: string, cycle: unknown, supportsMinimum = false) {
   const month = monthlyMonth(cycle),
     id = virtualId.slice("receipt-correction:".length);
   if (!/^[0-9a-f-]{36}$/.test(id)) throw Error("원장 수정 실행번호 확인 필요");
@@ -148,10 +152,12 @@ export async function correctionCanonical(virtualId: string, cycle: unknown) {
   const j = res.data as Job | null;
   if (res.error || !j || j.input_snapshot.month !== month)
     throw Error("원장 수정 차시 확인 필요");
+  if (j.input_snapshot.silverMinimum && !supportsMinimum) throw Error("은세척천 수량 복원 기능이 있는 A21 확장을 설치하세요.");
   const v = view(j);
   return {
     scope: j.id,
     verifiedFlow: true,
+    ...(j.input_snapshot.silverMinimum ? { silverMinimum: true } : {}),
     serialActive: !!v.batch,
     priorTransmission: false,
     done: v.done,
@@ -167,12 +173,25 @@ function pendingSharedRows(parent: Job | null) {
     o.reason === sharedPolicyHold).map(o => o.id));
   return parent.input_snapshot.rows.filter(r => held.has(r.link.id));
 }
+function silverTargets(parent: Job | null, draftId: string, month: string) {
+  if (month !== "2026-11" || draftId !== "fast-purchase-draft:5cabcbeeffd1b884a074" ||
+      !parent || parent.result_snapshot.index !== parent.input_snapshot.rows.length ||
+      !parent.result_snapshot.outcomes.some(isSilverMinimumReceipt)) return [];
+  return parent.input_snapshot.rows.filter(isSilverMinimumRow);
+}
 function inRecoveryLane(row: CorrectionRow, mode: RecoveryMode) {
   return mode === "held" || wholesaleFourTarget(row);
 }
 export async function sharedRecoveryPlan(id: unknown, cycle: unknown, recovery: RecoveryMode = "held") {
   const draftId = purchaseRunDraftId(id), month = monthlyMonth(cycle);
   const parent = await lookup(await monthlyDb(), draftId, month);
+  if (recovery === "silverMinimum") {
+    const basis = await correctionBasis(draftId, month);
+    const fresh = basis.eligible.filter(isSilverMinimumRow);
+    const prior = silverTargets(parent, draftId, month);
+    const eligible = prior.length === 1 && fresh.length === 1 && correctionPolicyKey(prior[0]) === correctionPolicyKey(fresh[0]);
+    return { draftId, month, revision:basis.revision, ids:eligible ? [fresh[0].link.id] : [], held:[] };
+  }
   const assigned = await lookup(await monthlyDb(), draftId, month, recovery === "held" ? "wholesale4" : "held");
   if (recovery === "wholesale4" && (!assigned || assigned.result_snapshot.index !== assigned.input_snapshot.rows.length))
     throw Error("기존 보류 작업 종료 후 남은 계정을 대조하세요.");
@@ -231,6 +250,20 @@ async function liveDecision(
   if (retiringDomeAccount(row.link)) throw new CorrectionHold("도매5 삭제 예정 계정 · 송신 제외");
   const config = shoplingReadConfigFromEnv(process.env),
     key = row.link.key;
+  if (s.silverMinimum) {
+    if (!isSilverMinimumRow(row)) throw new CorrectionHold("은세척천 연동 확인 필요");
+    const [basis, products, links] = await Promise.all([correctionBasis(s.draftId,s.month),
+      new ShoplingReadClient(config).readProductsByIds([key], {verifyProductList:true}),
+      readReceiptMarkets(config,[key])]);
+    const fresh = basis.eligible.filter(isSilverMinimumRow);
+    const stored = inspectStoredProduct(row, products, links);
+    const prices = monthlyMallPrices(monthlyValidateObservation(observation,key),row.link.mall);
+    if (fresh.length !== 1 || correctionPolicyKey(fresh[0]) !== correctionPolicyKey(row) ||
+        stored.reason || stored.parent !== "판매중" || stored.options.length ||
+        prices.sellPrice !== 80 || prices.consumerPrice !== 160)
+      throw new CorrectionHold("은세척천 정책·연동 또는 샵플링 저장가 80원·소비자가 160원 확인 필요");
+    return { edits:[], stages:["price"] } as ReturnType<typeof correctionDecision>;
+  }
   const [basis, products, links, market] = await Promise.all([
     correctionBasis(s.draftId, s.month),
     new ShoplingReadClient(config).readProductsByIds([key], {
@@ -326,7 +359,11 @@ export async function correctionAction(body: RequestBody) {
     if (rows.length !== ids.length)
       throw Error("미리보기 범위 밖의 상품이 포함됐습니다.");
     const parent = recovery ? await lookup(db, id, month) : null;
-    if (recovery) {
+    if (recovery === "silverMinimum") {
+      const old = silverTargets(parent,id,month);
+      if (old.length !== 1 || rows.length !== 1 || !isSilverMinimumRow(rows[0]) ||
+          correctionPolicyKey(rows[0]) !== correctionPolicyKey(old[0])) throw Error("기존 은세척천 최소금액 거절 영수증과 최신 정책이 필요합니다.");
+    } else if (recovery) {
       const assigned = await lookup(db, id, month, recovery === "held" ? "wholesale4" : "held");
       if (recovery === "wholesale4" && (!assigned || assigned.result_snapshot.index !== assigned.input_snapshot.rows.length))
         throw Error("기존 보류 작업 종료 후 남은 계정을 대조하세요.");
@@ -334,7 +371,7 @@ export async function correctionAction(body: RequestBody) {
       if (rows.some(r => !allowed.some(old => correctionPolicyKey(old) === correctionPolicyKey(r))))
         throw Error("원래 작업에서 송신 전 보류한 정책가만 처리할 수 있습니다.");
     }
-    const scope: Scope = { draftId: id, month, revision: b.revision, rows, ...(parent ? { parentId: parent.id } : {}) };
+    const scope: Scope = { draftId: id, month, revision: b.revision, rows, ...(parent ? { parentId: parent.id } : {}), ...(recovery === "silverMinimum" ? {silverMinimum:true} : {}) };
     const ins = await db.from("commerce_operation_runs").upsert(
       {
         operation_type: operation,
@@ -473,6 +510,9 @@ export async function correctionAction(body: RequestBody) {
   }
   if (body.action === "receipt" && p.permit === body.owner && body.receipt) {
     validateBatchReceipt(batch, body.receipt);
+    if (s.silverMinimum && (body.receipt.minimum?.template !== "11344" ||
+        body.receipt.minimum.original !== 50 || body.receipt.minimum.sent !== 63 ||
+        body.receipt.minimum.restored !== 50)) throw Error("샵플링 기본설정 50개 복원 재조회 대기");
     const receipt = body.receipt,
       next = { ...p, permit: undefined, receipts: [...p.receipts, receipt] };
     const failed = receipt.rows.find((r) => r.outcome === "failure");
@@ -485,6 +525,7 @@ export async function correctionAction(body: RequestBody) {
           failed.reason || "원래 송신창에서 마켓 거절",
         ),
       );
+    if (s.silverMinimum) return save(finishLink(row,next,"샵플링 송신 확인","샵플링 원래 결과창 성공 · 기본설정 50개 복원 확인"));
     return save({
       ...next,
       phase: next.receipts.length === p.stages.length ? "market" : "send",

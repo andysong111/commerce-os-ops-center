@@ -3,7 +3,7 @@ import { manualHash, type ManualStage } from "./receiptManualFlow.ts";
 export type SerialStage = Exclude<ManualStage, "complete">;
 export type MarketLink = { id: string; key: string; mall: string; label: string; expectedPrice?:number; account?:string; code?:string };
 export type SerialPlan = { stage: SerialStage; stageHash: string; fingerprint: string; rows: MarketLink[]; version?:2 };
-export type SerialReceipt = { token: string; popup: number; frame: number; rows: { id: string; outcome: "success" | "failure"; reason?:string }[] };
+export type SerialReceipt = { minimum?: { template: string; original: number; sent: number; restored: number }; token: string; popup: number; frame: number; rows: { id: string; outcome: "success" | "failure"; reason?:string }[] };
 export type SerialEvent = { type: string; fingerprint?: string; plan?: SerialPlan; token?: string; owner?: string; receipt?: SerialReceipt };
 export const SERIAL_SIZE = 200;
 export function stageBatch(plan: SerialPlan, offset: number) {

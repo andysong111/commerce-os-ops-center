@@ -29,7 +29,7 @@ export async function GET(request: Request) {
     const token = q.get("receiptToken");
     if (token !== null) return Response.json({ recorded: await hasCorrectionReceipt(q.get("draftId"), q.get("month"), token) }, { headers });
     const mode = q.get("mode");
-    const recovery = mode === "held" || mode === "wholesale4" ? mode : undefined;
+    const recovery = mode === "held" || mode === "wholesale4" || mode === "silverMinimum" ? mode : undefined;
     if (mode && !recovery) return Response.json({message:"실행 구분 확인 필요"}, {status:400, headers});
     if (recovery && q.get("plan") === "1")
       return Response.json(await sharedRecoveryPlan(q.get("draftId"), q.get("month"), recovery), { headers });
@@ -49,7 +49,7 @@ export async function POST(request: Request) {
   try {
     const b = await request.json();
     if (
-      (b?.mode !== undefined && b.mode !== "held" && b.mode !== "wholesale4") ||
+      (b?.mode !== undefined && b.mode !== "held" && b.mode !== "wholesale4" && b.mode !== "silverMinimum") ||
       !["start", "inspect", "permit", "receipt", "market", "recheck"].includes(
         b?.action,
       ) ||

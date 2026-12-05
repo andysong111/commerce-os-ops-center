@@ -69,7 +69,7 @@ export async function runCorrection(
   if (!checking && job?.done) return;
   if (!checking) {
     const bridge = await monthlyPriceBridge("PING", {}, 5000);
-    if (bridge.version !== MONTHLY_PRICE_EXTENSION_VERSION)
+    if (bridge.version !== MONTHLY_PRICE_EXTENSION_VERSION && !(ctx.mode !== "silverMinimum" && bridge.version === "0.5.30"))
       throw Error("A21 확장 버전을 확인하고 OPS를 새로고침하세요.");
   }
   const proof = !job && !checking ? await io.proof() : undefined;
@@ -197,7 +197,7 @@ export async function runCorrection(
             throw Error("원래 송신을 시작한 브라우저에서 이어가세요.");
           io.notice(label + stageNames[stage] + " · 원래 송신창 결과 확인 중");
           active();
-          const { report } = await turn.price("SERIAL_POLL", { token }, 35000);
+          const { report } = await turn.price("SERIAL_POLL", { token }, ctx.mode === "silverMinimum" ? 130000 : 35000);
           if (report?.state === "DONE")
             job = await send(turn, {
               action: "receipt",
