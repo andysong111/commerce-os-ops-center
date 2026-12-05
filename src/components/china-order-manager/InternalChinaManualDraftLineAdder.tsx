@@ -40,6 +40,7 @@ function quantity(value: unknown) {
 
 export function InternalChinaManualDraftLineAdder({
   draftId,
+  optionWarnings = {},
   status,
   stagedAdditions,
   onStagedAdditionsChange,
@@ -47,6 +48,7 @@ export function InternalChinaManualDraftLineAdder({
   onStagedDraftQuantityChange,
 }: {
   draftId: string;
+  optionWarnings?: Record<string, string[]>;
   status: "DRAFT" | "ORDERED";
   stagedAdditions: StagedDraftAddition[];
   onStagedAdditionsChange: (rows: StagedDraftAddition[]) => void;
@@ -270,7 +272,7 @@ export function InternalChinaManualDraftLineAdder({
           </span>
           <h2 className="mt-1 text-xl font-black text-slate-950">주문품목 추가</h2>
           <p className="mt-2 max-w-5xl text-sm leading-6 text-slate-700">
-            현재 Draft에 없는 상품을 검색해 체크하면 현재 발주안 추가 대기에 넣습니다. 입력한 수량 그대로 저장하며 판매·재고 기준 전체 재계산은 실행하지 않습니다.
+            옵션별 가격 차이가 큰 상품은 발주안에 추가하기 전에 마켓의 추가금 허용 범위를 확인하세요. 현재 Draft에 없는 상품을 검색해 체크하면 현재 발주안 추가 대기에 넣습니다. 입력한 수량 그대로 저장하며 판매·재고 기준 전체 재계산은 실행하지 않습니다.
           </p>
           <p className="mt-1 max-w-5xl text-xs font-bold leading-5 text-amber-800">
             아래 4단계의 초록색 저장 버튼을 누르기 전까지 기존 Draft와 주문·입고 원장은 바뀌지 않습니다.
@@ -396,6 +398,7 @@ export function InternalChinaManualDraftLineAdder({
                         <td className="px-3 py-3 font-semibold text-slate-700">{candidate.modelNo || "-"}</td>
                         <td className="max-w-[360px] px-3 py-3">
                           <strong className="block text-slate-900">{candidate.productName}</strong>
+                          {optionWarnings[candidate.barcode]?.length > 0 && <strong className="block text-xs text-amber-800">{optionWarnings[candidate.barcode].join(", ")} 옵션 추가금 거절 이력 · 발주 전 확인</strong>}
                           <span className="mt-1 block text-slate-500">옵션 · {candidate.optionName || "단품"}</span>
                           <span className="mt-1 block font-black text-emerald-700">소분단위 · {candidate.bundleUnit.toLocaleString("ko-KR")}개</span>
                         </td>

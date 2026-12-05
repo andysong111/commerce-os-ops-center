@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import * as silver from "../src/lib/receiptSilverMinimum.ts";
+import * as observation from "../src/lib/monthlyPriceObservation.ts";
 import * as shared from "../src/lib/receiptSharedPolicy.ts";
 import * as model from "../src/lib/receiptCorrectionExecution.ts";
 import { domeObservation } from "../src/lib/receiptMarketObservation.ts";
@@ -224,7 +226,7 @@ test("Dome price and supplier contract prevents the three observed refusals befo
   assert.equal(shared.domePriceConstraint({...row,target:1720,details:[{targetSurcharge:1720}]},quote()),"");
 });
 
-function harness({ initiallyCorrect = false, ambiguous = false, parent = null, peers = [] } = {}) {
+function harness({ initiallyCorrect = false, ambiguous = false, parent = null, peers = [], activeRow = row, forbidMarket = false } = {}) {
   let j = null,
     writeCalls = 0,
     verifiedPrice = 9500,
@@ -243,7 +245,7 @@ function harness({ initiallyCorrect = false, ambiguous = false, parent = null, p
           return q;
         },
         async maybeSingle() {
-          return { data: structuredClone(source?.endsWith(":wholesale4-price-v1") ? null : parent && source && !source.endsWith(":held-price-v1") ? parent : j) };
+          return { data: structuredClone(source?.endsWith(":wholesale4-price-v1") ? null : parent && source && !source.endsWith(":held-price-v1") && !source.endsWith(":silver-minimum-v1") ? parent : j) };
         },
         async upsert(x) {
           if (!j)
@@ -269,18 +271,23 @@ function harness({ initiallyCorrect = false, ambiguous = false, parent = null, p
   };
   const modules = {
     "./receiptSharedPolicy": shared,
+    "./receiptSilverMinimum": silver,
+    "./monthlyPriceObservation": observation,
     "./monthlyPriceStore": { monthlyDb: async () => db },
     "./monthlyPriceCore": {
       monthlyMonth: (x) => x,
       purchaseRunDraftId: (x) => x,
     },
     "./receiptCorrectionPreviewStore": {
-      correctionBasis: async () => ({ revision: "r", eligible: [row] }),
+      correctionBasis: async () => ({ revision: "r", eligible: [activeRow] }),
     },
     "./receiptCorrectionPreview": { inspectStoredProduct: () => stored },
-    "./receiptUniverseMarkets": { readReceiptMarkets: async () => [link, ...peers] },
+    "./receiptUniverseMarkets": { readReceiptMarkets: async () => [activeRow.link, ...peers] },
     "./receiptMarketObservation": {
-      readReceiptStorefront: async l => l.id === link.id ? quote(verifiedPrice) : ({ link:l, state:"unavailable", notPurchasable:true }),
+      readReceiptStorefront: async l => {
+        assert.equal(forbidMarket, false, "Shopling-only work must not contact the marketplace");
+        return l.id === link.id ? quote(verifiedPrice) : { link:l, state:"unavailable", notPurchasable:true };
+      },
     },
     "./shopling/shoplingReadClient": {
       shoplingReadConfigFromEnv: () => ({}),
@@ -332,6 +339,32 @@ function harness({ initiallyCorrect = false, ambiguous = false, parent = null, p
     },
   };
 }
+test("silver cloth 3346725 accepts one Shopling price receipt only after original minimum is restored without visiting the market", async () => {
+  const draftId = "fast-purchase-draft:5cabcbeeffd1b884a074";
+  const active = {...row, target:80, codes:["BCA4-1"], link:{...link,id:"3346725",key:"116552",code:"47924506"},
+    details:[{...row.details[0],barcode:"BCA4-1",optionId:"25745942",offer:80,cost:35,targetSurcharge:0}]};
+  const p = {...model.initialProgress(),stages:["price"],receipts:[{rows:[{id:active.link.id,outcome:"failure",
+    reason:"[999] 상품 수정 실패(1) : 최소판매금액은 5,000원 이상이어야 합니다(현재 : 4,000원 = 50개 X 80원)"}]}]};
+  const parent = {id:"original",input_snapshot:{rows:[active]},result_snapshot:model.finishLink(active,p,"마켓 거절","최소판매금액")};
+  const h = harness({parent,activeRow:active,forbidMarket:true});
+  const obs = {...source(80,160),goodsKey:active.link.key,pageUrl:source().pageUrl.replace(link.key,active.link.key)};
+  const call = (action,more={}) => h.call(action,{mode:"silverMinimum",draftId,ids:[active.link.id],observation:obs,...more});
+  const plan = await h.api.sharedRecoveryPlan(draftId,"2026-11","silverMinimum");
+  assert.deepEqual(Array.from(plan.ids),[active.link.id]);
+  await call("start");
+  const j = await call("inspect");
+  assert.equal(j.phase,"send");
+  await assert.rejects(()=>h.api.correctionCanonical("receipt-correction:"+j.id,"2026-11"),/A21 확장/);
+  assert.equal((await h.api.correctionCanonical("receipt-correction:"+j.id,"2026-11",true)).silverMinimum,true);
+  const owner = "11111111-1111-4111-8111-111111111112", token=j.batch.token;
+  await call("permit",{owner,token});
+  const receipt = {token,popup:12,frame:0,rows:[{id:active.link.id,outcome:"success"}]};
+  await assert.rejects(()=>call("receipt",{owner,token,receipt}),/50개 복원/);
+  const final = await call("receipt",{owner,token,receipt:{...receipt,minimum:{template:"11344",original:50,sent:63,restored:50}}});
+  assert.equal(final.outcomes[0].result,"샵플링 송신 확인");
+  assert.equal((await call("start")).done,true);
+  assert.equal(h.count(),0);
+});
 test("operator recovery keeps the original closed journal and validates changed siblings before market writes", async () => {
   const progress = model.finishLink(row, model.initialProgress(), "확인 필요", shared.sharedPolicyHold);
   const parent = {id:"original", input_snapshot:{rows:[row]}, result_snapshot:progress};

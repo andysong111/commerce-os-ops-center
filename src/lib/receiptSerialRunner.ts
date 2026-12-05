@@ -17,7 +17,7 @@ export async function runReceiptSerial(ctx:{draftId:string;month:string}, io:{
   active:()=>boolean; notice:(msg:string)=>void; clearanceId?:string;
 }){
   const version=await monthlyPriceBridge("PING",{},5000);
-  if(version.version!==MONTHLY_PRICE_EXTENSION_VERSION)throw Error("아래 A21 확장을 업데이트하고 OPS 화면을 새로고침하세요.");
+  if(version.version!==MONTHLY_PRICE_EXTENSION_VERSION && version.version!=="0.5.30")throw Error("아래 A21 확장을 업데이트하고 OPS 화면을 새로고침하세요.");
   let owner=localStorage.getItem("receipt-serial-browser-v1");
   if(!owner){owner=crypto.randomUUID();localStorage.setItem("receipt-serial-browser-v1",owner);}
   let state=await io.current();

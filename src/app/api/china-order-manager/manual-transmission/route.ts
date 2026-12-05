@@ -15,7 +15,7 @@ export async function GET(request:Request) {
     if(draftId?.startsWith("receipt-correction:")){
       const denied=await receiptOwnerError();if(denied)return denied;
       const {correctionCanonical}=await import("@/lib/receiptCorrectionExecutionStore");
-      return Response.json(await correctionCanonical(draftId,p.get("month")),{headers:{"cache-control":"private, no-store"}});
+      return Response.json(await correctionCanonical(draftId,p.get("month"),p.get("minimumProtocol") === "1"),{headers:{"cache-control":"private, no-store"}});
     }
     const state=await readManualRun(p.get("draftId"),p.get("month"));
     if(state.verifiedFlow){const denied=await receiptOwnerError();if(denied)return denied;}

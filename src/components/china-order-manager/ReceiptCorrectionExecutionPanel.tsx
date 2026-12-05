@@ -9,6 +9,7 @@ import {
 } from "@/lib/receiptCorrectionRunner";
 import type { CorrectionView } from "@/lib/receiptCorrectionExecutionStore";
 import { correctionReceiptRecorded, ReceiptResultReview } from "@/lib/shoplingCardTurn";
+import { isSilverMinimumReceipt } from "@/lib/receiptSilverMinimum";
 import { sharedPolicyHold, type RecoveryMode } from "@/lib/receiptSharedPolicy";
 import { monthlyPriceBridge } from "@/lib/monthlyPriceBridge";
 export type { PreviewProof } from "@/lib/receiptCorrectionRunner";
@@ -169,10 +170,11 @@ export function ReceiptCorrectionExecutionPanel({
     job?.outcomes.filter((o) => o.result === "반영 확인").length ?? 0;
   const refused =
     job?.outcomes.filter((o) => o.result === "마켓 거절").length ?? 0;
-  const held = (job?.index ?? 0) - confirmed - refused;
+  const received = job?.outcomes.filter(o => o.result === "샵플링 송신 확인").length ?? 0;
+  const held = (job?.index ?? 0) - confirmed - refused - received;
   return (
     <section
-      aria-label={recovery ? "송신 전 보류 가격 복구" : "확정 정책가 실제 송신"}
+      aria-label={recovery === "silverMinimum" ? "은세척천 최소판매수량 임시 적용" : recovery ? "송신 전 보류 가격 복구" : "확정 정책가 실제 송신"}
       className="space-y-1 rounded border border-cyan-700 p-2"
     >
       <button
@@ -187,10 +189,11 @@ export function ReceiptCorrectionExecutionPanel({
             ? "송신 작업 종료"
             : job
               ? "저장된 단계부터 이어가기"
-              : recovery === "wholesale4" ? "도매4 확정 가격 수정·송신" : recovery ? "보류 계정 대조 후 확정 가격 수정·송신" : "확정 정책가 원장 수정·실제 송신"}
+              : recovery === "silverMinimum" ? "은세척천 63개 임시 적용·가격 송신" : recovery === "wholesale4" ? "도매4 확정 가격 수정·송신" : recovery ? "보류 계정 대조 후 확정 가격 수정·송신" : "확정 정책가 원장 수정·실제 송신"}
       </button>
+      {recovery === "silverMinimum" && <a className="text-cyan-200 underline" href="/api/shopling-a21-price-option-resend/download">A21 확장 0.5.31 받기</a>}
       <p>
-        {recovery === "wholesale4" ? "도매5 삭제 예정 계정을 제외하고 도매4 계정의 가격을 대조합니다." : recovery ? "송신 전 보류된 연동의 가격을 다시 대조합니다. 확정분은 현재 판매 중인 상품번호로 송신하고 실제 구매가를 확인합니다." :
+        {recovery === "silverMinimum" ? "샵플링 기본설정을 50개에서 63개로 올려 은세척천 1건을 송신한 뒤 50개로 복원합니다." : recovery === "wholesale4" ? "도매5 삭제 예정 계정을 제외하고 도매4 계정의 가격을 대조합니다." : recovery ? "송신 전 보류된 연동의 가격을 다시 대조합니다. 확정분은 현재 판매 중인 상품번호로 송신하고 실제 구매가를 확인합니다." :
           "확정된 인상·인하 대상의 원장을 다시 읽고 필요한 판매중·옵션·가격 변경을 실제 마켓에 송신합니다."}
       </p>
       {policySummary && <p>{policySummary}</p>}
@@ -199,7 +202,7 @@ export function ReceiptCorrectionExecutionPanel({
         <>
           <p>
             처리 {job.index}/{job.total}개 연동 · 반영 확인 {confirmed} · 마켓
-            거절 {refused} · 확인 필요 {held}
+            거절 {refused} · 확인 필요 {held}{received > 0 && ` · 샵플링 송신·수량 복원 확인 ${received}`}
           </p>
           <table className="w-full text-left">
             <thead>
@@ -258,6 +261,10 @@ export function ReceiptCorrectionExecutionPanel({
                 미반영 마켓 다시 조회 (송신 없음)
               </button>
             )}
+          {!recovery && job.done && job.outcomes.some(isSilverMinimumReceipt) && (
+            <ReceiptCorrectionExecutionPanel draftId={draftId} month={month} previewBusy={busy || previewBusy}
+              activity={activity} getProof={getProof} recovery="silverMinimum" />
+          )}
           {recovery === "held" && job.done && !job.outcomes.some(o => o.account === "andy80101") && (
             <ReceiptCorrectionExecutionPanel draftId={draftId} month={month} previewBusy={busy || previewBusy}
               activity={activity} getProof={getProof} recovery="wholesale4" />

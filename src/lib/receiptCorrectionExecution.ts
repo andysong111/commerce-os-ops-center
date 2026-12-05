@@ -68,7 +68,7 @@ export type Outcome = {
   marketChecked?: boolean;
   target?: number | null;
   observed?: StorefrontObservation;
-  result: "반영 확인" | "확인 필요" | "마켓 거절";
+  result: "반영 확인" | "확인 필요" | "마켓 거절" | "샵플링 송신 확인";
   reason: string;
   receipts: SerialReceipt[];
   stages: Stage[];

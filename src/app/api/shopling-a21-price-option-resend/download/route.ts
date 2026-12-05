@@ -5,13 +5,14 @@ import { strToU8, zipSync } from "fflate";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const VERSION = "0.5.30";
+const VERSION = "0.5.31";
 const ROOT = "shopling-a21-price-option-resend";
 const FILES = [
   "manifest.json",
   "background-monthly-price.js",
   "monthly-price-dom.js",
   "receipt-serial.js",
+  "silver-minimum.js",
   "monthly-price-page-bridge.js",
   "background-v020.js",
   "background-v041.js",

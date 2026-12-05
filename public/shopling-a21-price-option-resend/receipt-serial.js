@@ -1,4 +1,4 @@
-/* global chrome, loadState */
+/* global chrome, loadState, silverMinimum */
 const receiptSerial = (() => {
   const root="https://commerce-os-ops-center.vercel.app";
   const listPath="/prodlinkage/goods_prod_join_list.phtml";
@@ -37,7 +37,7 @@ const receiptSerial = (() => {
   async function tab(id){return Number.isInteger(id)?chrome.tabs.get(id).catch(()=>null):null;}
   async function canonical(p){
     const url=new URL("/api/china-order-manager/manual-transmission",root);
-    url.search=new URLSearchParams({draftId:p.draftId,month:p.month}).toString();
+    url.search=new URLSearchParams({draftId:p.draftId,month:p.month,minimumProtocol:"1"}).toString();
     const response=await fetch(url,{credentials:"include",cache:"no-store"});
     if(!response.ok)throw Error("발주차시 송신 상태를 읽을 수 없습니다.");
     const v=await response.json();
@@ -148,9 +148,10 @@ const receiptSerial = (() => {
       const v=await canonical(p);
       if(v.serial?.batch?.token!==p.token || v.serial.owner)throw Error("대기열과 묶음이 일치하지 않습니다.");
       if((await loadState())?.state==="RUNNING")throw Error("앞선 A21 작업이 실행 중입니다.");
-      s={token:p.token,ctx:{draftId:p.draftId,month:p.month,scope:p.scope,owner:p.owner},stage:v.next,rows:v.serial.batch.rows,oneProduct:v.verifiedFlow===true,phase:"reserved"};
+      s={token:p.token,ctx:{draftId:p.draftId,month:p.month,scope:p.scope,owner:p.owner},stage:v.next,rows:v.serial.batch.rows,oneProduct:v.verifiedFlow===true,silverMinimum:v.silverMinimum===true,phase:"reserved"};
       await save(s);
     }
+    if(s.phase==="restore"){s.receipt.minimum=await silverMinimum.finish(s);s.phase="done";await save(s);}
     if(readOnly && !["done","result"].includes(s.phase))throw Error("원래 송신 결과를 확인할 단계가 아닙니다.");
     if(s.phase==="done")return {state:"DONE",receipt:s.receipt};
     if(init){
@@ -194,15 +195,22 @@ const receiptSerial = (() => {
       const configured=await execute(s.popup,popupFn,["configure",mode,s.source,q.ids],s.frame);
       if(configured==null)return {state:"WAITING",phase:"configure"};
       if(configured!==true)throw Error("원래 송신창의 선택을 확인할 수 없습니다.");
+      if(s.silverMinimum){
+        if(!v.silverMinimum)throw Error("은세척천 임시수량 작업 변경");
+        await silverMinimum.prepare(s);
+      }
       await chrome.storage.session.set({[originKey(s.popup)]:{token:s.token,frame:s.frame}});
       s.phase="result";s.bindingVersion=2;s.resultSince=Date.now();await save(s); // Durable before the only external submit. A lost response is reconciled without replay.
+      if(s.silverMinimum)await silverMinimum.beforeSubmit(s);
       await execute(s.popup,popupFn,["submit",mode,s.source,q.ids],s.frame).catch(()=>null);
     }
     if(s.phase==="result"){
       if(!s.resultSince){s.resultSince=Date.now();await save(s);}
       const completed=await result(s);
       if(completed){
-        s.phase="done";s.receipt=completed.receipt;await save(s);
+        s.receipt=completed.receipt;
+        if(s.silverMinimum){s.phase="restore";await save(s);s.receipt.minimum=await silverMinimum.finish(s);}
+        s.phase="done";await save(s);
         for(const id of new Set([...completed.tabs,s.popup,s.list])){
           const owned=await tab(id);
           if(owned && ((id===s.list && isPath(owned.url,listPath)) ||

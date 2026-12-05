@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.30";
+  const VERSION = "0.5.31";
   const REQUEST_EVENT = "commerce-os-a21-price-v0524-main-submit-request";
   const RESPONSE_EVENT = "commerce-os-a21-price-v0524-main-submit-response";
   const DELIVERY_NAME = "trsmt_env_mody_dlvyinfo";

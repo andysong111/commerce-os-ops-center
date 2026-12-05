@@ -1,7 +1,7 @@
 (() => {
   if (globalThis.__commerceOsA21PopupV0525Loaded) return;
   globalThis.__commerceOsA21PopupV0525Loaded = true;
-  const VERSION = "0.5.30";
+  const VERSION = "0.5.31";
   const CLAIM_MESSAGE = "A21_POPUP_CLAIM_V020";
   const TARGET_PATH = "/prodlinkage/goods_mallMdfy_trsmt.phtml";
   const REQUEST_EVENT = "commerce-os-a21-price-v0524-main-submit-request";
@@ -28,14 +28,14 @@
     node = document.createElement("div");
     node.id = "commerce-os-a21-v024-status";
     node.style.cssText = "position:fixed;right:12px;top:12px;z-index:2147483647;max-width:420px;padding:10px 12px;border-radius:10px;background:#0f172a;color:#fff;font:12px/1.4 Arial,sans-serif;box-shadow:0 8px 24px rgba(15,23,42,.25)";
-    node.textContent = "Commerce OS v0.5.30 · 송신 작업 연결 대기";
+    node.textContent = "Commerce OS v0.5.31 · 송신 작업 연결 대기";
     document.documentElement.appendChild(node);
     return node;
   }
 
   function status(text, tone = "dark") {
     const node = overlay();
-    node.textContent = `Commerce OS v0.5.30 · ${text}`;
+    node.textContent = `Commerce OS v0.5.31 · ${text}`;
     node.style.background = tone === "ok" ? "#047857" : tone === "bad" ? "#b91c1c" : tone === "warn" ? "#b45309" : "#0f172a";
   }
 

@@ -92,7 +92,7 @@ function MonthlyPricePanelForMonth({ month, draftId, ready, children }: { month:
   async function bridgeReady() {
     setProgress("확장프로그램 연결 확인");
     const bridge = await monthlyPriceBridge("PING", {}, 3000);
-    if (bridge.version !== MONTHLY_PRICE_EXTENSION_VERSION && bridge.version !== "0.5.26") {
+    if (bridge.version !== MONTHLY_PRICE_EXTENSION_VERSION && bridge.version !== "0.5.30" && bridge.version !== "0.5.26") {
       throw new Error("MONTHLY_PRICE_EXTENSION_UPDATE_REQUIRED");
     }
   }
