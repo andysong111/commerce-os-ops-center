@@ -53,7 +53,7 @@ function soldOutLabel(run: CloudRun) {
 function runLabel(run: CloudRun) {
   if (run.status === "failed") return "실패";
   if (run.status === "planned") return "시험 완료";
-  return run.afterCount === 0 ? "성공 · 종료상품 0개 확인" : "성공";
+  return run.afterCount === 0 ? "성공 · 기간종료상품 0개 확인" : "성공";
 }
 
 export function DomeggookPeriodExtensionHistoryCard() {
@@ -154,10 +154,10 @@ export function DomeggookPeriodExtensionHistoryCard() {
 
   async function run(action: string, accountId?: string) {
     const selected = settings.accounts.find((account) => account.accountId === accountId);
-    if (action === "execute-now" && selected && !window.confirm(`${selected.accountId}의 기간종료 상품을 실제로 ${selected.extensionDays}일 연장하고, 판매종료 상품 중 현재수량이 0개인 상품을 9,999개로 변경합니다. 계속할까요?`)) return;
+    if (action === "execute-now" && selected && !window.confirm(`${selected.accountId}의 기간종료 상품을 실제로 ${selected.extensionDays}일 연장하고, 판매종료·재고 0개 상품과 전체상품에서 재고 1,000개 이내로 조회되는 상품을 9,999개로 변경합니다. 계속할까요?`)) return;
     if (action === "execute-all-now") {
       const accountSummary = settings.accounts.map((account) => `${account.accountId}(${account.extensionDays}일)`).join(", ");
-      if (!window.confirm(`저장된 ${settings.accounts.length}개 계정의 기간을 연장하고 판매종료·수량 0개 상품을 9,999개로 변경합니다.\n${accountSummary}\n한 계정이 실패해도 다음 계정은 계속합니다. 계속할까요?`)) return;
+      if (!window.confirm(`저장된 ${settings.accounts.length}개 계정의 기간을 연장하고 판매종료·수량 0개 상품과 전체상품의 재고 1,000개 이내 상품을 9,999개로 변경합니다.\n${accountSummary}\n한 계정이 실패해도 다음 계정은 계속합니다. 계속할까요?`)) return;
     }
     setBusy(`${action}:${accountId || "all"}`);
     setMessage("처리 중입니다.");
@@ -196,7 +196,7 @@ export function DomeggookPeriodExtensionHistoryCard() {
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.16em] text-emerald-700">다계정 로컬 자동화</p>
           <h2 className="mt-1 text-xl font-black text-slate-950">{DOMEGGOOK_RENEWAL_TITLE}</h2>
-          <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">기간종료 상품을 연장하고 판매종료 상품 중 현재수량이 0개인 상품을 9,999개로 변경한 뒤 판매중 상태를 확인합니다. 비용 발생, 로그인 계정 불일치, 완료 재조회 실패 시 해당 계정만 중단합니다.</p>
+          <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">기간종료 상품을 연장하고 판매종료·재고 0개 상품과 전체상품에서 재고 1,000개 이내로 조회되는 상품을 9,999개로 변경합니다. 옵션 상품은 도매꾹에 노출된 판매중 옵션의 수량을 갱신합니다. 비용 발생, 로그인 계정 불일치, 완료 재조회 실패 시 해당 계정만 중단합니다.</p>
         </div>
         {!cloudOnly && <button onClick={addAccount} disabled={Boolean(busy) || settings.accounts.length >= 12} className="w-fit rounded-xl border border-blue-300 bg-blue-50 px-4 py-2 text-sm font-bold text-blue-800 disabled:opacity-50">+ 계정 추가</button>}
       </div>
@@ -262,7 +262,7 @@ export function DomeggookPeriodExtensionHistoryCard() {
             <div className="overflow-x-auto rounded-2xl border border-slate-200">
               <table className="min-w-full text-left text-sm">
                 <thead className="bg-slate-50 text-xs text-slate-500"><tr>
-                  {["시작", "계정", "실행 전 종료상품", "실행 후", "판매종료 상품", "9,999개 갱신 확인", "결과"].map(label =>
+                  {["시작", "계정", "실행 전 기간종료상품", "실행 후 기간종료상품", "판매종료 상품", "재고 1,000개 이내", "9,999개 갱신 확인", "결과"].map(label =>
                     <th key={label} scope="col" className="whitespace-nowrap px-4 py-3">{label}</th>)}
                 </tr></thead>
                 <tbody className="divide-y divide-slate-100">{runs.map(run => <tr key={run.sourceEventId}>
@@ -271,6 +271,8 @@ export function DomeggookPeriodExtensionHistoryCard() {
                   <td className="px-4 py-3">{run.beforeCount === null ? "확인 실패" : `${run.beforeCount}개`}</td>
                   <td className="px-4 py-3 font-bold">{run.afterCount === null ? "-" : `${run.afterCount}개`}</td>
                   <td className="px-4 py-3">{soldOutLabel(run)}</td>
+                  <td className="px-4 py-3">{!run.lowStock ? "기록 없음" : run.lowStock.found === null ? "조회 미완료" :
+                    `${run.lowStock.found}개 조회${run.lowStock.optionUpdated ? ` · 옵션 ${run.lowStock.optionUpdated}개 갱신` : ""}${run.lowStock.optionCount ? ` · 옵션 제외 ${run.lowStock.optionCount}개` : ""}${run.lowStock.skipped > run.lowStock.optionCount ? ` · 기타 제외 ${run.lowStock.skipped - run.lowStock.optionCount}개` : ""}`}</td>
                   <td className="whitespace-nowrap px-4 py-3 font-bold">{run.mode === "dry-run" ? "시험 실행" :
                     run.verifiedStockItemNos ? `${run.verifiedStockItemNos.length}개 상품` : "기록 없음"}</td>
                   <td className="px-4 py-3">

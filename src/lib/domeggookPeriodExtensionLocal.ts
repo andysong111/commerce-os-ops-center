@@ -183,7 +183,7 @@ export async function runDomeggookAccountNow(
       ...(execute ? ["-Execute"] : []),
       ...(showChrome ? ["-ShowChrome", "-LaunchOnly"] : []),
     ]),
-    180_000,
+    110 * 60_000,
   );
 }
 

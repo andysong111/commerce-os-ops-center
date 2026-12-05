@@ -95,7 +95,7 @@ export function DomeggookPeriodExtensionCard() {
 
   async function run(action: string, accountId?: string) {
     const selected = settings.accounts.find((account) => account.accountId === accountId);
-    if (action === "execute-now" && selected && !window.confirm(`${selected.accountId}의 기간종료 상품을 실제로 ${selected.extensionDays}일 연장합니다. 계속할까요?`)) return;
+    if (action === "execute-now" && selected && !window.confirm(`${selected.accountId}의 기간종료 상품을 실제로 ${selected.extensionDays}일 연장하고 재고 1,000개 이내 상품을 9,999개로 갱신합니다. 계속할까요?`)) return;
     const busyKey = `${action}:${accountId || "all"}`;
     setBusy(busyKey);
     setMessage("처리 중입니다.");

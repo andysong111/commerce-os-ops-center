@@ -25,6 +25,7 @@ export type DomeggookCloudRun = {
   errorCode: string | null;
   errorMessage: string | null;
   verifiedStockItemNos: string[] | null;
+  lowStock: { found: number | null; skipped: number; optionCount: number; optionUpdated: number } | null;
   soldOut: { found: number | null; candidates: number; restored: number; reconciled: number; skipped: number } | null;
 };
 
@@ -74,6 +75,12 @@ function normalizedReceipt(value: unknown) {
     && Array.isArray(stock.reconciled) && Array.isArray(stock.skipped)
     ? { found: stock.found == null ? null : nullableCount(stock.found), candidates: stock.candidates.length,
       restored: stock.restored.length, reconciled: stock.reconciled.length, skipped: stock.skipped.length } : null;
+  const low = object(receipt.lowStock);
+  const lowStock = Array.isArray(low.candidates) && Array.isArray(low.skipped)
+    ? { found: low.found == null ? null : nullableCount(low.found), skipped: low.skipped.length,
+      optionCount: low.skipped.filter(entry => String(object(entry).reason || "").includes("옵션")).length,
+      optionUpdated: [...(Array.isArray(low.optionRestored) ? low.optionRestored : []), ...(Array.isArray(low.optionReconciled) ? low.optionReconciled : [])]
+        .reduce((sum, entry) => sum + (Array.isArray(entry?.codes) ? entry.codes.length : 0), 0) } : null;
   const verification = text(receipt.verification, 120) || null;
   const beforeCount = nullableCount(before.totalCount ?? plan.totalCount);
   const afterCount = nullableCount(after.totalCount)
@@ -100,6 +107,7 @@ function normalizedReceipt(value: unknown) {
       errorMessage: text(error.message, 500) || null,
       verifiedStockItemNos: verifiedStockItems(receipt),
       soldOut,
+      lowStock,
     },
   };
 }
