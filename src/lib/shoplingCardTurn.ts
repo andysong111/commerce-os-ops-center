@@ -140,6 +140,12 @@ export async function acquireShoplingTurn(kind: CardKind, key: string, label: st
   return {
     waited,
     begin: arm,
+    async readSavedPrices(goodsKey: string) {
+      if (kind !== "preview" || armed || !/^\d+$/.test(goodsKey) || (await request(ticket, "take")).state !== "active")
+        throw new Error("샵플링 원장 조회 차례를 확인하세요.");
+      // An abandoned read-only ticket may expire normally, including on another machine.
+      return monthlyPriceBridge("READ", { goodsKey });
+    },
     observeStock(job: { jobId: string; barcode: string; desiredStatus: string }) {
       const p: StockProof = { type: "stock", jobId: job.jobId, barcode: job.barcode, desiredStatus: job.desiredStatus, since: Date.now() };
       if (!armed) throw new Error("샵플링 전송 차례가 확인되지 않았습니다.");
