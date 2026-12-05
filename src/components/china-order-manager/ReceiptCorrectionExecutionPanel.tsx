@@ -272,7 +272,7 @@ export function ReceiptCorrectionExecutionPanel({
               activity={activity} getProof={getProof} recovery="splitFloor" />
           )}
           {!recovery && job.done && job.outcomes.some(o => rejectionKind(o) === "split") && (
-            <ReceiptDomeSplitPanel draftId={draftId} month={month} disabled={busy || previewBusy}>
+            <ReceiptDomeSplitPanel key={draftId+":"+month} draftId={draftId} month={month} disabled={busy || previewBusy}>
               <ReceiptCorrectionExecutionPanel draftId={draftId} month={month} previewBusy={busy || previewBusy}
                  activity={activity} getProof={getProof} recovery="split" />
             </ReceiptDomeSplitPanel>

@@ -115,6 +115,80 @@ try {
     { ...target, link: { ...link, code: "wrong" } },
   ])
     await assert.rejects(() => processFile(invalid));
+  // Exercise the same controls the operator uses, with all marketplace traffic blocked.
+  const build = await tools("esbuild").build({
+    stdin: {
+      contents:
+        'import React from "react";import {createRoot} from "react-dom/client";import {ReceiptDomeSplitPanel} from "./src/components/china-order-manager/ReceiptDomeSplitPanel";createRoot(document.getElementById("app")).render(<ReceiptDomeSplitPanel draftId="qa" month="2026-11" disabled={false}><button>QA 실제 송신</button></ReceiptDomeSplitPanel>);',
+      loader: "tsx",
+      resolveDir: process.cwd(),
+    },
+    write: false,
+    bundle: true,
+    jsx: "automatic",
+    platform: "browser",
+    format: "iife",
+    define: { "process.env.NODE_ENV": '"production"' },
+  });
+  const fixture = {
+    ...target,
+    cloneCode: "BCE5-1f_DOME_121080",
+    reason: "",
+    peerCount: 8,
+  };
+  await page.evaluate((item) => {
+    window.qaState = "";
+    window.qaWrites = 0;
+    window.fetch = async (input, opts) => {
+      if (
+        !String(input).startsWith(
+          "/api/china-order-manager/receipt-universe/dome-split?",
+        )
+      )
+        throw Error("Unexpected endpoint");
+      if (opts?.method === "POST") {
+        window.qaState = "copy";
+        window.qaWrites++;
+      }
+      return new Response(
+        JSON.stringify({
+          items: window.qaState ? [{ ...item, state: window.qaState }] : [],
+        }),
+        { headers: { "content-type": "application/json" } },
+      );
+    };
+    document.body.innerHTML = '<div id="app"></div>';
+  }, fixture);
+  await page.addScriptTag({ content: build.outputFiles[0].text });
+  await page
+    .getByRole("button", { name: "붙이는 줄자 도매꾹 전용 코드 분리" })
+    .click();
+  assert.ok(
+    (
+      await page
+        .getByRole("link", { name: "A4 원본 상품 복사창 열기" })
+        .getAttribute("href")
+    ).endsWith("prod_id=" + link.key),
+  );
+  assert.equal(
+    await page.getByRole("button", { name: "QA 실제 송신" }).count(),
+    0,
+  );
+  await page.evaluate(() => (window.qaState = "map"));
+  await page
+    .getByRole("button", { name: "도매꾹 전용 연결 다시 확인" })
+    .click();
+  await page.getByLabel("방금 저장한 A25 수정용 엑셀").waitFor();
+  assert.equal(
+    await page.getByRole("button", { name: "QA 실제 송신" }).count(),
+    0,
+  );
+  await page.evaluate(() => (window.qaState = "ready"));
+  await page
+    .getByRole("button", { name: "도매꾹 전용 연결 다시 확인" })
+    .click();
+  await page.getByRole("button", { name: "QA 실제 송신" }).waitFor();
+  assert.equal(await page.evaluate(() => window.qaWrites), 1);
   console.log(
     "A25 passed: only F2 changed, all other sheet cells and package parts retained; four mismatched targets blocked.",
   );

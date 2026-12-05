@@ -167,20 +167,19 @@ export async function prepareDomeSplits(
     throw Error(
       "분리 시작 전에 같은 전용 코드가 이미 있습니다. 중복 생성 보류",
     );
-  const res = await db
-    .from("commerce_operation_runs")
-    .upsert(
-      {
-        operation_type: operation,
-        source_event_id: id,
-        source: "ops-center",
-        correlation_id: id,
-        status: "AWAITING_APPROVAL",
-        input_snapshot: { anchors: snapshot },
-        result_snapshot: {},
-      },
-      { onConflict: "source_event_id", ignoreDuplicates: true },
-    );
+  const res = await db.from("commerce_operation_runs").upsert(
+    {
+      operation_type: operation,
+      source_event_id: id,
+      source: "ops-center",
+      correlation_id: id,
+      status: "SUCCEEDED",
+      finished_at: new Date().toISOString(),
+      input_snapshot: { anchors: snapshot },
+      result_snapshot: {},
+    },
+    { onConflict: "source_event_id", ignoreDuplicates: true },
+  );
   if (res.error) throw Error("분리 전 원장 기준 저장 실패");
   return (await readAnchorSet(draftId, month)).anchors ?? [];
 }

@@ -1,9 +1,6 @@
 "use client";
-import { useState, useEffect, type ReactNode } from "react";
-import {
-  replaceMappingKeys,
-  type MappingTarget,
-} from "@/lib/receiptDomeMappingWorkbook";
+import { useState, useEffect, useCallback, type ReactNode } from "react";
+import type { MappingTarget } from "@/lib/receiptDomeMappingWorkbook";
 type Item = MappingTarget & {
   cloneCode: string;
   state: string;
@@ -27,25 +24,30 @@ export function ReceiptDomeSplitPanel({
   const url =
     "/api/china-order-manager/receipt-universe/dome-split?" +
     new URLSearchParams({ draftId, month });
-  async function read(create = false, signal?: AbortSignal) {
-    const r = await fetch(url, {
-      method: create ? "POST" : "GET",
-      cache: "no-store",
-      signal,
-    });
-    const data = await r.json();
-    if (!r.ok) throw Error(data.message ?? "분리 원장 조회 실패");
-    if (!signal?.aborted) setItems(data.items);
-    return data.items as Item[];
-  }
+  const read = useCallback(
+    async (create = false, signal?: AbortSignal) => {
+      const r = await fetch(url, {
+        method: create ? "POST" : "GET",
+        cache: "no-store",
+        signal,
+      });
+      const data = await r.json();
+      if (!r.ok) throw Error(data.message ?? "분리 원장 조회 실패");
+      return data.items as Item[];
+    },
+    [url],
+  );
   useEffect(() => {
     const ctl = new AbortController();
-    setItems([]);
-    read(false, ctl.signal).catch((e) => {
-      if (!ctl.signal.aborted) setStatus(e.message);
-    });
+    read(false, ctl.signal)
+      .then((items) => {
+        if (!ctl.signal.aborted) setItems(items);
+      })
+      .catch((e) => {
+        if (!ctl.signal.aborted) setStatus(e.message);
+      });
     return () => ctl.abort();
-  }, [url]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [read]);
   async function run(fn: () => Promise<void>) {
     setBusy(true);
     setStatus("");
@@ -67,7 +69,7 @@ export function ReceiptDomeSplitPanel({
         className="rounded bg-cyan-300 px-2 py-1 font-bold text-slate-950"
         onClick={() =>
           void run(async () => {
-            await read(!items.length);
+            setItems(await read(!items.length));
           })
         }
       >
@@ -144,7 +146,14 @@ export function ReceiptDomeSplitPanel({
                 e.target.value = "";
                 if (!file) return;
                 void run(async () => {
-                  const fresh = (await read()).filter((i) => i.state === "map");
+                  const current = await read();
+                  setItems(current);
+                  const fresh = current.filter((i) => i.state === "map");
+                  if (Date.now() - file.lastModified > 30 * 60_000)
+                    throw Error("A25에서 대상 행을 다시 EXCEL 저장하세요.");
+                  const { replaceMappingKeys } = await import(
+                    "@/lib/receiptDomeMappingWorkbook"
+                  );
                   const out = replaceMappingKeys(
                     new Uint8Array(await file.arrayBuffer()),
                     fresh,
