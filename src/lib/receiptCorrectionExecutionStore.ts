@@ -121,6 +121,47 @@ export async function correctionStatus(id: unknown, cycle: unknown, recovery?: R
   );
   return job ? view(job) : null;
 }
+// A4 only edits a code from the finished supplier job. The server owns all before/after values.
+export async function localSupplierEdit(input: {
+  draftId: unknown; month: unknown; jobId: string; linkId: string; action: "inspect" | "claim";
+  ticket?: {id?: string; secret?: string};
+}) {
+  const draftId = purchaseRunDraftId(input.draftId), month = monthlyMonth(input.month);
+  const db = await monthlyDb();
+  const job = await lookup(db, draftId, month, "supplier");
+  if (!job || job.id !== input.jobId || job.result_snapshot.index !== job.input_snapshot.rows.length)
+    throw Error("기존 공급사코드 작업 종료와 차시를 확인하세요.");
+  const outcome = job.result_snapshot.outcomes.find(o => o.id === input.linkId && supplierReadbackHold(o));
+  const row = outcome && job.input_snapshot.rows.find(r => exactDomeRow(r, outcome));
+  const saved = job.input_snapshot.supplierChanges?.[input.linkId];
+  if (!row || !saved || supplierChange(saved.before, row.codes).after !== saved.after)
+    throw Error("기존 보류 기록과 상품코드가 일치하지 않습니다.");
+  const key = row.link.key;
+  const api = new ShoplingReadClient(shoplingReadConfigFromEnv(process.env));
+  const values = await api.readProductsByIds([key], {verifyProductList:true});
+  const current = retainedProductCode(values, key);
+  const owners = await api.readProductsByPartnerCodes([saved.after], {verifyProductList:true});
+  checkSupplierOwners(key, saved, current, owners.filter(p => p.ptn_goods_cd === saved.after));
+  const item = {key, group:row.group, before:saved.before, after:saved.after};
+  if (current === saved.after) return {...item, state:"confirmed" as const};
+  const attempts = job.result_snapshot.localSupplierSaves || [];
+  if (attempts.includes(key)) return {...item, state:"pending" as const};
+  if (input.action === "inspect") return {...item, state:"ready" as const};
+  const basis = await correctionBasis(draftId, month);
+  const fresh = basis.eligible.find(r => exactDomeRow(r, outcome!));
+  if (!fresh || correctionPolicyKey(row) !== correctionPolicyKey(fresh))
+    throw Error("계정 또는 입고 정책이 변경되어 저장을 보류했습니다.");
+  await requireCorrectionTurn(sourceId(draftId, month), input.ticket);
+  // CAS before native click. Never grant a second save after timeout, refresh or another operator.
+  const p = job.result_snapshot;
+  const claim = await db.from("commerce_operation_runs").update({
+    result_snapshot: {...p, version:p.version + 1, localSupplierSaves:[...attempts, key]},
+  }).eq("id",job.id).eq("result_snapshot->>version",String(p.version)).select("id");
+  if (claim.error || !Array.isArray(claim.data) || claim.data.length !== 1)
+    throw Error("기존 저장 시도를 먼저 확인하세요.");
+  return {...item, state:"permitted" as const};
+}
+
 export async function hasCorrectionReceipt(id: unknown, cycle: unknown, token: string) {
   if (!/^[0-9a-f]{64}$/.test(token)) return false;
   const db = await monthlyDb();

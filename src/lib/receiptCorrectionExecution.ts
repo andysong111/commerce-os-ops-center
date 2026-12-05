@@ -77,6 +77,7 @@ export type Outcome = {
   stages: Stage[];
 };
 export type Progress = {
+  localSupplierSaves?: string[];
   writeNote?: string;
   version: number;
   index: number;

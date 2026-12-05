@@ -131,6 +131,7 @@ jobs:
           node scripts/monthly-price-owned-windows-check.mjs
           node scripts/monthly-price-minimum-browser-check.mjs
           node scripts/monthly-price-dome-split-browser-check.mjs
+          node scripts/monthly-price-supplier-editor-browser-check.mjs
           node scripts/receipt-seo-browser-check.mjs
           node scripts/restock-alerts-browser-check.mjs
       - name: Checkpoint source and validation evidence

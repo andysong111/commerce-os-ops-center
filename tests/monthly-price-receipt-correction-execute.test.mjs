@@ -235,13 +235,14 @@ function harness({ initiallyCorrect = false, ambiguous = false, parent = null, p
   const db = {
     from() {
       let update = null,
-        version, source;
+        version, source, updateId;
       const q = {
         select() {
           return q;
         },
         eq(k, v) {
           if (k === "source_event_id") source = v;
+          if (k === "id") updateId = v;
           if (k === "result_snapshot->>version") version = Number(v);
           return q;
         },
@@ -261,7 +262,11 @@ function harness({ initiallyCorrect = false, ambiguous = false, parent = null, p
           return q;
         },
         then(resolve) {
-          if (!update || j.result_snapshot.version !== version)
+          if (update && parent && j?.id !== updateId && updateId === parent.id && parent.result_snapshot.version === version) {
+            Object.assign(parent, structuredClone(update));
+            return resolve({data:[structuredClone(parent)]});
+          }
+          if (!update || !j || j.result_snapshot.version !== version)
             return resolve({ data: [] });
           j = { ...j, ...structuredClone(update) };
           return resolve({ data: [structuredClone(j)] });
@@ -540,4 +545,24 @@ test("November supplier readback mismatch can resume after native edit; no repea
     assert.equal(h.count(),0);
   }
   assert.equal(domeRepair.supplierReadbackHold({...parent.result_snapshot.outcomes[0],receipts:[{}]}),false);
+});
+
+test("A4 local save grants at most one claim per held goods key and reconciles lost replies by owner readback", async()=>{
+  const active={...row,codes:["BDE1-1"]}, change={before:"BDE1-1(36)",after:"BDE1-1_36"};
+  const parent={id:"supplier-job",input_snapshot:{rows:[active],supplierChanges:{[link.id]:change}},
+    result_snapshot:model.finishLink(active,{...model.initialProgress(),attempts:["supplier"]},"확인 필요","저장 시도 후 원장 재조회 불일치 · supplier")};
+  const req={jobId:parent.id,linkId:link.id,draftId:"draft",month:"2026-11",action:"claim"};
+  const instance = (code=change.before, extra={}) => harness({activeRow:active,parent,supplierCode:code,forbidMarket:true,...extra}).api;
+  const api=instance();
+  assert.equal((await api.localSupplierEdit({...req,action:"inspect"})).state,"ready");
+  await assert.rejects(()=>api.localSupplierEdit({...req,jobId:"another"}));
+  await assert.rejects(()=>api.localSupplierEdit({...req,linkId:"unknown"}));
+  await assert.rejects(()=>instance(change.before,{collision:true}).localSupplierEdit(req));
+  await assert.rejects(()=>instance(change.before,{activeRow:{...active,target:1}}).localSupplierEdit(req));
+  const concurrent=await Promise.allSettled([api.localSupplierEdit(req),api.localSupplierEdit(req)]);
+  assert.equal(concurrent.filter(r=>r.status==="fulfilled" && r.value.state==="permitted").length,1);
+  assert.equal((await api.localSupplierEdit(req)).state,"pending");
+  assert.equal((await instance(change.after).localSupplierEdit(req)).state,"confirmed");
+  await assert.rejects(()=>instance("unrelated").localSupplierEdit(req));
+  assert.deepEqual(Array.from(parent.result_snapshot.localSupplierSaves),[link.key]);
 });

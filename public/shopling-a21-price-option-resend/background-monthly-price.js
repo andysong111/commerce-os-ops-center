@@ -1,6 +1,6 @@
 /* global chrome, collectMonthlyPricePage, collectMonthlyRegisteredMarketPage, inspectMonthlyRegisteredMarketFrame, advanceMonthlyRegisteredMarketPage,
  loadState, saveState, publicState, buildBatches, addJobs, baselinePopupTabs, pump, startRun */
-importScripts("background-v044.js", "monthly-price-dom.js", "silver-minimum.js", "receipt-serial.js");
+importScripts("background-v044.js", "monthly-price-dom.js", "silver-minimum.js", "receipt-serial.js", "supplier-editor.js");
 
 (() => {
   const ORIGIN = "https://commerce-os-ops-center.vercel.app";
@@ -894,7 +894,7 @@ importScripts("background-v044.js", "monthly-price-dom.js", "silver-minimum.js",
       const sourceUrl = source?.url || SHOPLING_SOURCE_URL;
       if (current?.monthlyToken || current?.monthlyBatchId) await remember(current);
       const state = {
-        version: "0.5.31",
+        version: "0.5.32",
         runId: `monthly-batch-${payload.batchId}`,
         monthlyBatchId: payload.batchId,
         monthlyItems: items,
@@ -988,7 +988,7 @@ importScripts("background-v044.js", "monthly-price-dom.js", "silver-minimum.js",
       const sourceUrl = source?.url || SHOPLING_SOURCE_URL;
       if (current?.monthlyToken) await remember(current);
       const batches = buildBatches([{ goodsKey: item.goodsKey }]);
-      const state = { version: "0.5.31", runId: `monthly-${payload.token}`, monthlyToken: payload.token, monthlyGoodsKey: item.goodsKey,
+      const state = { version: "0.5.32", runId: `monthly-${payload.token}`, monthlyToken: payload.token, monthlyGoodsKey: item.goodsKey,
         monthlySubmitOnly: item.transmission.completionBasis === "SHOPLING_SUBMIT",
         monthlyNeedsSellingStatus: item.transmission.completionBasis !== "SHOPLING_SUBMIT" && item.plan.saleStatusTransition?.target === "B",
         monthlyRestoreSoldOut: item.transmission.completionBasis !== "SHOPLING_SUBMIT" && item.plan.saleStatusTransition?.restoreAfterTransmission === true,
@@ -1016,7 +1016,8 @@ importScripts("background-v044.js", "monthly-price-dom.js", "silver-minimum.js",
         const payload = message.payload || {};
         const command=message.type.slice("MONTHLY_PRICE_".length);
         if (["SERIAL_SCAN","SERIAL_INIT","SERIAL_POLL","SERIAL_RESULT"].includes(command))return sendResponse({ok:true,report:await receiptSerial(command,payload)});
-        if (message.type === "MONTHLY_PRICE_PING") return sendResponse({ ok: true, version: "0.5.31" });
+        if (command === "SUPPLIER_EDIT") return sendResponse({ok:true, report:await supplierEditor.run(sender,payload)});
+        if (message.type === "MONTHLY_PRICE_PING") return sendResponse({ ok: true, version: "0.5.32", report:{supplierEditor:true} });
         if (message.type === "MONTHLY_PRICE_LOGIN_OPEN" || message.type === "MONTHLY_PRICE_LOGIN_STATUS") {
           return sendResponse({ ok: true, loginState: await loginWindow(sender, message.type === "MONTHLY_PRICE_LOGIN_OPEN", payload.expired === true) });
         }
