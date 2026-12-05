@@ -35,6 +35,7 @@ export type CorrectionRow = {
   name: string;
   codes: string[];
   base: number | null;
+  pack?: number;
   target: number | null;
   onSale: boolean | null;
   parent: "전환 필요" | "확인 필요" | "일치" | "제외";
@@ -125,6 +126,7 @@ export function correctionRow(input: {
     group: group ?? hits[0]?.group ?? "",
     codes,
     base: match?.base ?? null,
+    pack: match?.pack,
     onSale: match?.onSale ?? null,
     target: null,
     parent: "확인 필요",

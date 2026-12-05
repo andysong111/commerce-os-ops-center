@@ -224,6 +224,13 @@ function buildModifyXml(
   variant: ShoplingOptionVariant,
   target: "B" | "C",
 ) {
+  return buildExactOptionFieldsXml(config,variant,{status:target});
+}
+
+export function buildExactOptionFieldsXml(
+  config: Pick<ShoplingReadConfig,"loginId"|"companyId"|"authKey">,
+  variant: ShoplingOptionVariant, change:{status?:"B"|"C"; amount?:number},
+) {
   if (!variant.selection.length) {
     throw new Error("SHOPLING_OPTION_SELECTION_REQUIRED");
   }
@@ -240,11 +247,30 @@ function buildModifyXml(
       (selection) =>
         `<optList><title>${cdata(selection.title)}</title><value>${cdata(selection.value)}</value></optList>`,
     ),
-    `<optStatus>${target}</optStatus>`,
+    ...(change.status ? [`<optStatus>${change.status}</optStatus>`] : []),
+    ...(change.amount !== undefined ? [`<optAmt>${change.amount}</optAmt>`] : []),
     "</options>",
     "</goodsInfo>",
     "</apiProdMdy></reqst>",
   ]);
+}
+
+/** Update only the selected combination. Some old goods share one B-code across options. */
+export async function correctReceiptOption(key:string, id:string, barcode:string,
+  expected:{state:string; amount:number}, change:{status?:"B";amount?:number}) {
+  const config=shoplingReadConfigFromEnv(process.env);
+  const rows=await readVariants(config,[key]);
+  const matches=rows.filter(r=>r.goodsKey===key && r.optionId===id && r.partnerOptionCode===barcode);
+  const row=matches[0];
+  if(matches.length!==1 || !row.selection.length || !["B","C"].includes(row.optionStatus) ||
+    row.productSaleStatus!=="B" || row.optionStatus!==expected.state || row.optionAdjustment!==expected.amount ||
+    row.selection.some(s=>!s.title || !s.value || /[,，]/.test(s.title+s.value)) ||
+    rows.filter(r=>JSON.stringify(r.selection)===JSON.stringify(row.selection)).length!==1 ||
+    (change.amount!==undefined && (!Number.isSafeInteger(change.amount)||change.amount<0||change.amount>100000000)) ||
+    (change.amount===undefined && change.status===undefined)) throw Error("입고 옵션의 선택값·원래 상태가 달라졌습니다.");
+  const body=await postXml(process.env.SHOPLING_PRODUCTS_MODIFY_API_URL?.trim()||DEFAULT_MODIFY_URL,
+    buildExactOptionFieldsXml(config,row,change),"commerce-os-receipt-correction/1.0");
+  parseModifyResponse(body,key);
 }
 
 function parseModifyResponse(body: string, goodsKey: string) {

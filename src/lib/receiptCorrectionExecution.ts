@@ -1,0 +1,283 @@
+import type { CorrectionRow } from "./receiptUniverseCorrections";
+import {
+  compareSavedPrices,
+  type PreviewItem,
+} from "./receiptCorrectionPreview.ts";
+import {
+  matchStorefront,
+  type StorefrontObservation,
+} from "./receiptMarketObservation.ts";
+import {
+  monthlyMallPrices,
+  monthlyValidateObservation,
+} from "./monthlyPriceObservation.ts";
+import { manualHash } from "./receiptManualFlow.ts";
+import type { SerialReceipt } from "./receiptSerialFlow";
+
+export const stages = ["parent", "options", "price"] as const;
+// JSONB may reorder keys. Hash only the identities and policy inputs that authorize writes.
+export function correctionPolicyKey(r: CorrectionRow) {
+  return manualHash([
+    "receipt-correction-policy-v1",
+    r.link.id,
+    r.link.key,
+    r.link.mall,
+    r.link.account,
+    r.link.code,
+    r.group,
+    r.price,
+    r.target,
+    r.pack,
+    r.options === "해당 없음",
+    r.details
+      .map((d) => [
+        d.optionId,
+        d.barcode,
+        d.name,
+        d.cost,
+        d.units,
+        d.offer,
+        d.targetSurcharge,
+      ])
+      .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+  ]);
+}
+export type Stage = (typeof stages)[number];
+export type Edit =
+  | { kind: "parent" }
+  | {
+      kind: "option";
+      id: string;
+      code: string;
+      state: string;
+      saved: number;
+      amount?: number;
+      status?: "B";
+    }
+  | {
+      kind: "price";
+      before: ReturnType<typeof monthlyMallPrices>;
+      target: number;
+    };
+export type Outcome = {
+  id: string;
+  key: string;
+  market: string;
+  account: string;
+  marketChecked?: boolean;
+  result: "반영 확인" | "확인 필요" | "마켓 거절";
+  reason: string;
+  receipts: SerialReceipt[];
+  stages: Stage[];
+};
+export type Progress = {
+  version: number;
+  index: number;
+  phase: "inspect" | "writing" | "send" | "market";
+  attempts: string[];
+  stages: Stage[];
+  receipts: SerialReceipt[];
+  permit?: string;
+  until?: number;
+  outcomes: Outcome[];
+};
+export function initialProgress(): Progress {
+  return {
+    version: 0,
+    index: 0,
+    phase: "inspect",
+    attempts: [],
+    stages: [],
+    receipts: [],
+    outcomes: [],
+  };
+}
+export function policyMarketResult(
+  row: CorrectionRow,
+  market: StorefrontObservation,
+) {
+  if (
+    !row.pack ||
+    !row.target ||
+    !sameMarket(row, market) ||
+    market.pack !== row.pack
+  )
+    return "마켓 계정·판매단위 확인 필요";
+  return matchStorefront(market, {
+    base: row.target,
+    pack: row.pack,
+    multi: row.options !== "해당 없음",
+    options: row.details.map((d) => ({
+      names: [d.name],
+      amount: d.targetSurcharge ?? 0,
+    })),
+  });
+}
+function sameMarket(row: CorrectionRow, market: StorefrontObservation) {
+  const { link } = row;
+  return (
+    market.state === "observed" &&
+    market.link.id === link.id &&
+    market.link.account === link.account &&
+    market.link.key === link.key &&
+    market.link.mall === link.mall &&
+    market.link.code === link.code
+  );
+}
+export function correctionDecision(
+  row: CorrectionRow,
+  stored: PreviewItem["stored"],
+  evidence: unknown,
+  market: StorefrontObservation,
+) {
+  const edits: Edit[] = [];
+  if (
+    !row.target ||
+    !row.pack ||
+    !sameMarket(row, market) ||
+    market.pack !== row.pack ||
+    market.onSale === undefined ||
+    !market.base
+  )
+    throw Error("현재 마켓 상품·계정·구성 수량·가격 확인 필요");
+  if (
+    !row.details.length ||
+    row.details.some(
+      (d) =>
+        !d.cost ||
+        d.units !== row.pack ||
+        !d.offer ||
+        (row.options !== "해당 없음" &&
+          (d.targetSurcharge === null || d.targetSurcharge < 0)) ||
+        row.target! + (row.options === "해당 없음" ? 0 : d.targetSurcharge!) !==
+          d.offer,
+    )
+  )
+    throw Error("최신 입고원가로 계산한 마켓·그룹별 옵션 구매가 확인 필요");
+  const preview = compareSavedPrices(
+    {
+      link: row.link,
+      name: row.name,
+      market: row.market,
+      group: row.group,
+      direction: row.price,
+      base: market.base,
+      target: row.target,
+      stored,
+    },
+    evidence,
+  );
+  if (preview.issues.length) throw Error(preview.issues.join(" · "));
+  const norm = (s: string) =>
+    s.normalize("NFKC").replace(/[\s/]/g, "").toLowerCase();
+  if (
+    stored.options.length &&
+    (!market.options ||
+      market.options.length !== stored.options.length ||
+      row.details.some(
+        (d) =>
+          !d.name ||
+          market.options!.filter((o) => norm(o.name) === norm(d.name))
+            .length !== 1,
+      ) ||
+      new Set(row.details.map((d) => norm(d.name))).size !==
+        stored.options.length)
+  )
+    throw Error("실제 판매 옵션의 이름·구성 수량 확인 필요");
+  if (!stored.options.length && market.options?.length)
+    throw Error("실제 마켓에 추가 옵션이 있어 상품 구성 확인 필요");
+  if (stored.parent === "품절") edits.push({ kind: "parent" });
+  for (const o of stored.options) {
+    if (o.target === null || o.saved === null)
+      throw Error("옵션 추가금 확인 필요");
+    if (o.state === "품절" || o.saved !== o.target)
+      edits.push({
+        kind: "option",
+        id: o.id,
+        code: o.code,
+        state: o.state === "판매중" ? "B" : "C",
+        saved: o.saved,
+        ...(o.state === "품절" ? { status: "B" as const } : {}),
+        ...(o.saved !== o.target ? { amount: o.target } : {}),
+      });
+  }
+  const before = monthlyMallPrices(
+    monthlyValidateObservation(evidence, row.link.key),
+    row.link.mall,
+  );
+  if (
+    before.sellPrice !== row.target ||
+    before.consumerPrice !== row.target * 2
+  )
+    edits.push({ kind: "price", before, target: row.target });
+  const needs = new Set<Stage>();
+  if (stored.parent === "품절" || !market.onSale) needs.add("parent");
+  if (
+    stored.options.length &&
+    (edits.some((e) => e.kind === "option") ||
+      !market.onSale ||
+      row.details.some((d) => {
+        const options = market.options?.filter(
+          (o) => norm(o.name) === norm(d.name),
+        );
+        return (
+          options?.length === 1 &&
+          (!options[0].available || options[0].surcharge !== d.targetSurcharge)
+        );
+      }))
+  )
+    needs.add("options");
+  if (market.base !== row.target || edits.some((e) => e.kind === "price"))
+    needs.add("price");
+  return { edits, stages: stages.filter((s) => needs.has(s)) };
+}
+export function editId(edit: Edit) {
+  return edit.kind === "option" ? "option:" + edit.id : edit.kind;
+}
+export function batchFor(jobId: string, row: CorrectionRow, p: Progress) {
+  const stage = p.stages[p.receipts.length];
+  if (!stage || !row.target) throw Error("진행할 송신 단계가 없습니다.");
+  const rows = [
+    {
+      id: row.link.id,
+      key: row.link.key,
+      mall: row.link.mall,
+      label: row.market,
+      account: row.link.account,
+      code: row.link.code,
+      expectedPrice: row.target,
+    },
+  ];
+  return {
+    stage,
+    token: manualHash(["receipt-correction-v1", jobId, stage, rows]),
+    rows,
+    offset: 0,
+  };
+}
+export function finishLink(
+  row: CorrectionRow,
+  p: Progress,
+  result: Outcome["result"],
+  reason: string,
+): Progress {
+  return {
+    ...initialProgress(),
+    index: p.index + 1,
+    version: p.version,
+    outcomes: [
+      ...p.outcomes,
+      {
+        id: row.link.id,
+        key: row.link.key,
+        market: row.market,
+        account: row.link.account,
+        result,
+        reason,
+        marketChecked: p.phase === "market",
+        stages: p.stages.slice(0, p.receipts.length),
+        receipts: p.receipts,
+      },
+    ],
+  };
+}

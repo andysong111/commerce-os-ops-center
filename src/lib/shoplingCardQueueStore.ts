@@ -6,6 +6,15 @@ import { SHOPLING_STOCK_STATUS_SYNC_OPERATION_TYPE } from "./inventoryStockContr
 
 const rowKey = "shopling:ops-card-dispatch:v1";
 
+export async function requireCorrectionTurn(key:string, ticket:{id?:string;secret?:string}|undefined) {
+  const db=await createSupabaseAdminClient();
+  if(!db || !ticket?.id || !ticket.secret)throw Error("원장 수정 실행 차례 확인 필요");
+  const result=await db.from("commerce_operation_runs").select("result_snapshot").eq("source_event_id",rowKey).maybeSingle();
+  const active=(result.data as {result_snapshot?: CardQueue} | null)?.result_snapshot?.active;
+  if(result.error || !active?.armed || active.kind!=="receipt" || active.key!==key || active.id!==ticket.id || active.secret!==ticket.secret)
+    throw Error("원래 샵플링 실행 대기열에서 이어가세요.");
+}
+
 // Only the browser that owns this armed ticket can request its archived popup coordinates.
 export async function inspectReceiptTurn(ticket: CardRequest) {
   if (ticket.kind !== "receipt" || !ticket.key.startsWith("receipt-onsale:")) return null;

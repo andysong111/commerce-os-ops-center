@@ -115,6 +115,11 @@ export async function acquireShoplingTurn(kind: CardKind, key: string, label: st
       if (result.state === "active") break;
       if (result.state === "duplicate") {
         waited = true;
+        if(kind==="receipt" && key.startsWith("receipt-correction:") && result.blocker && localStorage.getItem(storageKey(result.blocker))){
+          if(await reconcile(result.blocker))continue;
+          notice("기존 원장 수정 또는 원래 송신창 종료 확인 중");
+          await sleep(2000);continue;
+        }
         if (result.blocker && await reconcile(result.blocker).catch(() => false)) continue;
         throw new Error("같은 샵플링 요청이 이미 등록되어 있습니다. 기존 요청이 이어집니다.");
       }
@@ -139,6 +144,7 @@ export async function acquireShoplingTurn(kind: CardKind, key: string, label: st
   }
   return {
     waited,
+    correctionTicket: {id:ticket.id, secret:ticket.secret},
     begin: arm,
     async readSavedPrices(goodsKey: string) {
       if (kind !== "preview" || armed || !/^\d+$/.test(goodsKey) || (await request(ticket, "take")).state !== "active")
@@ -196,10 +202,10 @@ export async function acquireShoplingTurn(kind: CardKind, key: string, label: st
       }
       return response;
     },
-    async write<T>(operation: () => Promise<T>) {
+    async write<T>(operation: () => Promise<T>, settleMs=90000) {
       // The price API runs for at most 60 s. A lost response is reconciled by its existing item ledger.
       await arm();
-      entry.settleAfter = Date.now() + 90000; save(entry);
+      entry.settleAfter = Date.now() + settleMs; save(entry);
       const result = await operation().catch(error => {
         if (error instanceof ShoplingWriteResponseError) { delete entry.settleAfter; save(entry); }
         throw error;

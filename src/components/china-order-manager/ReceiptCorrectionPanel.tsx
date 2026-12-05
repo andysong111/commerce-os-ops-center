@@ -81,6 +81,7 @@ export function ReceiptCorrectionPanel({
           {error}
         </p>
       )}
+      <ReceiptPreviewPanel draftId={draftId} month={month} />
       {result && (
         <>
           <p>
@@ -108,7 +109,6 @@ export function ReceiptCorrectionPanel({
               </button>
             ))}
           </div>
-          <ReceiptPreviewPanel key={draftId + "/" + month + "/" + result.checkedAt} draftId={draftId} month={month} />
           {result.unlinkedCodes.length > 0 && (
             <p className="text-amber-300">
               활성 마켓 연동 연결 확인 · {result.unlinkedCodes.join(", ")}
