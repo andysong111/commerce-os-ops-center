@@ -148,6 +148,32 @@ export function ReceiptCorrectionExecutionPanel({
             처리 {job.index}/{job.total}개 연동 · 반영 확인 {confirmed} · 마켓
             거절 {refused} · 확인 필요 {held}
           </p>
+          <table className="w-full text-left">
+            <thead>
+              <tr>
+                <th>송신 단계</th>
+                <th>결과 수신</th>
+                <th>마켓 거절</th>
+              </tr>
+            </thead>
+            <tbody>
+              {job.stageResults?.map((r) => (
+                <tr key={r.stage}>
+                  <td>
+                    {
+                      {
+                        parent: "상품 판매중",
+                        options: "입고 옵션",
+                        price: "쇼핑몰별 판매가",
+                      }[r.stage]
+                    }
+                  </td>
+                  <td>{r.confirmed}</td>
+                  <td>{r.rejected}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
           <details>
             <summary>마켓 계정별 결과</summary>
             <div className="max-h-64 overflow-auto">
@@ -155,6 +181,13 @@ export function ReceiptCorrectionExecutionPanel({
                 <p key={o.id}>
                   {o.key} · {o.market} {o.account} · {o.result} · {o.reason} ·
                   원래 결과창 {o.receipts.length}건
+                  {o.observed?.base !== undefined && o.target && (
+                    <span>
+                      {" "}
+                      · 조회 기본가 {o.observed.base.toLocaleString("ko-KR")}원
+                      / 정책가 {o.target.toLocaleString("ko-KR")}원
+                    </span>
+                  )}
                 </p>
               ))}
             </div>

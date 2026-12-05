@@ -62,6 +62,18 @@ function view(j: Job) {
     market: row?.market,
     until: p.until,
     owner: p.permit,
+    stageResults: stages.map((stage) => {
+      const receipts = [...p.outcomes, p].flatMap((o) =>
+        o.receipts.filter((_, i) => o.stages[i] === stage),
+      );
+      return {
+        stage,
+        confirmed: receipts.length,
+        rejected: receipts.filter((r) =>
+          r.rows.some((x) => x.outcome === "failure"),
+        ).length,
+      };
+    }),
     batch: row && p.phase === "send" ? batchFor(j.id, row, p) : null,
     outcomes: p.outcomes,
   };
@@ -274,13 +286,12 @@ export async function correctionAction(body: RequestBody) {
     );
     const target = s.rows.find((r) => r.link.id === body.linkId);
     if (i < 0 || !target) throw Error("마켓 반영 재조회 대상 확인 필요");
-    const reason = policyMarketResult(
-      target,
-      await readReceiptStorefront(target.link),
-    );
+    const observed = await readReceiptStorefront(target.link);
+    const reason = policyMarketResult(target, observed);
     const outcomes = [...p.outcomes];
     outcomes[i] = {
       ...outcomes[i],
+      observed,
       result: reason ? "확인 필요" : "반영 확인",
       reason: reason || "마켓 가격·판매상태 재조회 완료",
     };
@@ -296,6 +307,7 @@ export async function correctionAction(body: RequestBody) {
         p,
         reason ? "확인 필요" : "반영 확인",
         reason || "마켓 가격·판매상태 대조 완료",
+        observed,
       ),
     );
   }
@@ -325,6 +337,12 @@ export async function correctionAction(body: RequestBody) {
         until: undefined,
       });
     const key = editId(edit);
+    if (p.attempts.includes(key) && Date.now() < (p.settleDeadline ?? 0))
+      return save({
+        ...next,
+        phase: "writing",
+        until: Math.min(p.settleDeadline!, Date.now() + 3000),
+      });
     if (p.attempts.includes(key))
       return save(
         finishLink(
@@ -339,6 +357,7 @@ export async function correctionAction(body: RequestBody) {
       ...next,
       phase: "writing",
       attempts: [...p.attempts, key],
+      settleDeadline: undefined,
       until: Date.now() + 125000,
     });
     try {
@@ -351,6 +370,7 @@ export async function correctionAction(body: RequestBody) {
         ...claimed.result_snapshot,
         phase: "inspect",
         until: undefined,
+        settleDeadline: Date.now() + 20000,
       }),
     );
   }

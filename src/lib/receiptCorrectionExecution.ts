@@ -65,6 +65,8 @@ export type Outcome = {
   market: string;
   account: string;
   marketChecked?: boolean;
+  target?: number | null;
+  observed?: StorefrontObservation;
   result: "반영 확인" | "확인 필요" | "마켓 거절";
   reason: string;
   receipts: SerialReceipt[];
@@ -79,6 +81,7 @@ export type Progress = {
   receipts: SerialReceipt[];
   permit?: string;
   until?: number;
+  settleDeadline?: number;
   outcomes: Outcome[];
 };
 export function initialProgress(): Progress {
@@ -260,6 +263,7 @@ export function finishLink(
   p: Progress,
   result: Outcome["result"],
   reason: string,
+  observed?: StorefrontObservation,
 ): Progress {
   return {
     ...initialProgress(),
@@ -274,6 +278,8 @@ export function finishLink(
         account: row.link.account,
         result,
         reason,
+        target: row.target,
+        observed,
         marketChecked: p.phase === "market",
         stages: p.stages.slice(0, p.receipts.length),
         receipts: p.receipts,
