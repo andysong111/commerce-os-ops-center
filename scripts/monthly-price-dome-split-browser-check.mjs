@@ -1,0 +1,123 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { createRequire } from "node:module";
+import ts from "typescript";
+import { strFromU8, strToU8, zipSync, unzipSync } from "fflate";
+const require = createRequire(import.meta.url);
+const tools = createRequire(
+  path.resolve(
+    process.env.MONTHLY_PRICE_BROWSER_TOOLS || "/tmp/monthly-price-browser",
+    "package.json",
+  ),
+);
+const browser = await tools("playwright").chromium.launch({
+  headless: true,
+  ...(process.env.RECEIPT_QA_CHROME
+    ? { executablePath: process.env.RECEIPT_QA_CHROME }
+    : {}),
+});
+try {
+  const page = await browser.newPage();
+  await page.route("**/*", (r) => r.abort());
+  await page.addScriptTag({
+    content: fs.readFileSync(
+      path.resolve(path.dirname(require.resolve("fflate")), "../umd/index.js"),
+      "utf8",
+    ),
+  });
+  const code = ts.transpileModule(
+    fs.readFileSync("src/lib/receiptDomeMappingWorkbook.ts", "utf8"),
+    {
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2022,
+      },
+    },
+  ).outputText;
+  await page.addScriptTag({
+    content: "var exports={},require=()=>fflate;\n" + code,
+  });
+  const link = {
+    id: "3377209",
+    key: "121080",
+    mall: "SMALL_00069",
+    account: "andy8010",
+    code: "64626599",
+  };
+  const target = { link, clone: "900001", sourceCode: "BCE5-1f" };
+  const shared = [
+    "연동코드",
+    "샵플링상품코드",
+    "쇼핑몰자사상품코드",
+    "SMALL_00069",
+    link.account,
+    link.code,
+    link.key,
+    target.sourceCode,
+  ];
+  const cell = (col, row, v) =>
+    '<c r="' + col + row + '" t="s"><v>' + v + "</v></c>";
+  const source = process.env.DOME_A25_ORIGINAL
+    ? fs.readFileSync(process.env.DOME_A25_ORIGINAL)
+    : zipSync({
+        "xl/sharedStrings.xml": strToU8(
+          "<sst>" +
+            shared.map((s) => "<si><t>" + s + "</t></si>").join("") +
+            "</sst>",
+        ),
+        "xl/worksheets/sheet1.xml": strToU8(
+          '<worksheet><sheetData><row r="1">' +
+            cell("A", 1, 0) +
+            cell("F", 1, 1) +
+            cell("S", 1, 2) +
+            '</row><row r="2"><c r="A2"><v>' +
+            link.id +
+            "</v></c>" +
+            cell("B", 2, 3) +
+            cell("C", 2, 4) +
+            cell("E", 2, 5) +
+            cell("F", 2, 6) +
+            cell("R", 2, 7) +
+            "</row></sheetData></worksheet>",
+        ),
+      });
+  const processFile = (item) =>
+    page.evaluate(
+      ({ bytes, item }) =>
+        Array.from(
+          exports.replaceMappingKeys(new Uint8Array(bytes), [item], (s) =>
+            new DOMParser().parseFromString(s, "application/xml"),
+          ).bytes,
+        ),
+      { bytes: Array.from(source), item },
+    );
+  const before = unzipSync(source),
+    after = unzipSync(new Uint8Array(await processFile(target)));
+  assert.deepEqual(Object.keys(before), Object.keys(after));
+  for (const file of Object.keys(before)) {
+    if (file === "xl/worksheets/sheet1.xml") {
+      const xml = strFromU8(after[file]),
+        initial = strFromU8(before[file]);
+      const field =
+        /<c\b[^>]*\br="F2"[^>]*>(?:<v>\d+<\/v>|<is><t>\d+<\/t><\/is>)<\/c>/g;
+      assert.equal(xml.replace(field, "F"), initial.replace(field, "F"));
+      assert.match(
+        xml,
+        /<c\b[^>]*r="F2"[^>]*t="inlineStr"><is><t>900001<\/t><\/is>/,
+      );
+    } else assert.deepEqual(after[file], before[file]);
+  }
+  for (const invalid of [
+    { ...target, clone: link.key },
+    { ...target, link: { ...link, account: link.account + " " } },
+    { ...target, link: { ...link, id: "1" } },
+    { ...target, link: { ...link, code: "wrong" } },
+  ])
+    await assert.rejects(() => processFile(invalid));
+  console.log(
+    "A25 passed: only F2 changed, all other sheet cells and package parts retained; four mismatched targets blocked.",
+  );
+} finally {
+  await browser.close();
+}

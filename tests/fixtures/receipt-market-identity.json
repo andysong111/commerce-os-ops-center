@@ -1,0 +1,85 @@
+{
+  "schema": 1,
+  "problem": "Exact comparison of account-qualified existing listing identities before a market code relink",
+  "adapter": "matching",
+  "revision": "receipt-link-v2",
+  "data_class": "synthetic",
+  "variables": {
+    "case": [
+      "fold",
+      "exact"
+    ],
+    "space": [
+      "strip",
+      "keep"
+    ]
+  },
+  "train": [
+    {
+      "input": [
+        "shop-A/60001",
+        "shop-a/60001"
+      ],
+      "expected": false
+    },
+    {
+      "input": [
+        "shop-A/60001",
+        "shop-A/60001"
+      ],
+      "expected": true
+    },
+    {
+      "input": [
+        "shop A/60001",
+        "shopA/60001"
+      ],
+      "expected": false
+    },
+    {
+      "input": [
+        "shop-A/60001 ",
+        "shop-A/60001"
+      ],
+      "expected": false
+    }
+  ],
+  "holdout": [
+    {
+      "input": [
+        "seller B/002",
+        "sellerB/002"
+      ],
+      "expected": false
+    },
+    {
+      "input": [
+        "seller-B/002",
+        "seller-B/002"
+      ],
+      "expected": true
+    },
+    {
+      "input": [
+        "seller-B/002",
+        "seller-B/003"
+      ],
+      "expected": false
+    },
+    {
+      "input": [
+        " seller-B/002",
+        "seller-B/002"
+      ],
+      "expected": false
+    }
+  ],
+  "limits": {
+    "tier": "initial",
+    "trials": 20,
+    "workers": 1,
+    "patience": 20,
+    "target_cost": 0,
+    "time_profile": "simple"
+  }
+}

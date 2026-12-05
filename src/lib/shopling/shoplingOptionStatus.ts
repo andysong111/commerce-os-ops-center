@@ -269,6 +269,7 @@ export async function correctReceiptOption(
   barcode: string,
   expected: { state: string; amount: number },
   change: { status?: "B"; amount?: number },
+  dedicatedDomeBase?: number,
 ) {
   const config = shoplingReadConfigFromEnv(process.env);
   const rows = await readVariants(config, [key]);
@@ -294,7 +295,7 @@ export async function correctReceiptOption(
     ).length !== 1 ||
     (change.amount !== undefined &&
       (!Number.isSafeInteger(change.amount) ||
-        change.amount < 0 ||
+        (change.amount < 0 && !(Number.isSafeInteger(dedicatedDomeBase) && dedicatedDomeBase! > 0 && change.amount > -dedicatedDomeBase!)) ||
         change.amount > 100000000)) ||
     (change.amount === undefined && change.status === undefined)
   )

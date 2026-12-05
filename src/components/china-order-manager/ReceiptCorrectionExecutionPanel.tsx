@@ -9,6 +9,8 @@ import {
 } from "@/lib/receiptCorrectionRunner";
 import type { CorrectionView } from "@/lib/receiptCorrectionExecutionStore";
 import { correctionReceiptRecorded, ReceiptResultReview } from "@/lib/shoplingCardTurn";
+import { ReceiptDomeSplitPanel } from "./ReceiptDomeSplitPanel";
+import { negativeOptionRefusal, rejectionKind } from "@/lib/receiptDomeRepair";
 import { isSilverMinimumReceipt } from "@/lib/receiptSilverMinimum";
 import { sharedPolicyHold, type RecoveryMode } from "@/lib/receiptSharedPolicy";
 import { monthlyPriceBridge } from "@/lib/monthlyPriceBridge";
@@ -174,7 +176,7 @@ export function ReceiptCorrectionExecutionPanel({
   const held = (job?.index ?? 0) - confirmed - refused - received;
   return (
     <section
-      aria-label={recovery === "silverMinimum" ? "은세척천 최소판매수량 임시 적용" : recovery ? "송신 전 보류 가격 복구" : "확정 정책가 실제 송신"}
+      aria-label={recovery === "split" ? "도매꾹 전용 줄자 옵션과 가격" : recovery === "supplier" ? "도매꾹 공급사상품코드 복구" : recovery === "silverMinimum" ? "은세척천 최소판매수량 임시 적용" : recovery ? "송신 전 보류 가격 복구" : "확정 정책가 실제 송신"}
       className="space-y-1 rounded border border-cyan-700 p-2"
     >
       <button
@@ -189,11 +191,11 @@ export function ReceiptCorrectionExecutionPanel({
             ? "송신 작업 종료"
             : job
               ? "저장된 단계부터 이어가기"
-              : recovery === "silverMinimum" ? "은세척천 63개 임시 적용·가격 송신" : recovery === "wholesale4" ? "도매4 확정 가격 수정·송신" : recovery ? "보류 계정 대조 후 확정 가격 수정·송신" : "확정 정책가 원장 수정·실제 송신"}
+              : recovery === "splitFloor" ? "거절된 줄자 1m 추가금 0원으로 보정·송신" : recovery === "split" ? "도매꾹 전용 줄자 옵션·가격 송신" : recovery === "supplier" ? "도매꾹 공급사상품코드 수정·송신" : recovery === "silverMinimum" ? "은세척천 63개 임시 적용·가격 송신" : recovery === "wholesale4" ? "도매4 확정 가격 수정·송신" : recovery ? "보류 계정 대조 후 확정 가격 수정·송신" : "확정 정책가 원장 수정·실제 송신"}
       </button>
       {recovery === "silverMinimum" && <a className="text-cyan-200 underline" href="/api/shopling-a21-price-option-resend/download">A21 확장 0.5.31 받기</a>}
       <p>
-        {recovery === "silverMinimum" ? "샵플링 기본설정을 50개에서 63개로 올려 은세척천 1건을 송신한 뒤 50개로 복원합니다." : recovery === "wholesale4" ? "도매5 삭제 예정 계정을 제외하고 도매4 계정의 가격을 대조합니다." : recovery ? "송신 전 보류된 연동의 가격을 다시 대조합니다. 확정분은 현재 판매 중인 상품번호로 송신하고 실제 구매가를 확인합니다." :
+        {recovery === "splitFloor" ? "전용 코드로 송신한 뒤 옵션 금액을 거절한 계정만 1m 구매가를 기본가까지 인상합니다." : recovery === "split" ? "전용 코드와 기존 도매꾹 상품번호를 다시 확인한 뒤 옵션과 가격을 송신하고 실제 구매가를 대조합니다." : recovery === "supplier" ? "거절 영수증과 원장을 대조하고 자사상품코드 끝의 괄호를 바꿉니다. 기존 도매꾹 상품번호로 필요한 옵션·가격을 송신하고 구매가를 확인합니다." : recovery === "silverMinimum" ? "샵플링 기본설정을 50개에서 63개로 올려 은세척천 1건을 송신한 뒤 50개로 복원합니다." : recovery === "wholesale4" ? "도매5 삭제 예정 계정을 제외하고 도매4 계정의 가격을 대조합니다." : recovery ? "송신 전 보류된 연동의 가격을 다시 대조합니다. 확정분은 현재 판매 중인 상품번호로 송신하고 실제 구매가를 확인합니다." :
           "확정된 인상·인하 대상의 원장을 다시 읽고 필요한 판매중·옵션·가격 변경을 실제 마켓에 송신합니다."}
       </p>
       {policySummary && <p>{policySummary}</p>}
@@ -261,6 +263,20 @@ export function ReceiptCorrectionExecutionPanel({
                 미반영 마켓 다시 조회 (송신 없음)
               </button>
             )}
+          {!recovery && job.done && job.outcomes.some(o => rejectionKind(o) === "supplier") && (
+            <ReceiptCorrectionExecutionPanel draftId={draftId} month={month} previewBusy={busy || previewBusy}
+              activity={activity} getProof={getProof} recovery="supplier" />
+          )}
+          {recovery==="split" && job.done && job.outcomes.some(negativeOptionRefusal) && (
+            <ReceiptCorrectionExecutionPanel draftId={draftId} month={month} previewBusy={busy || previewBusy}
+              activity={activity} getProof={getProof} recovery="splitFloor" />
+          )}
+          {!recovery && job.done && job.outcomes.some(o => rejectionKind(o) === "split") && (
+            <ReceiptDomeSplitPanel draftId={draftId} month={month} disabled={busy || previewBusy}>
+              <ReceiptCorrectionExecutionPanel draftId={draftId} month={month} previewBusy={busy || previewBusy}
+                 activity={activity} getProof={getProof} recovery="split" />
+            </ReceiptDomeSplitPanel>
+          )}
           {!recovery && job.done && job.outcomes.some(isSilverMinimumReceipt) && (
             <ReceiptCorrectionExecutionPanel draftId={draftId} month={month} previewBusy={busy || previewBusy}
               activity={activity} getProof={getProof} recovery="silverMinimum" />
