@@ -4,23 +4,30 @@ import type { CorrectionRow } from "./receiptUniverseCorrections";
 
 export const sharedPolicyHold = "저장가를 공유하는 다른 마켓 계정의 정책가 확인 필요";
 
+export type RecoveryMode = "held" | "wholesale4";
+export function wholesaleFourTarget(row: CorrectionRow) {
+  return row.group === "도매4" && row.link.mall === "SMALL_00069" && row.link.account === "andy80101";
+}
+export function retiringDomeAccount(link: StorefrontLink) {
+  return link.mall === "SMALL_00069" && link.account === "sns@276588";
+}
 export async function sharedPolicyScope(row: CorrectionRow, links: StorefrontLink[],
   observe: (link: StorefrontLink) => Promise<StorefrontObservation>) {
   const { link } = row;
   const peers = links.filter(l => l.key === link.key && l.mall === link.mall);
   const groupAccounts = PRODUCT_GROUP_MARKET_REGISTRY.filter(a =>
     a.mallKey === link.mall && a.accountIdLabel === link.account);
-  if (link.mall !== "SMALL_00069" || groupAccounts.length !== 1 ||
+  if (retiringDomeAccount(link) || link.mall !== "SMALL_00069" || groupAccounts.length !== 1 ||
       groupAccounts[0].productGroup !== row.group || !row.target ||
       !peers.some(l => l.id === link.id && l.code === link.code && l.account === link.account) ||
       new Set(peers.map(l => l.code)).size !== peers.length ||
-      peers.some(l => !/^\d+$/.test(l.code) || l.account !== link.account))
+      peers.some(l => !/^\d+$/.test(l.code) || (l.account !== link.account && !(wholesaleFourTarget(row) && retiringDomeAccount(l)))))
     return false;
   for (const peer of peers.filter(l => l.id !== link.id)) {
     const o = await observe(peer);
     if (o.state !== "unavailable" || !o.notPurchasable ||
         o.link.code !== peer.code || o.link.id !== peer.id ||
-        o.link.account !== link.account || o.link.key !== link.key || o.link.mall !== link.mall) return false;
+        o.link.account !== peer.account || o.link.key !== link.key || o.link.mall !== link.mall) return false;
   }
   return true;
 }

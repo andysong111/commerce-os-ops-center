@@ -203,6 +203,17 @@ test("same-account retired November 116457 listing is price-compatible only on d
   assert.equal(await shared.sharedPolicyScope({...r,group:"도매3"},[current],async()=>null),false);
 });
 
+test("retiring wholesale five cannot be targeted and must be definitively unavailable on its own listing", async () => {
+  const active = {key:"115251",account:"andy80101",mall:"SMALL_00069",code:"70187711",id:"3376441"};
+  const retired = {...active,account:"sns@276588",code:"68162513",id:"3376442"};
+  const r = {...row,link:active,group:"도매4"};
+  const check = (result) => shared.sharedPolicyScope(r,[active,retired],async()=>result);
+  assert.equal(await check({link:retired,state:"unavailable",notPurchasable:true}),true);
+  assert.equal(await check({link:retired,state:"observed",onSale:true}),false);
+  assert.equal(await check({link:active,state:"unavailable",notPurchasable:true}),false);
+  assert.equal(await check({link:retired,state:"unavailable",holdMarket:true}),false);
+  assert.equal(await shared.sharedPolicyScope({...r,link:retired},[retired],async()=>null),false);
+});
 test("Dome price and supplier contract prevents the three observed refusals before writes", () => {
   assert.match(shared.domeSupplierCodeIssue(row,[{ptn_goods_cd:"BAB5-1(36)"}]), /공급사상품코드/);
   assert.equal(shared.domeSupplierCodeIssue(row,[{ptn_goods_cd:"BAB5-1_36"}]), "");
@@ -232,7 +243,7 @@ function harness({ initiallyCorrect = false, ambiguous = false, parent = null, p
           return q;
         },
         async maybeSingle() {
-          return { data: structuredClone(parent && source && !source.endsWith(":held-price-v1") ? parent : j) };
+          return { data: structuredClone(source?.endsWith(":wholesale4-price-v1") ? null : parent && source && !source.endsWith(":held-price-v1") ? parent : j) };
         },
         async upsert(x) {
           if (!j)

@@ -1,4 +1,4 @@
-import { domePriceConstraint, domeSupplierCodeIssue, sharedPolicyHold, sharedPolicyScope } from "./receiptSharedPolicy";
+import { retiringDomeAccount, wholesaleFourTarget, type RecoveryMode, domePriceConstraint, domeSupplierCodeIssue, sharedPolicyHold, sharedPolicyScope } from "./receiptSharedPolicy";
 import { monthlyDb } from "./monthlyPriceStore";
 import { monthlyMonth, purchaseRunDraftId } from "./monthlyPriceCore";
 import { correctionBasis } from "./receiptCorrectionPreviewStore";
@@ -81,17 +81,20 @@ function view(j: Job) {
   };
 }
 export type CorrectionView = ReturnType<typeof view>;
-async function lookup(db: Db, draftId: string, month: string, recovery = false) {
+function recoverySuffix(mode?: RecoveryMode) {
+  return mode === "wholesale4" ? ":wholesale4-price-v1" : mode === "held" ? ":held-price-v1" : "";
+}
+async function lookup(db: Db, draftId: string, month: string, recovery?: RecoveryMode) {
   const q = await db
     .from("commerce_operation_runs")
     .select(fields)
     .eq("operation_type", operation)
-    .eq("source_event_id", sourceId(draftId, month) + (recovery ? ":held-price-v1" : ""))
+    .eq("source_event_id", sourceId(draftId, month) + recoverySuffix(recovery))
     .maybeSingle();
   if (q.error) throw Error("원장 수정 실행 기록 조회 실패");
   return q.data as Job | null;
 }
-export async function correctionStatus(id: unknown, cycle: unknown, recovery = false) {
+export async function correctionStatus(id: unknown, cycle: unknown, recovery?: RecoveryMode) {
   const job = await lookup(
     await monthlyDb(),
     purchaseRunDraftId(id),
@@ -102,7 +105,7 @@ export async function correctionStatus(id: unknown, cycle: unknown, recovery = f
 export async function hasCorrectionReceipt(id: unknown, cycle: unknown, token: string) {
   if (!/^[0-9a-f]{64}$/.test(token)) return false;
   const db = await monthlyDb();
-  for (const recovery of [false, true]) {
+  for (const recovery of [undefined, "held", "wholesale4"] as const) {
     const job = await lookup(db, purchaseRunDraftId(id), monthlyMonth(cycle), recovery);
     if (!job) continue;
     const progress = job.result_snapshot;
@@ -164,10 +167,16 @@ function pendingSharedRows(parent: Job | null) {
     o.reason === sharedPolicyHold).map(o => o.id));
   return parent.input_snapshot.rows.filter(r => held.has(r.link.id));
 }
-export async function sharedRecoveryPlan(id: unknown, cycle: unknown) {
+function inRecoveryLane(row: CorrectionRow, mode: RecoveryMode) {
+  return mode === "held" || wholesaleFourTarget(row);
+}
+export async function sharedRecoveryPlan(id: unknown, cycle: unknown, recovery: RecoveryMode = "held") {
   const draftId = purchaseRunDraftId(id), month = monthlyMonth(cycle);
   const parent = await lookup(await monthlyDb(), draftId, month);
-  const pending = pendingSharedRows(parent);
+  const assigned = await lookup(await monthlyDb(), draftId, month, recovery === "held" ? "wholesale4" : "held");
+  if (recovery === "wholesale4" && (!assigned || assigned.result_snapshot.index !== assigned.input_snapshot.rows.length))
+    throw Error("기존 보류 작업 종료 후 남은 계정을 대조하세요.");
+  const pending = pendingSharedRows(parent).filter(r => inRecoveryLane(r, recovery) && !assigned?.input_snapshot.rows.some(a => a.link.id === r.link.id));
   const basis = await correctionBasis(draftId, month);
   const config = shoplingReadConfigFromEnv(process.env);
   const ids: string[] = [], held: {key: string; reason: string}[] = [];
@@ -199,7 +208,7 @@ export async function sharedRecoveryPlan(id: unknown, cycle: unknown) {
   return { draftId, month, revision: basis.revision, ids, held };
 }
 type RequestBody = {
-  mode?: "held";
+  mode?: RecoveryMode;
   draftId: string;
   month: string;
   action: string;
@@ -219,6 +228,7 @@ async function liveDecision(
   row: CorrectionRow,
   observation: unknown,
 ) {
+  if (retiringDomeAccount(row.link)) throw new CorrectionHold("도매5 삭제 예정 계정 · 송신 제외");
   const config = shoplingReadConfigFromEnv(process.env),
     key = row.link.key;
   const [basis, products, links, market] = await Promise.all([
@@ -298,7 +308,7 @@ export async function correctionAction(body: RequestBody) {
     month = monthlyMonth(body.month),
     db = await monthlyDb(),
     source = sourceId(id, month);
-  const recovery = body.mode === "held";
+  const recovery = body.mode;
   await requireCorrectionTurn(source, body.ticket);
   let j = await lookup(db, id, month, recovery);
   if (body.action === "start") {
@@ -317,7 +327,10 @@ export async function correctionAction(body: RequestBody) {
       throw Error("미리보기 범위 밖의 상품이 포함됐습니다.");
     const parent = recovery ? await lookup(db, id, month) : null;
     if (recovery) {
-      const allowed = pendingSharedRows(parent);
+      const assigned = await lookup(db, id, month, recovery === "held" ? "wholesale4" : "held");
+      if (recovery === "wholesale4" && (!assigned || assigned.result_snapshot.index !== assigned.input_snapshot.rows.length))
+        throw Error("기존 보류 작업 종료 후 남은 계정을 대조하세요.");
+      const allowed = pendingSharedRows(parent).filter(r => inRecoveryLane(r, recovery) && !assigned?.input_snapshot.rows.some(a => a.link.id === r.link.id));
       if (rows.some(r => !allowed.some(old => correctionPolicyKey(old) === correctionPolicyKey(r))))
         throw Error("원래 작업에서 송신 전 보류한 정책가만 처리할 수 있습니다.");
     }
@@ -327,7 +340,7 @@ export async function correctionAction(body: RequestBody) {
         operation_type: operation,
         status: "RUNNING",
         source: "ops-center",
-        source_event_id: source + (recovery ? ":held-price-v1" : ""),
+        source_event_id: source + recoverySuffix(recovery),
         correlation_id: source,
         input_snapshot: scope,
         result_snapshot: initialProgress(),

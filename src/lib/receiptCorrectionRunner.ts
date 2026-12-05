@@ -5,7 +5,8 @@ import { MONTHLY_PRICE_EXTENSION_VERSION } from "./monthlyPriceContract";
 import type { CorrectionView } from "./receiptCorrectionExecutionStore";
 
 const endpoint = "/api/china-order-manager/receipt-universe/execute";
-type Context = { draftId: string; month: string; mode?: "held" };
+import type { RecoveryMode } from "./receiptSharedPolicy";
+type Context = { draftId: string; month: string; mode?: RecoveryMode };
 export type PreviewProof = Context & { revision: string; ids: string[] };
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function request(
@@ -25,8 +26,8 @@ async function request(
 export function readCorrectionJob(ctx: Context) {
   return request(endpoint + "?" + new URLSearchParams(ctx), {});
 }
-export async function readSharedRecoveryPlan(draftId: string, month: string) {
-  const res = await fetch(endpoint + "?" + new URLSearchParams({ draftId, month, mode: "held", plan: "1" }), {
+export async function readSharedRecoveryPlan(draftId: string, month: string, mode: RecoveryMode = "held") {
+  const res = await fetch(endpoint + "?" + new URLSearchParams({ draftId, month, mode, plan: "1" }), {
     cache: "no-store", signal: AbortSignal.timeout(135000),
   });
   const data = await res.json();
