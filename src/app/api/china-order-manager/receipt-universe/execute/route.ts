@@ -3,6 +3,7 @@ import { isSameOriginOpsRequest } from "@/lib/opsLoginBypass";
 import {
   correctionAction,
   correctionStatus,
+  hasCorrectionReceipt,
 } from "@/lib/receiptCorrectionExecutionStore";
 
 export const dynamic = "force-dynamic";
@@ -24,6 +25,8 @@ export async function GET(request: Request) {
   if (denied) return denied;
   try {
     const q = new URL(request.url).searchParams;
+    const token = q.get("receiptToken");
+    if (token !== null) return Response.json({ recorded: await hasCorrectionReceipt(q.get("draftId"), q.get("month"), token) }, { headers });
     return Response.json(
       { job: await correctionStatus(q.get("draftId"), q.get("month")) },
       { headers },

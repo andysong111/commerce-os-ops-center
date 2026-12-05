@@ -182,7 +182,7 @@ try{
     return r.fulfill({json:r.request().method()==="GET"?v:{ok:true}});
   });
   await auto.exposeFunction("serialFixtureReply",({command,payload})=>{
-    if(command==="PING")return {ok:true,version:"0.5.29"};
+    if(command==="PING")return {ok:true,version:"0.5.30"};
     if(command==="SERIAL_SCAN")return {ok:true,report:{rows:payload.ids.map(key=>({key,id:"3"+key,mall:"옥션"}))}};
     if(command==="SERIAL_INIT")return {ok:true,report:{state:"READY"}};
     if(command==="SERIAL_POLL")return {ok:true,report:{state:"DONE",receipt:{token:permit.token,popup:16,frame:0,rows:permit.rows.map(r=>({id:r.id,outcome:"success"}))}}};

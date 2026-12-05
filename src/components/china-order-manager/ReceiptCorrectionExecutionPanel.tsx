@@ -6,6 +6,8 @@ import {
   type PreviewProof,
 } from "@/lib/receiptCorrectionRunner";
 import type { CorrectionView } from "@/lib/receiptCorrectionExecutionStore";
+import { ReceiptResultReview } from "@/lib/shoplingCardTurn";
+import { monthlyPriceBridge } from "@/lib/monthlyPriceBridge";
 export type { PreviewProof } from "@/lib/receiptCorrectionRunner";
 
 export function ReceiptCorrectionExecutionPanel({
@@ -24,6 +26,7 @@ export function ReceiptCorrectionExecutionPanel({
   const [job, setJob] = useState<CorrectionView | null>(null);
   const [busy, setBusy] = useState(false),
     [notice, setNotice] = useState("");
+  const [heldToken, setHeldToken] = useState("");
   const running = useRef<AbortController | null>(null);
   const marker = "receipt-correction-run:" + draftId + ":" + month;
   const inputs = useRef({ activity, getProof });
@@ -35,6 +38,7 @@ export function ReceiptCorrectionExecutionPanel({
     const run = new AbortController();
     running.current = run;
     const active = () => !run.signal.aborted && run === running.current;
+    setHeldToken("");
     setBusy(true);
     inputs.current.activity(true);
     setNotice("실행 기록 확인 중");
@@ -66,6 +70,11 @@ export function ReceiptCorrectionExecutionPanel({
           const msg =
             e instanceof Error ? e.message : "실행 기록을 확인하세요.";
           if (!active()) return;
+          if (e instanceof ReceiptResultReview) {
+            setHeldToken(e.token);
+            setNotice(e.message);
+            break;
+          }
           if (
             !/네트워크|Failed to fetch|NetworkError|TimeoutError|시간 초과|다시 확인하세요|실행 기록이 변경/.test(
               msg,
@@ -113,6 +122,26 @@ export function ReceiptCorrectionExecutionPanel({
       inputs.current.activity(false);
     };
   }, [draftId, month, marker]);
+  useEffect(() => {
+    if (!heldToken || !job?.id || job.done) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function checkOriginal() {
+      try {
+        const { report } = await monthlyPriceBridge("SERIAL_RESULT", { token: heldToken }, 15000);
+        if (cancelled) return;
+        if (report?.state === "DONE" && (report.receipt as { token?: string })?.token === heldToken) {
+          void resume.current(job!.id);
+          return;
+        }
+      } catch {
+        if (!cancelled) setNotice("원래 결과창 연결 확인 필요 · A21 연결이 돌아오면 자동으로 이어갑니다.");
+      }
+      if (!cancelled) timer = setTimeout(checkOriginal, 30000);
+    }
+    timer = setTimeout(checkOriginal, 30000);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [heldToken, job?.id, job?.done]);
   const confirmed =
     job?.outcomes.filter((o) => o.result === "반영 확인").length ?? 0;
   const refused =
@@ -126,10 +155,10 @@ export function ReceiptCorrectionExecutionPanel({
       <button
         type="button"
         className="rounded bg-emerald-300 px-2 py-1 font-bold text-slate-950 disabled:opacity-60"
-        disabled={busy || previewBusy || job?.done}
+        disabled={busy || !!heldToken || previewBusy || job?.done}
         onClick={() => void start()}
       >
-        {busy
+        {heldToken ? "기존 송신 결과 재확인 중" : busy
           ? "실행 중…"
           : job?.done
             ? "송신 작업 종료"

@@ -3,6 +3,11 @@ import type { CardKind, CardReply, CardTicket } from "./shoplingCardQueue";
 import { monthlyPriceBridge } from "./monthlyPriceBridge";
 import { waitForShoplingStockIdle } from "./shoplingStockReadyBarrier";
 
+export class ReceiptResultReview extends Error {
+  constructor(readonly token: string) {
+    super("원래 송신 결과 확인 보류 · 30초마다 같은 결과창을 다시 확인합니다.");
+  }
+}
 export class ShoplingWriteResponseError extends Error {}
 
 type StockProof = { type: "stock"; jobId: string; barcode: string; desiredStatus: string; since: number };
@@ -69,6 +74,15 @@ async function release(entry: Journal) {
   await request(entry.ticket, "leave");
   localStorage.removeItem(storageKey(entry.ticket.id));
 }
+async function correctionReceiptRecorded(ticket: CardTicket, token: unknown) {
+  const match = ticket.kind === "receipt" && /^receipt-correction:(.+):(\d{4}-\d{2})$/.exec(ticket.key);
+  if (!match || typeof token !== "string" || !/^[0-9a-f]{64}$/.test(token)) return false;
+  const query = new URLSearchParams({draftId:match[1], month:match[2], receiptToken:token});
+  const response = await fetch("/api/china-order-manager/receipt-universe/execute?" + query, {
+    cache:"no-store", signal:AbortSignal.timeout(8000),
+  });
+  return response.ok && (await response.json()).recorded === true;
+}
 async function reconcile(id: string) {
   if (!localStorage.getItem(storageKey(id))) return;
   return navigator.locks.request(storageKey(id), { ifAvailable: true }, async lock => {
@@ -81,7 +95,13 @@ async function reconcile(id: string) {
       if (!await stockReceipt(p) && !await archivedWorkerEnded(entry.ticket, p)) return;
       await waitForShoplingStockIdle();
     } else if (p) {
+      if (p.type === "serial" && await correctionReceiptRecorded(entry.ticket, p.payload.token).catch(() => false)) {
+        await release(entry);
+        return true;
+      }
       const { report } = await monthlyPriceBridge(p.type === "serial" ? "SERIAL_POLL" : p.type === "batch" ? "BATCH_STATUS" : "STATUS", p.payload, 5000);
+      if (entry.ticket.key.startsWith("receipt-correction:") && p.type === "serial" && report?.state === "RESULT_REVIEW")
+        throw new ReceiptResultReview(String(p.payload.token));
       if (!terminalPrice(p, report)) return;
     }
     await release(entry);

@@ -1,5 +1,5 @@
 "use client";
-import { acquireShoplingTurn, type ShoplingTurn } from "./shoplingCardTurn";
+import { acquireShoplingTurn, ReceiptResultReview, type ShoplingTurn } from "./shoplingCardTurn";
 import { monthlyPriceBridge } from "./monthlyPriceBridge";
 import { MONTHLY_PRICE_EXTENSION_VERSION } from "./monthlyPriceContract";
 import type { CorrectionView } from "./receiptCorrectionExecutionStore";
@@ -186,6 +186,7 @@ export async function runCorrection(
               owner,
               receipt: report.receipt,
             });
+          else if (report?.state === "RESULT_REVIEW") throw new ReceiptResultReview(token);
           else await sleep(1800);
         } else if (current.phase === "market") {
           io.notice(label + "실제 마켓 가격·판매상태 대조");
