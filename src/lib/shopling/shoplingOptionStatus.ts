@@ -112,7 +112,9 @@ function targetStatusCode(desired: ShoplingOptionDesiredStatus): "B" | "C" {
   return desired === "SOLD_OUT" ? "C" : "B";
 }
 
-function cartesianSelections(dimensions: Array<{ title: string; values: string[] }>) {
+function cartesianSelections(
+  dimensions: Array<{ title: string; values: string[] }>,
+) {
   if (!dimensions.length) return [] as OptionSelection[][];
   return dimensions.reduce<OptionSelection[][]>(
     (combinations, dimension) =>
@@ -157,7 +159,9 @@ function parseProductVariants(body: string) {
     const optionIds = splitCsv(options.optId);
     const statuses = splitCsv(options.optStatus);
     const quantities = splitCsv(options.optQty);
-    const amounts = scalar(options.optAmt).split(",").map(v => v.trim());
+    const amounts = scalar(options.optAmt)
+      .split(",")
+      .map((v) => v.trim());
     const partnerOptionCodes = splitCsv(options.optPtnOptCd);
     const optionCount = Math.max(
       selections.length,
@@ -195,7 +199,8 @@ function parseProductVariants(body: string) {
         optionStatus: statuses[index] ?? "",
         optionQuantity: quantities[index] ?? "",
         ...(amounts.length === optionCount && /^-?\d+$/.test(amounts[index])
-          ? { optionAdjustment: Number(amounts[index]) } : {}),
+          ? { optionAdjustment: Number(amounts[index]) }
+          : {}),
         partnerOptionCode: normalizeBarcode(partnerOptionCodes[index] ?? ""),
       });
     }
@@ -224,13 +229,15 @@ function buildModifyXml(
   variant: ShoplingOptionVariant,
   target: "B" | "C",
 ) {
-  return buildExactOptionFieldsXml(config,variant,{status:target});
+  return buildExactOptionFieldsXml(config, variant, { status: target });
 }
 
 export function buildExactOptionFieldsXml(
-  config: Pick<ShoplingReadConfig,"loginId"|"companyId"|"authKey">,
-  variant: ShoplingOptionVariant, change:{status?:"B"|"C"; amount?:number},
+  config: Pick<ShoplingReadConfig, "loginId" | "companyId" | "authKey">,
+  variant: ShoplingOptionVariant,
+  change: { status?: "B" | "C"; amount?: number },
 ) {
+  const { status: target, amount } = change;
   if (!variant.selection.length) {
     throw new Error("SHOPLING_OPTION_SELECTION_REQUIRED");
   }
@@ -247,8 +254,8 @@ export function buildExactOptionFieldsXml(
       (selection) =>
         `<optList><title>${cdata(selection.title)}</title><value>${cdata(selection.value)}</value></optList>`,
     ),
-    ...(change.status ? [`<optStatus>${change.status}</optStatus>`] : []),
-    ...(change.amount !== undefined ? [`<optAmt>${change.amount}</optAmt>`] : []),
+    ...(target ? [`<optStatus>${target}</optStatus>`] : []),
+    ...(amount !== undefined ? [`<optAmt>${amount}</optAmt>`] : []),
     "</options>",
     "</goodsInfo>",
     "</apiProdMdy></reqst>",
@@ -256,21 +263,48 @@ export function buildExactOptionFieldsXml(
 }
 
 /** Update only the selected combination. Some old goods share one B-code across options. */
-export async function correctReceiptOption(key:string, id:string, barcode:string,
-  expected:{state:string; amount:number}, change:{status?:"B";amount?:number}) {
-  const config=shoplingReadConfigFromEnv(process.env);
-  const rows=await readVariants(config,[key]);
-  const matches=rows.filter(r=>r.goodsKey===key && r.optionId===id && r.partnerOptionCode===barcode);
-  const row=matches[0];
-  if(matches.length!==1 || !row.selection.length || !["B","C"].includes(row.optionStatus) ||
-    row.productSaleStatus!=="B" || row.optionStatus!==expected.state || row.optionAdjustment!==expected.amount ||
-    row.selection.some(s=>!s.title || !s.value || /[,，]/.test(s.title+s.value)) ||
-    rows.filter(r=>JSON.stringify(r.selection)===JSON.stringify(row.selection)).length!==1 ||
-    (change.amount!==undefined && (!Number.isSafeInteger(change.amount)||change.amount<0||change.amount>100000000)) ||
-    (change.amount===undefined && change.status===undefined)) throw Error("입고 옵션의 선택값·원래 상태가 달라졌습니다.");
-  const body=await postXml(process.env.SHOPLING_PRODUCTS_MODIFY_API_URL?.trim()||DEFAULT_MODIFY_URL,
-    buildExactOptionFieldsXml(config,row,change),"commerce-os-receipt-correction/1.0");
-  parseModifyResponse(body,key);
+export async function correctReceiptOption(
+  key: string,
+  id: string,
+  barcode: string,
+  expected: { state: string; amount: number },
+  change: { status?: "B"; amount?: number },
+) {
+  const config = shoplingReadConfigFromEnv(process.env);
+  const rows = await readVariants(config, [key]);
+  const matches = rows.filter(
+    (r) =>
+      r.goodsKey === key &&
+      r.optionId === id &&
+      r.partnerOptionCode === barcode,
+  );
+  const row = matches[0];
+  if (
+    matches.length !== 1 ||
+    !row.selection.length ||
+    !["B", "C"].includes(row.optionStatus) ||
+    row.productSaleStatus !== "B" ||
+    row.optionStatus !== expected.state ||
+    row.optionAdjustment !== expected.amount ||
+    row.selection.some(
+      (s) => !s.title || !s.value || /[,，]/.test(s.title + s.value),
+    ) ||
+    rows.filter(
+      (r) => JSON.stringify(r.selection) === JSON.stringify(row.selection),
+    ).length !== 1 ||
+    (change.amount !== undefined &&
+      (!Number.isSafeInteger(change.amount) ||
+        change.amount < 0 ||
+        change.amount > 100000000)) ||
+    (change.amount === undefined && change.status === undefined)
+  )
+    throw Error("입고 옵션의 선택값·원래 상태가 달라졌습니다.");
+  const body = await postXml(
+    process.env.SHOPLING_PRODUCTS_MODIFY_API_URL?.trim() || DEFAULT_MODIFY_URL,
+    buildExactOptionFieldsXml(config, row, change),
+    "commerce-os-receipt-correction/1.0",
+  );
+  parseModifyResponse(body, key);
 }
 
 function parseModifyResponse(body: string, goodsKey: string) {
@@ -292,11 +326,7 @@ function parseModifyResponse(body: string, goodsKey: string) {
   const message = scalar(exact[0].msg);
   const successCount = Number(scalar(container.succs_cnt));
   const failCount = Number(scalar(container.fail_cnt));
-  if (
-    code !== "000" ||
-    successCount !== 1 ||
-    failCount !== 0
-  ) {
+  if (code !== "000" || successCount !== 1 || failCount !== 0) {
     throw new Error(
       `SHOPLING_OPTION_MODIFY_REJECTED:${code || "NO_CODE"}:${message || "NO_MESSAGE"}:${Number.isFinite(successCount) ? successCount : "NA"}:${Number.isFinite(failCount) ? failCount : "NA"}`,
     );
@@ -320,10 +350,7 @@ async function postXml(url: string, xml: string, userAgent: string) {
   return body;
 }
 
-async function readVariants(
-  config: ShoplingReadConfig,
-  goodsKeys: string[],
-) {
+async function readVariants(config: ShoplingReadConfig, goodsKeys: string[]) {
   const xml = buildExactProductReadXml(config, goodsKeys);
   const body = await postXml(
     config.productsUrl,
@@ -343,7 +370,7 @@ export async function readShoplingStockVariants(goodsKeys: string[]) {
   const rows: ShoplingOptionVariant[] = [];
   for (let offset = 0; offset < goodsKeys.length; offset += MAX_GOODS_KEYS) {
     const keys = goodsKeys.slice(offset, offset + MAX_GOODS_KEYS);
-    rows.push(...await readVariants(config, keys));
+    rows.push(...(await readVariants(config, keys)));
   }
   return rows;
 }
@@ -382,10 +409,7 @@ async function verifiedReadback(
   );
 }
 
-function exactVariant(
-  variants: ShoplingOptionVariant[],
-  barcode: string,
-) {
+function exactVariant(variants: ShoplingOptionVariant[], barcode: string) {
   const matches = variants.filter(
     (variant) => variant.partnerOptionCode === barcode,
   );
@@ -407,7 +431,8 @@ export async function inspectShoplingBcodeOnGoodsKey(input: {
   if (!/^B[A-Z]{2}\d+-\d+$/.test(barcode)) {
     throw new Error("SHOPLING_OPTION_BARCODE_INVALID");
   }
-  if (goodsKeys.length !== 1) throw new Error("SHOPLING_OPTION_GOODS_KEY_REQUIRED");
+  if (goodsKeys.length !== 1)
+    throw new Error("SHOPLING_OPTION_GOODS_KEY_REQUIRED");
   const config = shoplingReadConfigFromEnv(input.env ?? process.env);
   const variants = await readVariants(config, goodsKeys);
   const exact = exactVariant(variants, barcode);
@@ -416,9 +441,15 @@ export async function inspectShoplingBcodeOnGoodsKey(input: {
   );
   const goodsOptionCount = siblings.length;
   if (goodsOptionCount < 1) {
-    throw new Error(`SHOPLING_GOODS_KEY_OPTION_COUNT_INVALID:${exact.goodsKey}:0`);
+    throw new Error(
+      `SHOPLING_GOODS_KEY_OPTION_COUNT_INVALID:${exact.goodsKey}:0`,
+    );
   }
-  return { ...exact, goodsOptionCount, siblings } satisfies ShoplingBcodeGoodsKeyInspection;
+  return {
+    ...exact,
+    goodsOptionCount,
+    siblings,
+  } satisfies ShoplingBcodeGoodsKeyInspection;
 }
 
 export async function applyShoplingOptionStatus(input: {
@@ -444,7 +475,9 @@ export async function applyShoplingOptionStatus(input: {
   const before = exactVariant(beforeVariants, barcode);
   input.validateBeforeWrite?.(beforeVariants);
   if (before.productSaleStatus !== "B" && before.productSaleStatus !== "C") {
-    throw new Error(`SHOPLING_PRODUCT_STATUS_TRANSITION_BLOCKED:${before.productSaleStatus || "EMPTY"}`);
+    throw new Error(
+      `SHOPLING_PRODUCT_STATUS_TRANSITION_BLOCKED:${before.productSaleStatus || "EMPTY"}`,
+    );
   }
   if (!(["B", "C"] as string[]).includes(before.optionStatus)) {
     throw new Error(
