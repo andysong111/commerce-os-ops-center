@@ -10,7 +10,7 @@ const dir = await mkdtemp(path.join(os.tmpdir(),"shopling-owned-window-"));
 for (const [endpoint,version] of [
   ["shopling-stock-state-sync/download-hf107","0.6.67"],
   ["shopling-market-group-canary/v0350/download","0.3.50"],
-  ["shopling-a21-price-option-resend/download","0.5.29"],
+  ["shopling-a21-price-option-resend/download","0.5.30"],
 ]) {
   const file=path.join(dir,version+".cjs");
   await tools("esbuild").build({entryPoints:["src/app/api/"+endpoint+"/route.ts"],platform:"node",format:"cjs",bundle:true,outfile:file});
@@ -43,7 +43,7 @@ for (const [endpoint,version] of [
       return page;
     }
     if (version !== "0.6.67") {
-      const price = version === "0.5.29";
+      const price = version === "0.5.30";
       const listPath=price ? "/prodlinkage/goods_prod_join_list.phtml" : "/prodlinkage/goods_mallRegLst.phtml";
       const root=await pageFor("root",listPath);
       const popup=await pageFor("popup",price ? "/prodlinkage/goods_mallMdfy_trsmt.phtml" : "/prod_a/prod_rgst_trsmt.phtml",root);

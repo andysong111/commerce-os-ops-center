@@ -39,7 +39,8 @@ async function createList(){
     await popup.exposeFunction("fixtureSubmit",async(actualMode,selected)=>{
       assert.equal(actualMode,mode);assert.deepEqual(selected,ids);
       lastResult=++serial;
-      const rp=await page(lastResult,"https://oapi4.shopling.co.kr/prod_a/prod_status_trsmt.phtml","<body></body>",pid);
+      const resultUrl=mode==="PRICE"?"https://oapi7.shopling.co.kr/prod_a/prod_modify_trsmt.phtml":"https://oapi4.shopling.co.kr/prod_a/prod_status_trsmt.phtml";
+      const rp=await page(lastResult,resultUrl,"<body></body>",pid);
       await targetCreated({sourceTabId:pid,sourceFrameId:0,tabId:lastResult});
       tabs.get(lastResult).openerTabId=undefined;
       tabs.delete(pid); // Native form closes after creating the result window.
@@ -71,9 +72,9 @@ async function createList(){
 const chrome={storage:{session:{
  get:async keys=>Object.fromEntries([].concat(keys).map(k=>[k,session[k]])),
  set:async body=>Object.assign(session,body),remove:async keys=>keys.forEach(k=>delete session[k])
- },local:{get:async k=>({[k]:structuredClone(persisted[k])}),set:async body=>Object.assign(persisted,structuredClone(body))}},
+ },local:{get:async keys=>Object.fromEntries([].concat(keys).map(k=>[k,structuredClone(persisted[k])])),set:async body=>Object.assign(persisted,structuredClone(body)),remove:async keys=>keys.forEach(k=>delete persisted[k])}},
  tabs:{create:createList,get:async id=>tabs.get(id),query:async()=>Array.from(tabs.values()),remove:async id=>{tabs.delete(id);await pages.get(id)?.close();}},
- webNavigation:{onCreatedNavigationTarget:{addListener:f=>{targetCreated=f;}},getAllFrames:async({tabId})=>[{frameId:0,url:tabs.get(tabId).url}]},
+ webNavigation:{onCommitted:{addListener(){}},onCreatedNavigationTarget:{addListener:f=>{targetCreated=f;}},getAllFrames:async({tabId})=>[{frameId:0,documentId:"doc-"+tabId,url:tabs.get(tabId).url}]},
  scripting:{executeScript:async({target,func,args=[]})=>[{frameId:0,result:await pages.get(target.tabId).evaluate(({source,args})=>(0,eval)("("+source+")")(...args),{source:func.toString(),args})}]}};
 const state=()=>({done:false,priorTransmission:false,serialActive:true,scope:"s",next:current.stage,serial:{batch:serialCursor(current,receipts).batch,owner}});
 function boot(){return vm.runInNewContext(worker+"\nreceiptSerial",{chrome,URL,URLSearchParams,fetch:async()=>({ok:true,json:async()=>state()}),loadState:async()=>null,setTimeout,console});}
@@ -90,15 +91,43 @@ try{
       for(let i=0;i<30 && submits===before;i++){await dispatch("SERIAL_POLL",payload);await new Promise(r=>setTimeout(r,80));}
       assert.equal(submits,before+1);
       assert.equal((await dispatch("SERIAL_POLL",payload)).state,"WAITING","no terminal footer");
+      if(stage==="price"){
+        const saved=persisted["receipt-serial-v1:"+payload.token];
+        saved.resultSince=Date.now()-121000;
+        for(const key of Object.keys(session))delete session[key];
+        const review=await dispatch("SERIAL_RESULT",payload);
+        assert.equal(review.state,"RESULT_REVIEW","orphaned partial receipt enters visible review after deadline");
+        assert.equal(submits,before+1);
+      }
       dispatch=boot(); // simulate a suspended worker after the only submit
-      assert.equal((await dispatch("SERIAL_POLL",payload)).state,"WAITING");
+      assert.equal((await dispatch("SERIAL_POLL",payload)).state,stage==="price"?"RESULT_REVIEW":"WAITING");
       const resultPage=pages.get(lastResult);
       await resultPage.evaluate(stage=>{const h=document.createElement("h2");h.textContent=({parent:"상품상태 변경",price:"상품 수정",options:"상품 옵션 수정",pricedOptions:"상품 옵션 수정"})[stage]+" 전송이 완료되었습니다.";document.body.append(h);},stage);
+      if(stage==="price"){
+        const pin=persisted["receipt-serial-child:"+payload.token+":"+lastResult];
+        const original=pin.documentId;
+        pin.documentId="other-document";
+        assert.equal((await dispatch("SERIAL_RESULT",payload)).state,"RESULT_REVIEW","identical content in unbound document cannot complete");
+        pin.documentId=original;
+      }
       const done=await dispatch("SERIAL_POLL",payload);assert.equal(done.state,"DONE");
       assert.equal((await dispatch("SERIAL_POLL",payload)).state,"DONE");assert.equal(submits,before+1);
       receipts.push({type:"serialResult",token:batch.token,receipt:JSON.parse(JSON.stringify(done.receipt))});
     }
   }
+  // November legacy checkpoint: the original price popup itself navigated to oapi7.
+  const token="d".repeat(64), popup=338637262;
+  const legacy={token,popup,frame:0,stage:"price",phase:"result",oneProduct:true,
+    rows:[{id:"3342354",key:"115146",code:"45968279"}]};
+  persisted["receipt-serial-v1:"+token]=legacy;
+  const result=await page(popup,"https://oapi7.shopling.co.kr/prod_a/prod_modify_trsmt.phtml",
+    "<table>"+resultHeader+"<tr><td>1</td><td>3342354</td><td>115146</td><td>other</td><td>성공</td></tr></table><h2>상품 수정 전송이 완료되었습니다.</h2>");
+  assert.equal((await dispatch("SERIAL_RESULT",{token})).state,"WAITING","wrong listing cannot close a legacy run");
+  await result.getByText("other",{exact:true}).evaluate(el=>el.textContent="45968279");
+  const recovered=await dispatch("SERIAL_RESULT",{token});
+  assert.equal(recovered.state,"DONE");
+  assert.equal(recovered.receipt.popup,popup);
+  assert.deepEqual(JSON.parse(JSON.stringify(recovered.receipt.rows)),[{id:"3342354",outcome:"success"}]);
   assert.deepEqual(opened.map(ids=>ids.length),[200,200,1,1,1,1]);assert.equal(submits,6);
-  console.log("PASS · real A21 list, 401 rows in 200/200/1, original oapi4 result footer, market rejection, restart without replay, ordered parent/option/price/option");
+  console.log("PASS · real A21 list, 401 rows in 200/200/1, original oapi4/oapi7 result footer and document pin, market rejection, restart without replay, ordered parent/option/price/option");
 }finally{await browser.close();}

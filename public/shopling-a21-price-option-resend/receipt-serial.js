@@ -9,14 +9,30 @@ const receiptSerial = (() => {
   const save=s=>chrome.storage.local.set({[key(s.token)]:s});
   const originKey=id=>"receipt-serial-origin:"+id;
   const childKey=(token,id)=>"receipt-serial-child:"+token+":"+id;
-  // Chrome can clear openerTabId as soon as the submitting window closes.
-  chrome.webNavigation.onCreatedNavigationTarget.addListener(async ({sourceTabId,sourceFrameId,tabId})=>{
-    const key=originKey(sourceTabId);
-    const origin=(await chrome.storage.session.get(key))[key];
-    if(origin && origin.frame===sourceFrameId)await chrome.storage.session.set({[childKey(origin.token,tabId)]:true});
-  });
+  const reviewAfter=120_000;
   const hostOK=url=>{try{return ["https://kt.shopling.co.kr","https://a.shopling.co.kr"].includes(new URL(url).origin);}catch{return false;}};
-  const resultHost=url=>hostOK(url) || /^https:\/\/oapi[45]\.shopling\.co\.kr\//.test(url || "");
+  const resultHost=url=>{try{return hostOK(url) || ["https://oapi4.shopling.co.kr","https://oapi5.shopling.co.kr","https://oapi7.shopling.co.kr"].includes(new URL(url).origin);}catch{return false;}};
+  async function pinResult(tabId,documentId,url){
+    if(!documentId || !resultHost(url))return;
+    const pending=originKey("child:"+tabId);
+    const links=await chrome.storage.session.get([pending,originKey(tabId)]);
+    const source=links[originKey(tabId)];
+    const link=links[pending] || (source && {token:source.token,popup:tabId,frame:source.frame});
+    if(!link)return;
+    await chrome.storage.local.set({[childKey(link.token,tabId)]:{...link,documentId}});
+  }
+  // Record both the native parent/frame and the resulting document. A tab number alone may be reused.
+  chrome.webNavigation.onCreatedNavigationTarget.addListener(async ({sourceTabId,sourceFrameId,tabId})=>{
+    const k=originKey(sourceTabId), origin=(await chrome.storage.session.get(k))[k];
+    if(!origin || origin.frame!==sourceFrameId)return;
+    const link={token:origin.token,popup:sourceTabId,frame:sourceFrameId};
+    await chrome.storage.session.set({[childKey(origin.token,tabId)]:true,[originKey("child:"+tabId)]:link});
+    const frames=await chrome.webNavigation.getAllFrames({tabId}).catch(()=>[]);
+    for(const f of frames || [])if(f.frameId===0)await pinResult(tabId,f.documentId,f.url);
+  });
+  chrome.webNavigation.onCommitted.addListener(async ({tabId,frameId,documentId,url})=>{
+    if(frameId===0)await pinResult(tabId,documentId,url);
+  });
   const isPath=(url,path)=>hostOK(url) && new URL(url).pathname.toLowerCase()===path.toLowerCase();
   async function tab(id){return Number.isInteger(id)?chrome.tabs.get(id).catch(()=>null):null;}
   async function canonical(p){
@@ -72,15 +88,15 @@ const receiptSerial = (() => {
       /^(처리중입니다[.!]?|잠시만기다려주시기바랍니다[.!]?)$/.test(clean(el.textContent)) && el.checkVisibility({visibilityProperty:true}));
     const rows=[];
     for(const table of document.querySelectorAll("table")){
-      let id=-1,outcome=-1,reason=-1;
+      let id=-1,outcome=-1,reason=-1,goods=-1,marketCode=-1;
       for(const tr of table.rows){
         if(tr.closest("table")!==table)continue;
         const cells=[...tr.cells].map(c=>clean(c.innerText));
         const col=cells.findIndex(t=>/^상품연동(코드|번호)$/.test(t));
-        if(col>=0){id=col;outcome=cells.indexOf("성공여부");reason=cells.findIndex(t=>/^실패(메시지|메세지|사유)$/.test(t));continue;}
+        if(col>=0){id=col;goods=cells.indexOf("상품번호");marketCode=cells.indexOf("쇼핑몰상품코드");outcome=cells.indexOf("성공여부");reason=cells.findIndex(t=>/^실패(메시지|메세지|사유)$/.test(t));continue;}
         if(id<0 || outcome<0 || !/^\d+$/.test(cells[id]))continue;
         const label=cells[outcome];
-        rows.push({id:cells[id],outcome:/성공$/.test(label)?"success":/실패$/.test(label)?"failure":"pending",
+        rows.push({id:cells[id],key:cells[goods],code:cells[marketCode],outcome:/성공$/.test(label)?"success":/실패$/.test(label)?"failure":"pending",
           reason:reason>=0?String(tr.cells[reason]?.innerText??"").trim().slice(0,400):""});
       }
     }
@@ -89,32 +105,43 @@ const receiptSerial = (() => {
   }
   async function result(s){
     const tabs=await chrome.tabs.query({});
-    const records=await chrome.storage.session.get(tabs.map(t=>childKey(s.token,t.id)));
-    const candidates=tabs.filter(t=>(t.id===s.popup || t.openerTabId===s.popup || records[childKey(s.token,t.id)]) && resultHost(t.url));
-    const found=new Map(), reasons=new Map(), contributing=[];
+    const keys=tabs.map(t=>childKey(s.token,t.id));
+    const [records,persisted]=await Promise.all([chrome.storage.session.get([...keys,originKey(s.popup)]),chrome.storage.local.get(keys)]);
+    const found=new Map(), reasons=new Map(), contributing=[], pins=[];
     let ended=false;
-    for(const t of candidates){
+    for(const t of tabs){
+      const k=childKey(s.token,t.id), saved=persisted[k];
+      const source=records[originKey(s.popup)];
+      const native=t.id===s.popup && (!s.bindingVersion || source?.token===s.token) ||
+        (!s.bindingVersion && t.openerTabId===s.popup) || records[k];
+      if(!resultHost(t.url) || (!native && !saved))continue;
       const frames=await chrome.webNavigation.getAllFrames({tabId:t.id}).catch(()=>[]);
+      const top=frames?.find(f=>f.frameId===0);
+      if(!native && !(top?.documentId && saved.documentId===top.documentId && saved.popup===s.popup && saved.frame===s.frame))continue;
+      if(native && top?.documentId && saved?.documentId!==top.documentId)
+        await chrome.storage.local.set({[k]:{token:s.token,popup:s.popup,frame:s.frame,documentId:top.documentId}});
       const frameIds=(frames || []).filter(f=>resultHost(f.url)).map(f=>f.frameId);
       if(!frameIds.length)continue;
       const docs=await chrome.scripting.executeScript({target:{tabId:t.id,frameIds},func:resultRows,args:[s.stage]}).catch(()=>[]);
       for(const {result:doc} of docs){
         if(doc?.active)return null;
-        if(doc?.ended)ended=true;
         if(!doc?.rows?.length)continue;
+        if(doc.ended)ended=true;
+        pins.push(k);
         contributing.push(t.id);
         for(const row of doc.rows){
-          if(!s.rows.some(r=>r.id===row.id) || !["success","failure"].includes(row.outcome) || (found.has(row.id)&&found.get(row.id)!==row.outcome))return null;
+          const expected=s.rows.find(r=>r.id===row.id);
+          if(!expected || (s.oneProduct && (expected.key!==row.key || (expected.code && expected.code!==row.code))) || !["success","failure"].includes(row.outcome) || (found.has(row.id)&&found.get(row.id)!==row.outcome))return null;
           found.set(row.id,row.outcome);
           if(row.outcome==="failure" && row.reason)reasons.set(row.id,row.reason);
         }
       }
     }
     if(!ended || found.size!==s.rows.length)return null;
-    return {tabs:[...new Set(contributing)],receipt:{token:s.token,popup:s.popup,frame:s.frame,rows:[...found].map(([id,outcome])=>({id,outcome,...(reasons.has(id)?{reason:reasons.get(id)}:{})}))}};
+    return {tabs:[...new Set(contributing)],pins,receipt:{token:s.token,popup:s.popup,frame:s.frame,rows:[...found].map(([id,outcome])=>({id,outcome,...(reasons.has(id)?{reason:reasons.get(id)}:{})}))}};
   }
   const waiting=new Map();
-  async function step(p,init){
+  async function step(p,init,readOnly){
     let s=await read(p.token);
     if(!s){
       if(!init)throw Error("이 브라우저에 원래 묶음의 실행 기록이 없습니다. 중복 송신을 차단했습니다.");
@@ -124,6 +151,7 @@ const receiptSerial = (() => {
       s={token:p.token,ctx:{draftId:p.draftId,month:p.month,scope:p.scope,owner:p.owner},stage:v.next,rows:v.serial.batch.rows,oneProduct:v.verifiedFlow===true,phase:"reserved"};
       await save(s);
     }
+    if(readOnly && !["done","result"].includes(s.phase))throw Error("원래 송신 결과를 확인할 단계가 아닙니다.");
     if(s.phase==="done")return {state:"DONE",receipt:s.receipt};
     if(init){
       if(s.ctx.owner!==p.owner)throw Error("이 묶음을 시작한 브라우저에서 이어가세요.");
@@ -167,10 +195,11 @@ const receiptSerial = (() => {
       if(configured==null)return {state:"WAITING",phase:"configure"};
       if(configured!==true)throw Error("원래 송신창의 선택을 확인할 수 없습니다.");
       await chrome.storage.session.set({[originKey(s.popup)]:{token:s.token,frame:s.frame}});
-      s.phase="result";await save(s); // Durable before the only external submit. A lost response is reconciled without replay.
+      s.phase="result";s.bindingVersion=2;s.resultSince=Date.now();await save(s); // Durable before the only external submit. A lost response is reconciled without replay.
       await execute(s.popup,popupFn,["submit",mode,s.source,q.ids],s.frame).catch(()=>null);
     }
     if(s.phase==="result"){
+      if(!s.resultSince){s.resultSince=Date.now();await save(s);}
       const completed=await result(s);
       if(completed){
         s.phase="done";s.receipt=completed.receipt;await save(s);
@@ -179,16 +208,18 @@ const receiptSerial = (() => {
           if(owned && ((id===s.list && isPath(owned.url,listPath)) ||
             (resultHost(owned.url) && (completed.tabs.includes(id) || (id===s.popup && isPath(owned.url,popupPath))))))await chrome.tabs.remove(id).catch(()=>{});
         }
-        await chrome.storage.session.remove([originKey(s.popup),...completed.tabs.map(id=>childKey(s.token,id))]);
+        await chrome.storage.session.remove([originKey(s.popup),...completed.tabs.flatMap(id=>[childKey(s.token,id),originKey("child:"+id)])]);
+        if(completed.pins.length)await chrome.storage.local.remove(completed.pins);
         return {state:"DONE",receipt:s.receipt};
       }
+      if(Date.now()-s.resultSince>=reviewAfter)return {state:"RESULT_REVIEW",phase:"result",since:s.resultSince};
     }
     return {state:"WAITING",phase:s.phase};
   }
   return async (cmd,p)=>{
     if(cmd==="SERIAL_SCAN")return scan(p);
     if(!/^[a-f0-9]{64}$/.test(p.token))throw Error("원래 묶음 식별자가 없습니다.");
-    if(!waiting.has(p.token))waiting.set(p.token,step(p,cmd==="SERIAL_INIT").finally(()=>waiting.delete(p.token)));
+    if(!waiting.has(p.token))waiting.set(p.token,step(p,cmd==="SERIAL_INIT",cmd==="SERIAL_RESULT").finally(()=>waiting.delete(p.token)));
     return waiting.get(p.token);
   };
 })();

@@ -334,7 +334,11 @@ test("one accepted correction, duplicate start and receipt cannot resubmit; late
   await assert.rejects(() =>
     h.call("receipt", { owner, token, receipt: { ...receipt, popup: 0 } }),
   );
+  const recorded = t => h.api.hasCorrectionReceipt("draft", "2026-11", t);
+  assert.equal(await recorded(token), false);
   const b = await h.call("receipt", { owner, token, receipt });
+  assert.equal(await recorded(token), true);
+  assert.equal(await recorded("0".repeat(64)), false);
   assert.equal(b.phase, "market");
   assert.equal(
     (await h.call("receipt", { owner, token, receipt, version: p.version }))
@@ -343,10 +347,30 @@ test("one accepted correction, duplicate start and receipt cannot resubmit; late
   );
   const end = await h.call("market");
   assert.equal(end.done, true);
+  assert.equal(await recorded(token), true);
   assert.equal(end.outcomes[0].result, "확인 필요");
   h.reflect();
   const recheck = await h.call("recheck", { linkId: link.id });
   assert.equal(recheck.outcomes[0].result, "반영 확인");
   assert.equal(recheck.outcomes[0].receipts.length, 1);
   assert.equal(h.count(), 1);
+});
+
+
+test("expired login recovery only checks the dedicated login window before resuming", async () => {
+  const commands=[];
+  let state="READY";
+  const runner=loadModule("../src/lib/receiptCorrectionRunner.ts",{
+    "./shoplingCardTurn":{}, "./monthlyPriceContract":{},
+    "./monthlyPriceBridge":{monthlyPriceBridge:async command=>{
+      commands.push(command);return {loginState:state};
+    }},
+  });
+  assert.equal(await runner.waitForCorrectionLogin(()=>true),true);
+  assert.deepEqual(commands,["LOGIN_OPEN","LOGIN_STATUS"]);
+  state="CLOSED";
+  await assert.rejects(()=>runner.waitForCorrectionLogin(()=>true),/로그인 창/);
+  commands.length=0;
+  assert.equal(await runner.waitForCorrectionLogin(()=>false),false);
+  assert.deepEqual(commands,[]);
 });

@@ -97,6 +97,13 @@ export async function correctionStatus(id: unknown, cycle: unknown) {
   );
   return job ? view(job) : null;
 }
+export async function hasCorrectionReceipt(id: unknown, cycle: unknown, token: string) {
+  if (!/^[0-9a-f]{64}$/.test(token)) return false;
+  const job = await lookup(await monthlyDb(), purchaseRunDraftId(id), monthlyMonth(cycle));
+  if (!job) return false;
+  const progress = job.result_snapshot;
+  return [progress, ...progress.outcomes].some(item => item.receipts.some(receipt => receipt.token === token));
+}
 async function update(db: Db, j: Job, next: Progress) {
   const p = { ...next, version: j.result_snapshot.version + 1 };
   const done = p.index === j.input_snapshot.rows.length;
