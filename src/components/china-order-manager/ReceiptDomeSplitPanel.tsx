@@ -1,5 +1,6 @@
 "use client";
 import { useState, useEffect, useCallback, type ReactNode } from "react";
+import { ReceiptDomeLocalButton } from "./ReceiptDomeLocalButton";
 import type { MappingTarget } from "@/lib/receiptDomeMappingWorkbook";
 type Item = MappingTarget & {
   cloneCode: string;
@@ -20,6 +21,7 @@ export function ReceiptDomeSplitPanel({
 }) {
   const [items, setItems] = useState<Item[]>([]),
     [busy, setBusy] = useState(false),
+    [localBusy,setLocalBusy] = useState(false),
     [status, setStatus] = useState("");
   const url =
     "/api/china-order-manager/receipt-universe/dome-split?" +
@@ -59,7 +61,7 @@ export function ReceiptDomeSplitPanel({
       setBusy(false);
     }
   }
-  const blocked = disabled || busy,
+  const blocked = disabled || busy || localBusy,
     ready = items.length > 0 && items.every((i) => i.state === "ready");
   return (
     <section className="space-y-2 rounded border border-cyan-700 p-2">
@@ -85,6 +87,10 @@ export function ReceiptDomeSplitPanel({
           {items.length}건
         </div>
       )}
+      {items.some(i=>i.state==="copy" || i.state==="map") && <ReceiptDomeLocalButton
+        draftId={draftId} month={month} items={items} disabled={disabled || busy}
+        activity={setLocalBusy} refresh={async()=>setItems(await read())} />}
+      {!!items.length && <details><summary>상품별 분리 상태와 수동 복구</summary>
       {items.map((i) => (
         <div key={i.link.id} className="border-t border-slate-600 py-1">
           <p>
@@ -187,6 +193,7 @@ export function ReceiptDomeSplitPanel({
           </a>
         </div>
       )}
+      </details>}
       {status && <p role="status">{status}</p>}
       {ready && children}
     </section>

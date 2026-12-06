@@ -19,7 +19,8 @@ const browser = await tools("playwright").chromium.launch({
 });
 try {
   const page = await browser.newPage();
-  await page.route("**/*", (r) => r.abort());
+  await page.route("**/*", r => r.request().url()==="https://fixture.invalid/" ? r.fulfill({contentType:"text/html",body:"<body></body>"}) : r.abort());
+  await page.goto("https://fixture.invalid/");
   await page.addScriptTag({
     content: fs.readFileSync(
       path.resolve(path.dirname(require.resolve("fflate")), "../umd/index.js"),
@@ -163,6 +164,7 @@ try {
   await page
     .getByRole("button", { name: "도매꾹 옵션 상품 전용 코드 분리" })
     .click();
+  await page.getByText("상품별 분리 상태와 수동 복구").click();
   assert.ok(
     (
       await page
