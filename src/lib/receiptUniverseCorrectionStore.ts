@@ -1,3 +1,5 @@
+import { readSellerEvidence, readCycleAcceptances } from "./receiptSellerEvidenceStore";
+import { appliesToNextReceipt, inSellerAuditWindow, sameSellerLink, sellerOfferChoice, sellerOfferSignature } from "./receiptSellerOffers";
 import { monthlyDb, loadMonthlyPriceStatus } from "./monthlyPriceStore";
 import { loadMonthlyPriceSources } from "./monthlyPriceSource";
 import { readReceiptJournal } from "./receiptOnSaleStore";
@@ -75,12 +77,16 @@ export async function readReceiptCorrectionScope(
   )
     throw Error("완료된 대조의 실행번호·시각 확인 필요");
   const planningRead = loadProductPlanningSnapshot();
-  const [source, existing, planning, fixed] = await Promise.all([
+  const auditId=audit.correlation_id.slice("receipt-audit:".length);
+  const [source, existing, planning, fixed, sellerData, acceptances] = await Promise.all([
     loadMonthlyPriceSources(month, draftId, planningRead),
     loadMonthlyPriceStatus(month, draftId),
     planningRead,
     readFixedSellingCosts(),
+    readSellerEvidence(draftId,month,scope,auditId),
+    readCycleAcceptances(month),
   ]);
+  const {evidence:sellerOffers,history}=sellerData;
   const fixedCodes = new Set(fixed.map((f) => f.barcode));
   const skus = new Map<string, SkuBasis>();
   const byCode = new Map(
@@ -147,20 +153,43 @@ export async function readReceiptCorrectionScope(
   }
   const samePriceSource = existing.run?.source_hash === source.sourceHash;
   const observedTimes = new Map([...observations].map(([id,o])=>[id,o.checkedAt]));
+  const receivedTimes=new Map(targets.map(t=>[t.barcode,t.receivedAt]));
   const rows = links.map((link) => {
     const item = items.get(link.key);
-    return correctionRow({
+    const raw = observations.get(link.id);
+    const imported = sellerOffers.get(link.id);
+    const saved = imported && inSellerAuditWindow(imported,raw?.checkedAt ?? audit.finished_at) ? imported : undefined;
+    const evidence = saved && sameSellerLink(link,saved.link) ? sellerOfferChoice(raw,saved) : raw;
+    const hits=direct.get(link.key) ?? [];
+    const approval = acceptances.findLast(a=>appliesToNextReceipt(a,a.agreedAt,draftId,month,receivedTimes.get(a.barcode)??0) && sameSellerLink(a.link,link) && hits.length===1 &&
+      hits[0].proof==="option" && hits[0].barcode===a.barcode && hits[0].optionId===a.optionId &&
+      String(hits[0].group).trim().replace(/번$/,"")===a.catalogGroup);
+    const row=correctionRow({
       link,
-      hits: direct.get(link.key) ?? [],
+      hits,
       multi: multi.has(link.key),
       inconsistent: different.has(link.key),
-      observed: observations.get(link.id),
-      deferred: observations.get(link.id)?.reason || coverage.deferred(link),
+      observed: evidence,
+      useSellerNames: !!saved && evidence?.state==="observed",
+      accountPolicy: approval?.nextGroup,
+      deferred: evidence?.reason || coverage.deferred(link),
       skus,
       candidate: candidates.get(link.key),
       plan: samePriceSource ? (item?.plan ?? undefined) : undefined,
       fixed: fixedCodes,
     });
+    const refs=history.get(link.id)?.filter(ref=>sameSellerLink(link,ref.link) &&
+      row.details.some(d=>d.optionId===ref.optionId && d.barcode===ref.barcode));
+    if(refs?.length) row.sellerHistory=refs.map(({optionId,barcode,observedAt,price})=>({optionId,barcode,observedAt,price}));
+    if(approval && row.catalogGroup && links.some(peer=>peer.key===link.key && peer.mall===link.mall && peer.account!==link.account)) {
+      row.sharedAccountPrice=true;
+      row.reason="다른 계정과 쇼핑몰별 저장가 공유 · 계정별 전용 연결 확인 필요";
+    }
+    if(saved && evidence && sameSellerLink(link,saved.link) && evidence.checkedAt===saved.checkedAt) {
+      observedTimes.set(link.id,evidence.checkedAt);
+      row.sellerSource="seller-offer:"+evidence.checkedAt+":"+sellerOfferSignature(evidence);
+    }
+    return row;
   });
   const provenCodes = new Set(
     links.filter(l=>receiptMarketInUse(l.mall)).flatMap((l) =>
@@ -175,7 +204,7 @@ export async function readReceiptCorrectionScope(
   const allMarkets = Array.isArray(audit.marketCatalog) &&
     receiptLinkMarkets.every(mall => (audit.marketCatalog as unknown[]).includes(mall));
   const auditedKeys = [...new Set([...queriedKeys, ...direct.keys(), ...catalog.keys()])].sort();
-  return { rows, observedTimes, receiptScope:scope, checkedAt: audit.finished_at, unlinkedCodes, auditId: audit.correlation_id.slice("receipt-audit:".length),
+  return { rows, observations, sellerOffers, acceptances, observedTimes, receiptScope:scope, checkedAt: audit.finished_at, unlinkedCodes, auditId: audit.correlation_id.slice("receipt-audit:".length),
     allMarkets, waiting: manualPricePlan(existing.items).waiting, auditedKeys };
 }
 

@@ -11,6 +11,7 @@ export function ReceiptRemainingPanel({draftId,month,refreshing,refreshAudit,com
 }) {
   const [report,setReport]=useState<Report>(),[busy,setBusy]=useState(false),[sending,setSending]=useState(false);
   const [filter,setFilter]=useState<RemainingFilter>("전체"),[page,setPage]=useState(0),[error,setError]=useState("");
+  const [sellerFile,setSellerFile]=useState<File>();
   const [range,setRange]=useState<RemainingScope>("waiting");
   const request=useRef<AbortController|null>(null);
   const stored="receipt-remaining-open:"+draftId+":"+month;
@@ -36,14 +37,16 @@ export function ReceiptRemainingPanel({draftId,month,refreshing,refreshAudit,com
       if(request.current===controller){setBusy(false);request.current=null;}
     }
   }
-  async function reconcileLedger() {
+  async function reconcileLedger(seller=false) {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
     setBusy(true);setError("");
     try {
+      if(seller && sellerFile && sellerFile.size>2000000) throw Error("2MB 이하 판매자 자료 CSV를 선택하세요.");
+      const csv=seller && sellerFile ? await sellerFile.text() : undefined;
       const response=await fetch("/api/china-order-manager/receipt-universe/remaining",{method:"POST",
-        headers:{"content-type":"application/json"},body:JSON.stringify({draftId,month,action:"recordLedger"}),signal:controller.signal});
+        headers:{"content-type":"application/json"},body:JSON.stringify({draftId,month,action:seller?"sellerEvidence":"recordLedger",csv}),signal:controller.signal});
       const result=await response.json();
       if(!response.ok || !result.report?.ledger?.recorded) throw Error(result.message || "6단계 대조 기록 확인 필요");
       if(controller.signal.aborted) return;
@@ -64,6 +67,11 @@ export function ReceiptRemainingPanel({draftId,month,refreshing,refreshAudit,com
     <button type="button" className={button} disabled={locked} onClick={()=>void show("전체",0,true)}>
       {busy?"잔여 계정 대조 중…":"잔여 상품 전 마켓 계정 대조 (송신 없음)"}</button>
     <button type="button" className={button} disabled={locked} onClick={()=>void reconcileLedger()}>대기 원장 전체 대조·완료 기록 연결</button>
+    <button type="button" className={button} disabled={locked} onClick={()=>void reconcileLedger(true)}>남은 판매자 자료·옵션 구매가 대조 (송신 없음)</button>
+    <details><summary>새 판매자 자료 추가</summary>
+      <label>구매페이지 재조회 또는 계정별 가격·판매중 대조 CSV <input type="file" accept=".csv,text/csv" disabled={locked} onChange={e=>setSellerFile(e.target.files?.[0])}/></label>
+      <p>파일을 선택한 뒤 대조 버튼을 누르세요. 저장된 자료는 다음 대조에도 사용합니다.</p>
+    </details>
     {error&&<p role="alert">{error}</p>}
     {report&&<>
       <p role="status">{report.goods}개 상품 · {report.accounts.length}개 마켓 계정 · {report.links}개 연동 · 연동 없음 {report.missing.length}개 상품</p>
@@ -72,6 +80,8 @@ export function ReceiptRemainingPanel({draftId,month,refreshing,refreshAudit,com
       <button type="button" className={button} disabled={locked} aria-pressed={filter==="남은 항목"}
         onClick={()=>void show("남은 항목",0)}>남은 항목 보기 (저장 기록) · {report.totals["남은 항목"]??0}건</button>
       {report.ledger && <p role="status">실제 반영 확인 {report.ledger.matched}건 · {report.ledger.recorded?"6단계 기록 연결 완료":"대조 기록 갱신 필요"} · {report.ledger.complete && report.ledger.recorded?"6단계 마감 요건 충족":"자금 마감 대기"}</p>}
+      {report.ledger && report.sellerSummary && <p>이번 차시 정상 처리 {report.sellerSummary.accepted}건 · 남은 {report.sellerSummary.pending}건 중 구매가 자료 {report.sellerSummary.withPrice}건
+        (판매단위 미확인 {report.sellerSummary.withoutPack}건) · 현재 구매가 자료 필요 {report.sellerSummary.withoutPrice}건 (과거 옵션 구매가 기록 {report.sellerSummary.historicalOnly}건) · 확정 변경 {report.sellerSummary.ready}건</p>}
       <ReceiptExceptionPanel key={stored} draftId={draftId} month={month} locked={locked}/>
       <div className="flex flex-wrap gap-1">{remainingFilters.map(f=><button type="button" key={f} className={button} disabled={locked}
         aria-pressed={f===filter} onClick={()=>void show(f,0)}>{f} {f==="전체"?report.links:report.totals[f]||0}</button>)}</div>
@@ -83,6 +93,7 @@ export function ReceiptRemainingPanel({draftId,month,refreshing,refreshAudit,com
         <p>{r.name} · {r.key} · {r.market} {r.account} · {r.code}</p>
         <p>{r.kind} · 판매중 {r.parent} · 옵션 {r.options} · 가격 {r.price}</p>
         <p>조회가 {r.base===null?"미확인":r.base+"원"} · 정책가 {r.target===null?"미확정":r.target+"원"} · {r.reason}</p>
+        {r.sellerHistory?.map(h=><p key={h.optionId}>기존 자료 · {h.barcode} · 옵션 {h.optionId} 구매가 {h.price.toLocaleString("ko-KR")}원 · 정책 구매가 {h.policy===null?"미확정":h.policy.toLocaleString("ko-KR")+"원"} · {h.observedAt.slice(0,10)} 조회</p>)}
       </div>)}</div>
       {report.total>35&&<div><button className={button} disabled={locked||!page} onClick={()=>void show(filter,page-1)}>이전</button> {page+1} / {Math.ceil(report.total/35)} <button className={button} disabled={locked||(page+1)*35>=report.total} onClick={()=>void show(filter,page+1)}>다음</button></div>}
       <ReceiptCorrectionExecutionPanel key={report.activeAudit||report.auditId} draftId={draftId} month={month} recovery="remaining" auditId={report.activeAudit||report.auditId}

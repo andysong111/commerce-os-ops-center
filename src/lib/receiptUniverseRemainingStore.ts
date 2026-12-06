@@ -1,3 +1,6 @@
+import { inSellerAuditWindow, sellerOfferChoice, sellerOfferSignature, sellerEvidenceSummary } from "./receiptSellerOffers";
+import { saveSellerOffers, saveSellerReferences } from "./receiptSellerEvidenceStore";
+import { readSellerOfferCsv, readSellerOptionReferences } from "./receiptSellerOfferCsv";
 import { needsRemainingReview } from "./receiptUniverseRemainingFilters";
 import { ledgerEvidence } from "./receiptUniverseLedger";
 import { storeInventoryOperation } from "./inventoryStockControl";
@@ -22,7 +25,7 @@ export async function remainingPlan(draftId: string, month: string, basis: Basis
   }
   const original = jobs.find(j => j.source_event_id === source);
   const review = remainingReview(basis.scope.waiting,basis.scope.auditedKeys,basis.scope.rows,jobs,original,
-    range === "ledger" ? "cycle" : range,basis.scope.checkedAt,basis.scope.observedTimes);
+    range === "ledger" ? "cycle" : range,basis.scope.checkedAt,basis.scope.observedTimes,{draft:draftId,month,scope:basis.scope.receiptScope,records:basis.scope.acceptances});
   const plan = range === "ledger" ? waitingReviewFromCycle(review,basis.scope.waiting) : review;
   const unfinished = jobs.filter(j => j.result_snapshot.index < j.input_snapshot.rows.length);
   const active = unfinished.length>0;
@@ -59,14 +62,14 @@ function renderRemainingReport(draftId:string, month:string, filter:RemainingFil
   const pending = plan.entries.filter(e=>needsRemainingReview(e.kind));
   totals["남은 항목"] = pending.length;
   const details = filter==="남은 항목" ? pending : plan.entries.filter(e=>filter==="전체" || filter===e.kind);
-  return { draftId,month,range,auditId,activeAudit,ledger:ledger && {matched:ledger.matched.length,recorded,complete:ledger.complete},revision:b.revision,ids,active, totals, checkedAt:b.checkedAt,
+  return { draftId,month,range,auditId,activeAudit,sellerSummary:sellerEvidenceSummary(plan.entries),ledger:ledger && {accepted:ledger.accepted.length,matched:ledger.matched.length,recorded,complete:ledger.complete},revision:b.revision,ids,active, totals, checkedAt:b.checkedAt,
     goods:plan.keys.length, links:plan.entries.length, missing:plan.missing, siblingLinks:plan.siblingLinks,
     unlinkedBarcodes:range === "cycle" ? b.scope.unlinkedCodes : [],
     accounts:[...accounts.values()].sort((a,b)=>a.market.localeCompare(b.market)||a.account.localeCompare(b.account)),
     total:details.length, rows:details.slice(page*35,(page+1)*35).map(({r,kind,previous})=>({
       key:r.link.key,id:r.link.id,code:r.link.code,market:r.market,account:r.link.account,name:r.name,
-      kind,price:r.price,parent:r.parent,options:r.options,base:r.base,target:r.target,
-      reason:kind==="옵션 연결 확인" ? "같은 입고 B코드가 여러 옵션에 연결돼 적용 범위 확인 필요" : previous ? "기존 송신 이력 대조 · "+r.reason : r.reason,
+      kind,sellerHistory:r.sellerHistory?.map(h=>({...h,policy:r.details.find(d=>d.optionId===h.optionId && d.barcode===h.barcode)?.offer??null})),price:r.price,parent:r.parent,options:r.options,base:r.base,target:r.target,
+      reason:kind==="이번 차시 정상" ? "사용자 확인 · 이번 차시 현재가 유지" : kind==="옵션 연결 확인" ? "같은 입고 B코드가 여러 옵션에 연결돼 적용 범위 확인 필요" : previous ? "기존 송신 이력 대조 · "+r.reason : r.reason,
     })) };
 }
 
@@ -81,9 +84,41 @@ async function hasLedgerReceipt(id:string,month:string,fingerprint:string) {
   const receipt=result.data as {fingerprint?:unknown;source_event_id?:unknown}|null;
   return receipt?.fingerprint===fingerprint && receipt.source_event_id==="receipt-ledger:"+fingerprint;
 }
+export async function reconcileSellerEvidence(id:string,month:string,csv?:string) {
+  const b=await correctionBasis(id,month);
+  const a=await remainingPlan(id,month,b,"ledger");
+  if(a.active) throw Error("실행 중인 송신의 결과를 받은 뒤 다시 대조하세요.");
+  const pending=new Map(a.plan.entries.filter(e=>needsRemainingReview(e.kind)).map(e=>[e.r.link.id,e.r]));
+  const choices=new Map<string,NonNullable<ReturnType<typeof b.scope.observations.get>>>();
+  for(const key of pending.keys()) {
+    const o=b.scope.observations.get(key);
+    if(o?.state==="observed") choices.set(key,o);
+  }
+  const historyFile=csv?.split(/\r?\n/,1)[0]?.includes("점검 당시 마켓 옵션포함 가격");
+  const refs=historyFile ? readSellerOptionReferences(csv!,pending).filter(ref=>
+    !pending.get(ref.link.id)?.sellerHistory?.some(r=>r.optionId===ref.optionId && r.barcode===ref.barcode && r.observedAt>=ref.observedAt)) : [];
+  for(const o of csv && !historyFile ? readSellerOfferCsv(csv,pending) : []) {
+    if(!inSellerAuditWindow(o,b.scope.observations.get(o.link.id)?.checkedAt ?? b.scope.checkedAt)) continue;
+    choices.set(o.link.id,sellerOfferChoice(choices.get(o.link.id),o));
+  }
+  const changed=[...choices.values()].filter(o=>{
+    const prior=b.scope.sellerOffers.get(o.link.id);
+    if(!prior) return true;
+    const latest=sellerOfferChoice(prior,o);
+    return latest.checkedAt!==prior.checkedAt || sellerOfferSignature(latest)!==sellerOfferSignature(prior);
+  });
+  if(changed.length || refs.length) {
+    await saveSellerReferences(id,month,b.scope.receiptScope,b.scope.auditId,refs);
+    await saveSellerOffers(id,month,b.scope.receiptScope,b.scope.auditId,changed);
+    return recordLedgerReconciliation(id,month);
+  }
+  return persistLedger(id,month,b,a);
+}
 export async function recordLedgerReconciliation(id:string,month:string) {
   const basis=await correctionBasis(id,month);
-  const assessment=await remainingPlan(id,month,basis,"ledger");
+  return persistLedger(id,month,basis,await remainingPlan(id,month,basis,"ledger"));
+}
+async function persistLedger(id:string,month:string,basis:Basis,assessment:Awaited<ReturnType<typeof remainingPlan>>) {
   const {ledger}=assessment;
   if(!ledger || !ledger.goods) throw Error("이 차시의 가격 대기 상품을 확인하세요.");
   if(!await hasLedgerReceipt(id,month,ledger.fingerprint)) {

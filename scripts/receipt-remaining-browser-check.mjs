@@ -7,7 +7,7 @@ const {build}=requireTools("esbuild"),{chromium}=requireTools("playwright");
 const script=await build({stdin:{contents:`import {createRoot} from "react-dom/client";
 import {ReceiptRemainingPanel} from "./src/components/china-order-manager/ReceiptRemainingPanel";
 createRoot(document.getElementById("root")).render(<ReceiptRemainingPanel draftId="draft" month="2026-11" refreshing={false} refreshAudit={async()=>{await fetch("/fixture/refresh");return true}}/>);`,resolveDir:process.cwd(),loader:"tsx"},bundle:true,write:false,jsx:"automatic",alias:{"@":path.resolve("src")}});
-let refreshCount=0,writes=0,recorded=0,reportReads=0,browser;
+let refreshCount=0,writes=0,recorded=0,sellerReads=0,reportReads=0,browser;
 const server=createServer(async (req,res)=>{
   const url=new URL(req.url,"http://localhost");
   if(url.pathname.endsWith("/exceptions")) {
@@ -22,7 +22,8 @@ const server=createServer(async (req,res)=>{
   const isRecord=req.method==="POST" && url.pathname.endsWith("/remaining");
   if(isRecord) {
     let text="";for await(const part of req) text+=part;
-    assert.equal(JSON.parse(text).action,"recordLedger");recorded++;
+    const action=JSON.parse(text).action;
+    if(action==="sellerEvidence") sellerReads++; else {assert.equal(action,"recordLedger");recorded++;}
   }
   if(req.method!=="GET" && !isRecord) writes++;
   if(url.pathname==="/app.js"){res.setHeader("content-type","text/javascript");return res.end(script.outputFiles[0].text);}
@@ -36,7 +37,7 @@ const server=createServer(async (req,res)=>{
   const ledger=isRecord || url.searchParams.get("range")==="ledger";
   const full=ledger||url.searchParams.get("range")==="cycle";
   const report={active:false,ids:[],draftId:"draft",month:"2026-11",auditId:(full?"c":"a").repeat(64),
-    ledger:ledger?{matched:34,recorded:recorded>0,complete:false}:undefined,goods:full?323:262,links:1610,accounts:[{market:"TEMU",account:"owner",links:1,ready:0,matched:0}],missing:[],siblingLinks:1,unlinkedBarcodes:full?["BBA7-3"]:[],
+    sellerSummary:{accepted:1,pending:7,withPrice:3,withoutPack:2,withoutPrice:4,historicalOnly:2,ready:0},ledger:ledger?{matched:34,recorded:recorded>0,complete:false}:undefined,goods:full?323:262,links:1610,accounts:[{market:"TEMU",account:"owner",links:1,ready:0,matched:0}],missing:[],siblingLinks:1,unlinkedBarcodes:full?["BBA7-3"]:[],
     checkedAt:"2026-12-06T00:00:00Z",totals:{"제외":1,"남은 항목":0},total:pending?0:1,rows:pending?[]:[{id:"3375795",key:"120601",code:"604644117948779",
     market:"TEMU",account:"owner",name:"사이드미러 스퀴즈",kind:"제외",parent:"제외",options:"제외",price:"제외",target:null,base:null,reason:"운영 제외 마켓 · TEMU"}]};
   return res.end(JSON.stringify(isRecord?{report}:report));
@@ -72,5 +73,9 @@ try {
   assert.equal(reportReads,beforeRecord,"원장 연결 응답을 받으면 같은 대조를 다시 요청하지 않는다");
   await page.reload();await page.getByText("6단계 기록 연결 완료",{exact:false}).waitFor();
   assert.equal(refreshCount,1,"기존 차시 예외 보기와 새로고침이 전체 마켓 조회를 다시 시작했다");assert.equal(recorded,1);assert.equal(await page.getByRole("button",{name:"확정된 잔여 계정만 실제 송신"}).isDisabled(),true);
+  await page.getByRole("button",{name:"남은 판매자 자료·옵션 구매가 대조 (송신 없음)"}).click();
+  await page.waitForFunction(()=>!document.querySelector('button[disabled]')?.textContent?.includes("잔여 계정 대조 중"));
+  await page.getByText("이번 차시 정상 처리 1건",{exact:false}).waitFor();
+  assert.equal(sellerReads,1);assert.equal(refreshCount,1);
   assert.equal(writes,0);assert.deepEqual(errors,[]);console.log("잔여·전체 조회, 구 대조 갱신, 정책 미확정 송신 차단, 새로고침 복구 확인");
 } finally {await browser?.close();server.close();}

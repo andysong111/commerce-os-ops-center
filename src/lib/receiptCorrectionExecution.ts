@@ -27,6 +27,7 @@ export function correctionPolicyKey(r: CorrectionRow) {
     r.link.account,
     r.link.code,
     r.group,
+    ...(r.catalogGroup ? ["source-group",r.catalogGroup] : []),
     r.price,
     r.target,
     r.pack,

@@ -74,7 +74,7 @@ export function inspectStoredProduct(
     product.some(
       (p) =>
         String(p.goods_key) !== link.key ||
-        normalizeInternalPriceGroup(p.prod_group) !== r.group,
+        normalizeInternalPriceGroup(p.prod_group) !== (r.catalogGroup ?? r.group),
     )
   )
     return hold("샵플링 상품·그룹 재확인");
