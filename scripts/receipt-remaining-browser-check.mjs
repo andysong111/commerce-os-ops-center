@@ -8,8 +8,17 @@ const script=await build({stdin:{contents:`import {createRoot} from "react-dom/c
 import {ReceiptRemainingPanel} from "./src/components/china-order-manager/ReceiptRemainingPanel";
 createRoot(document.getElementById("root")).render(<ReceiptRemainingPanel draftId="draft" month="2026-11" refreshing={false} refreshAudit={async()=>{await fetch("/fixture/refresh");return true}}/>);`,resolveDir:process.cwd(),loader:"tsx"},bundle:true,write:false,jsx:"automatic",alias:{"@":path.resolve("src")}});
 let refreshed=false,writes=0,browser;
-const server=createServer((req,res)=>{
+const server=createServer(async (req,res)=>{
   const url=new URL(req.url,"http://localhost");
+  if(url.pathname.endsWith("/exceptions")) {
+    let body="";for await(const part of req)body+=part;
+    const {action}=JSON.parse(body);
+    if(!["start","advance","status"].includes(action)) writes++;
+    const complete=action!=="start";
+    return res.end(JSON.stringify({id:"receipt-exceptions:"+"a".repeat(64),day:"2026-12-06",done:complete?116:0,total:116,goods:complete?6110:0,complete,
+      unlinked:complete?[{barcode:"BBA7-3",item:"test-item",name:"캔압축기",next:"상세페이지",status:"신규 출시 준비",leads:[]}]:[],
+      withdrawn:complete?[{key:"120120",name:"회전 연필꽂이",group:"로켓배송",state:"Z"}]:[]}));
+  }
   if(req.method!=="GET") writes++;
   if(url.pathname==="/app.js"){res.setHeader("content-type","text/javascript");return res.end(script.outputFiles[0].text);}
   if(url.pathname==="/"){res.setHeader("content-type","text/html;charset=utf-8");return res.end('<div id="root"></div><script src="/app.js"></script>');}
@@ -37,6 +46,13 @@ try {
   await page.getByText("323개 상품 ·",{exact:false}).waitFor();
   await page.getByText("입고 B코드 중 마켓 연동을 확인할 수 없는 품목 1개").click();
   await page.getByText("BBA7-3",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"미연결 B코드·운영 제외 상품 대조 (송신 없음)"}).click();
+  await page.getByRole("link",{name:"출시 상품 열기"}).waitFor();
+  assert.match(await page.getByRole("link",{name:"출시 상품 열기"}).getAttribute("href"),/detailPageItem=test-item/);
   await page.reload();await page.getByText("323개 상품 ·",{exact:false}).waitFor();
+  await page.getByText("신규 출시 준비",{exact:false}).waitFor();
+  await page.getByText("원장 삭제 상태 1개",{exact:false}).click();
+  await page.getByText("회전 연필꽂이",{exact:false}).waitFor();
+  assert.equal(await page.getByRole("button",{name:"운영 제외 상품의 마켓 연결 확인"}).count(),0);
   assert.equal(writes,0);assert.deepEqual(errors,[]);console.log("잔여·전체 조회, 구 대조 갱신, 정책 미확정 송신 차단, 새로고침 복구 확인");
 } finally {await browser?.close();server.close();}

@@ -8,7 +8,7 @@ import { monthlyMonth, purchaseRunDraftId } from "./monthlyPriceCore";
 import { correctionBasis } from "./receiptCorrectionPreviewStore";
 import { remainingAuditId, remainingPlan } from "./receiptUniverseRemainingStore";
 import { equalMotifPolicy, motifListing } from "./receiptMotifPolicy";
-import { receiptMarketInUse, unusedReceiptMarketReason } from "./receiptMarketUsage";
+import { receiptMarketInUse, unusedReceiptMarketReason, withdrawnReceiptGroup } from "./receiptMarketUsage";
 import { inspectStoredProduct } from "./receiptCorrectionPreview";
 import type { CorrectionRow } from "./receiptUniverseCorrections";
 import { readReceiptMarkets } from "./receiptUniverseMarkets";
@@ -393,6 +393,10 @@ type RequestBody = {
   receipt?: SerialReceipt;
 };
 class CorrectionHold extends Error {}
+function checkActiveGoods(products: Record<string,unknown>[]) {
+  if (products.some(p=>withdrawnReceiptGroup(p.prod_group) || p.sale_status==="Z" || p.sale_status==="E"))
+    throw new CorrectionHold("삭제 또는 운영 제외 상품그룹 · 송신 제외");
+}
 async function liveDecision(
   s: Scope,
   row: CorrectionRow,
@@ -407,6 +411,7 @@ async function liveDecision(
     const [basis, products, links] = await Promise.all([correctionBasis(s.draftId,s.month),
       new ShoplingReadClient(config).readProductsByIds([key], {verifyProductList:true}),
       readReceiptMarkets(config,[key])]);
+    checkActiveGoods(products);
     const fresh = basis.eligible.filter(isSilverMinimumRow);
     const stored = inspectStoredProduct(row, products, links);
     const prices = monthlyMallPrices(monthlyValidateObservation(observation,key),row.link.mall);
@@ -424,6 +429,7 @@ async function liveDecision(
     readReceiptMarkets(config, [key]),
     readReceiptStorefront(row.link),
   ]);
+  checkActiveGoods(products);
   const isolated = s.splitAnchors?.find(a=>a.row.link.id===row.link.id);
   if (s.splitAnchors) {
     const fresh=basis.eligible.find(r=>r.link.id===row.link.id);

@@ -3,6 +3,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { remainingFilters, type RemainingFilter, type RemainingScope } from "@/lib/receiptUniverseRemainingFilters";
 import type { remainingReport } from "@/lib/receiptUniverseRemainingStore";
 import { ReceiptCorrectionExecutionPanel } from "./ReceiptCorrectionExecutionPanel";
+import { ReceiptExceptionPanel } from "./ReceiptExceptionPanel";
 
 type Report = Awaited<ReturnType<typeof remainingReport>>;
 export function ReceiptRemainingPanel({draftId,month,refreshing,refreshAudit,completed}:{
@@ -54,6 +55,7 @@ export function ReceiptRemainingPanel({draftId,month,refreshing,refreshAudit,com
       <button type="button" className={button} disabled={locked} onClick={async()=>{
         if(await refreshAudit()) await show(filter,0);
       }}>예외 원인 재대조 (송신 없음)</button>
+      <ReceiptExceptionPanel key={stored} draftId={draftId} month={month} locked={locked}/>
       <div className="flex flex-wrap gap-1">{remainingFilters.map(f=><button type="button" key={f} className={button} disabled={locked}
         aria-pressed={f===filter} onClick={()=>void show(f,0)}>{f} {f==="전체"?report.links:report.totals[f]||0}</button>)}</div>
       <details><summary>마켓 계정별 대조 결과</summary><ul>{report.accounts.map(a=><li key={a.market+"|"+a.account}>{a.market} · {a.account} · {a.links}건 중 일치 {a.matched}건 · 확정 변경 {a.ready}건</li>)}</ul></details>

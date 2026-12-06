@@ -7,7 +7,7 @@ import { PRODUCT_GROUP_MARKET_REGISTRY, receiptMarketAccounts } from "./productG
 import { shoplingCatalogMarkets } from "./receiptUniverseMallCatalog.ts";
 import { motifListing, motifName, motifs } from "./receiptMotifPolicy.ts";
 import { receiptMarketInUse, unusedReceiptMarketReason } from "./receiptMarketUsage.ts";
-import type { CatalogHit } from "./receiptUniverseCore";
+import { inactiveReceiptListing, type CatalogHit } from "./receiptUniverseCore.ts";
 import type {
   StorefrontLink,
   StorefrontObservation,
@@ -137,16 +137,13 @@ export function correctionRow(input: {
   if (!receiptMarketInUse(link.mall)) {
     return {...r,parent:"제외",options:"제외",price:"제외",reason:unusedReceiptMarketReason};
   }
-  if (
-    hits.length &&
-    (hits.every((h) => h.parent === "E") || hits.every((h) => h.retirement))
-  ) {
+  if (hits.some(inactiveReceiptListing)) {
     return {
       ...r,
       parent: "제외",
       options: "제외",
       price: "제외",
-      reason: "삭제·도매5 상품",
+      reason: "삭제 또는 운영 제외 상품그룹",
     };
   }
   if (
