@@ -1,4 +1,5 @@
 import { marketProductUrl, readPublicOffer } from "./receiptUniverseMarketOffer.ts";
+import { receiptMarketInUse, unusedReceiptMarketReason } from "./receiptMarketUsage.ts";
 
 export type StorefrontLink = {
   id: string;
@@ -113,6 +114,7 @@ export async function readReceiptStorefront(
     state: "unavailable",
     reason,
   });
+  if (!receiptMarketInUse(link.mall)) return unknown(unusedReceiptMarketReason);
   const address = marketProductUrl(link);
   if (!address) return unknown("판매자 자료 필요");
   if (link.mall !== "SMALL_00069") return readPublicOffer(link, address);

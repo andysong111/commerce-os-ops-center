@@ -6,6 +6,9 @@ import { shoplingCatalogMarkets } from "../src/lib/receiptUniverseMallCatalog.ts
 import { publicOfferObservation,marketProductUrl } from "../src/lib/receiptUniverseMarketOffer.ts";
 import { correctionRow } from "../src/lib/receiptUniverseCorrections.ts";
 import { receiptCatalogHits } from "../src/lib/receiptUniverseCore.ts";
+import { receiptLinkScope } from "../src/lib/receiptMarketUsage.ts";
+import { storefrontWork } from "../src/lib/receiptUniverseCoverage.ts";
+import { readReceiptStorefront } from "../src/lib/receiptMarketObservation.ts";
 import { inspectStoredProduct } from "../src/lib/receiptCorrectionPreview.ts";
 import { correctionDecision, policyMarketResult } from "../src/lib/receiptCorrectionExecution.ts";
 
@@ -17,10 +20,22 @@ test("사이드미러 120601 TEMU is discovered independently of retail pricing 
   assert.match(readFileSync(new URL("../src/lib/receiptUniverseMarkets.ts",import.meta.url),"utf8"),/Object.keys\(shoplingCatalogMarkets\)/);
   const unpriced=row(side,{target:null,base:null,price:"확인 필요",parent:"확인 필요"});
   const review=remainingReview(["120601","200"],[],[unpriced],[]);
-  assert.deepEqual(review.missing,["200"]);assert.equal(review.entries[0].kind,"정책 확인");
+  assert.deepEqual(review.missing,["200"]);assert.equal(review.entries[0].kind,"제외");
+});
+test("an unused TEMU-only linkage stays discoverable and never triggers storefront reads or a policy correction",async()=>{
+  const active={...side,mall:"SMALL_00069",id:"2",account:"andy8010"};
+  const other={...side,key:"120602",id:"3"};
+  const grouped=receiptLinkScope([side,active,other]);
+  assert.deepEqual(grouped.active,[active]);assert.deepEqual([...grouped.unusedOnly],["120602"]);
+  assert.deepEqual(storefrontWork([side],new Map()).queues,[]);
+  assert.match((await readReceiptStorefront(side)).reason,/운영 제외/);
+  const r=correctionRow({link:side,hits:[],skus:new Map(),multi:true,fixed:new Set()});
+  assert.deepEqual([r.parent,r.options,r.price],["제외","제외","제외"]);
+  assert.equal(remainingReview([side.key],[],[row(side)],[]).entries[0].kind,"제외");
 });
 test("waiting goods and peers of an already processed product remain separate; a lost receipt cannot authorize a duplicate",()=>{
-  const a=row({...side,key:"101",id:"1"}),b=row({...side,key:"101",id:"2",code:"2"}),c=row({...side,key:"102",id:"3",code:"3"});
+  const operating={...side,mall:"SMALL_00069"};
+  const a=row({...operating,key:"101",id:"1"}),b=row({...operating,key:"101",id:"2",code:"2"}),c=row({...operating,key:"102",id:"3",code:"3"});
   const job={input_snapshot:{rows:[a]},result_snapshot:{index:0,outcomes:[]}};
   const partial=remainingReview(["101","102"],["101","102"],[a,b,c],[job],job);
   assert.deepEqual(partial.keys,["102"]);assert.equal(partial.siblingLinks,1);assert.equal(partial.entries[0].kind,"확정 변경");
@@ -30,7 +45,7 @@ test("waiting goods and peers of an already processed product remain separate; a
   const unknown=row(c.link,{options:"확인 필요"});assert.notEqual(remainingReview([],["102"],[unknown],[]).entries[0].kind,"확정 변경");
 });
 test("identical-policy resend requires both a confirmed prior attempt and a later market comparison",()=>{
-  const r=row(side);const job={input_snapshot:{rows:[r]},result_snapshot:{index:1,outcomes:[{id:side.id,result:"반영 확인",marketChecked:true}]},finished_at:"2026-12-05T00:00:00Z"};
+  const r=row({...side,mall:"SMALL_00069"});const job={input_snapshot:{rows:[r]},result_snapshot:{index:1,outcomes:[{id:side.id,result:"반영 확인",marketChecked:true}]},finished_at:"2026-12-05T00:00:00Z"};
   const result=(target,at)=>remainingReview([],["120601"],[target],[job],undefined,"cycle",at).entries[0].kind;
   assert.equal(result(r,"2026-12-05T00:00:01Z"),"확정 변경");
   assert.equal(result(r,"2026-12-04T23:59:59Z"),"판매처 확인");
