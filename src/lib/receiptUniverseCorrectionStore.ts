@@ -4,10 +4,11 @@ import { readReceiptJournal } from "./receiptOnSaleStore";
 import { receiptOnSaleTargets } from "./receiptOnSaleCore";
 import { manualPricePlan, receiptScope } from "./receiptManualFlow";
 import { receiptLinkMarkets } from "./receiptUniverseMarkets";
+import { receiptMarketInUse } from "./receiptMarketUsage";
 import { monthlyMonth, purchaseRunDraftId } from "./monthlyPriceCore";
 import { loadProductPlanningSnapshot } from "./productDecisionLiveRefresh";
 import { readFixedSellingCosts } from "./fixedSellingCostStore";
-import { receiptCatalogIdentity, type CatalogHit } from "./receiptUniverseCore";
+import { inactiveReceiptListing, receiptCatalogIdentity, type CatalogHit } from "./receiptUniverseCore";
 import { storefrontWork } from "./receiptUniverseCoverage";
 import type {
   StorefrontLink,
@@ -161,10 +162,10 @@ export async function readReceiptCorrectionScope(
     });
   });
   const provenCodes = new Set(
-    links.flatMap((l) =>
+    links.filter(l=>receiptMarketInUse(l.mall)).flatMap((l) =>
       (direct.get(l.key) ?? [])
         .filter(
-          (h) => h.proof === "option" && !h.retirement && h.parent !== "E",
+          (h) => h.proof === "option" && !inactiveReceiptListing(h),
         )
         .map((h) => h.barcode),
     ),

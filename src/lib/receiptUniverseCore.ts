@@ -1,5 +1,11 @@
 import { normalizeShoplingBcode } from "./shopling/shoplingBcodeIndexCore.ts";
 
+import { withdrawnReceiptGroup } from "./receiptMarketUsage.ts";
+
+export function inactiveReceiptListing(hit: {group:string; parent:string; retirement?:true}) {
+  return hit.retirement === true || ["E","Z"].includes(hit.parent) || withdrawnReceiptGroup(hit.group) !== null;
+}
+
 export type ReceiptIdentity = {
   barcode: string;
   goodsKey: string;
@@ -37,7 +43,7 @@ export function receiptCatalogHits(
     const goodsKey = String(row.goods_key ?? "");
     if (!/^\d+$/.test(goodsKey))
       throw Error("등록일 조회 결과에 상품번호가 없습니다.");
-    const retirement =
+    const retirement = withdrawnReceiptGroup(row.prod_group) !== null ||
       /^(?:실재고\s*)?도매\s*5(?:번)?(?:\s*\(도매꾹\s*땡처리\))?$/.test(
         String(row.prod_group ?? "").trim(),
       );
@@ -77,7 +83,7 @@ export function reconcileReceiptUniverse(
   const found = new Set<string>();
   const provenOwners = new Set(
     catalog
-      .filter((h) => h.proof === "option" && h.parent !== "E")
+      .filter((h) => h.proof === "option" && !inactiveReceiptListing(h))
       .map((h) => JSON.stringify([h.goodsKey, h.barcode])),
   );
   const active = new Set<string>();
@@ -85,7 +91,7 @@ export function reconcileReceiptUniverse(
   for (const hit of catalog) {
     if (!scope.has(hit.barcode))
       throw Error("다른 입고 차시의 상품이 포함됐습니다.");
-    if (hit.parent === "E") continue;
+    if (inactiveReceiptListing(hit)) continue;
     if (
       hit.proof === "partner" &&
       provenOwners.has(JSON.stringify([hit.goodsKey, hit.barcode]))
