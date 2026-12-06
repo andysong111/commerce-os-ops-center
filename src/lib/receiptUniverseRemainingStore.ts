@@ -1,8 +1,9 @@
+import { needsRemainingReview } from "./receiptUniverseRemainingFilters";
 import { ledgerEvidence } from "./receiptUniverseLedger";
 import { storeInventoryOperation } from "./inventoryStockControl";
 import { monthlyDb } from "./monthlyPriceStore";
 import { correctionBasis } from "./receiptCorrectionPreviewStore";
-import { remainingReview, remainingBatchId, remainingAuditId, type ReceiptHistory, type RemainingFilter, type RemainingScope } from "./receiptUniverseRemaining";
+import { remainingReview, waitingReviewFromCycle, remainingBatchId, remainingAuditId, type ReceiptHistory, type RemainingFilter, type RemainingScope } from "./receiptUniverseRemaining";
 export { remainingAuditId };
 
 type Basis = Awaited<ReturnType<typeof correctionBasis>>;
@@ -20,7 +21,9 @@ export async function remainingPlan(draftId: string, month: string, basis: Basis
     if (result.data.length < 25) break;
   }
   const original = jobs.find(j => j.source_event_id === source);
-  const plan = remainingReview(basis.scope.waiting,basis.scope.auditedKeys,basis.scope.rows,jobs,original,range,basis.scope.checkedAt,basis.scope.observedTimes);
+  const review = remainingReview(basis.scope.waiting,basis.scope.auditedKeys,basis.scope.rows,jobs,original,
+    range === "ledger" ? "cycle" : range,basis.scope.checkedAt,basis.scope.observedTimes);
+  const plan = range === "ledger" ? waitingReviewFromCycle(review,basis.scope.waiting) : review;
   const unfinished = jobs.filter(j => j.result_snapshot.index < j.input_snapshot.rows.length);
   const active = unfinished.length>0;
   const activeAudit = unfinished.map(j=>j.source_event_id).find(s=>s.startsWith(source+":remaining:"))?.split(":").at(-1);
@@ -31,14 +34,19 @@ export async function remainingPlan(draftId: string, month: string, basis: Basis
   const latest = jobs.filter(j => j.source_event_id === prefix+reviewId ||
     (j.source_event_id.startsWith(prefix) && j.input_snapshot.remainingReviewId === reviewId)).at(-1);
   const ledger = range === "ledger" ? ledgerEvidence(draftId,month,basis.scope.receiptScope,basis.scope.auditId,basis.checkedAt,
-    basis.scope.waiting,remainingReview(basis.scope.waiting,basis.scope.auditedKeys,basis.scope.rows,jobs,original,"cycle",basis.checkedAt,basis.scope.observedTimes),
+    basis.scope.waiting,review,
     active,basis.scope.unlinkedCodes) : undefined;
   return { plan, ledger, active, activeAudit, ids, reviewId, auditId:remainingBatchId(reviewId,latest?.source_event_id.slice(prefix.length),ready) };
 }
 
 export async function remainingReport(draftId:string, month:string, filter:RemainingFilter, page:number, range:RemainingScope) {
   const b = await correctionBasis(draftId, month);
-  const {plan, ledger, active, activeAudit, ids, auditId} = await remainingPlan(draftId,month,b,range);
+  const assessment = await remainingPlan(draftId,month,b,range);
+  const recorded = assessment.ledger ? await hasLedgerReceipt(draftId,month,assessment.ledger.fingerprint) : false;
+  return renderRemainingReport(draftId,month,filter,page,range,b,assessment,recorded);
+}
+function renderRemainingReport(draftId:string, month:string, filter:RemainingFilter, page:number, range:RemainingScope,
+  b:Basis, {plan,ledger,active,activeAudit,ids,auditId}:Awaited<ReturnType<typeof remainingPlan>>, recorded:boolean) {
   const totals: Record<string,number> = { "연동 없음": plan.missing.length };
   for (const e of plan.entries) totals[e.kind] = (totals[e.kind] || 0) + 1;
   const accounts = new Map<string,{market:string;account:string;links:number;ready:number;matched:number}>();
@@ -48,8 +56,9 @@ export async function remainingReport(draftId:string, month:string, filter:Remai
     a.links++; if (kind==="확정 변경") a.ready++; if (kind==="반영 일치") a.matched++;
     accounts.set(k,a);
   }
-  const details = plan.entries.filter(e => filter==="전체" || filter===e.kind);
-  const recorded = ledger ? await hasLedgerReceipt(draftId,month,ledger.fingerprint) : false;
+  const pending = plan.entries.filter(e=>needsRemainingReview(e.kind));
+  totals["남은 항목"] = pending.length;
+  const details = filter==="남은 항목" ? pending : plan.entries.filter(e=>filter==="전체" || filter===e.kind);
   return { draftId,month,range,auditId,activeAudit,ledger:ledger && {matched:ledger.matched.length,recorded,complete:ledger.complete},revision:b.revision,ids,active, totals, checkedAt:b.checkedAt,
     goods:plan.keys.length, links:plan.entries.length, missing:plan.missing, siblingLinks:plan.siblingLinks,
     unlinkedBarcodes:range === "cycle" ? b.scope.unlinkedCodes : [],
@@ -74,13 +83,17 @@ async function hasLedgerReceipt(id:string,month:string,fingerprint:string) {
 }
 export async function recordLedgerReconciliation(id:string,month:string) {
   const basis=await correctionBasis(id,month);
-  const {ledger}=await remainingPlan(id,month,basis,"ledger");
+  const assessment=await remainingPlan(id,month,basis,"ledger");
+  const {ledger}=assessment;
   if(!ledger || !ledger.goods) throw Error("이 차시의 가격 대기 상품을 확인하세요.");
-  await storeInventoryOperation({operationType:ledgerOperation,sourceEventId:"receipt-ledger:"+ledger.fingerprint,
-    correlationId:ledgerCorrelation(id,month),snapshot:{draftId:id,month,...ledger}});
-  if(!await hasLedgerReceipt(id,month,ledger.fingerprint)) throw Error("6단계 대조 결과 저장 확인 필요");
+  if(!await hasLedgerReceipt(id,month,ledger.fingerprint)) {
+    await storeInventoryOperation({operationType:ledgerOperation,sourceEventId:"receipt-ledger:"+ledger.fingerprint,
+      correlationId:ledgerCorrelation(id,month),snapshot:{draftId:id,month,...ledger}});
+    if(!await hasLedgerReceipt(id,month,ledger.fingerprint)) throw Error("6단계 대조 결과 저장 확인 필요");
+  }
   return {goods:ledger.goods,links:ledger.links,matched:ledger.matched.length,ready:ledger.ready,review:ledger.review,
-    excluded:ledger.excluded,missing:ledger.missing,complete:ledger.complete};
+    excluded:ledger.excluded,missing:ledger.missing,complete:ledger.complete,
+    report:renderRemainingReport(id,month,"남은 항목",0,"ledger",basis,assessment,true)};
 }
 // Only fully reconciled receipts need an expensive live revalidation when opening step 7.
 export async function ledgerCloseConfirmed(id:string,month:string,scope:string) {

@@ -37,18 +37,24 @@ export function ReceiptRemainingPanel({draftId,month,refreshing,refreshAudit,com
     }
   }
   async function reconcileLedger() {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
     setBusy(true);setError("");
     try {
       const response=await fetch("/api/china-order-manager/receipt-universe/remaining",{method:"POST",
-        headers:{"content-type":"application/json"},body:JSON.stringify({draftId,month,action:"recordLedger"})});
-      if(!response.ok) throw Error((await response.json()).message || "대조 기록 저장 실패");
-      await show("전체",0,false,"ledger");
-    } catch(e) {setError(e instanceof Error ? e.message : "대조 실패");}
-    finally {setBusy(false);}
+        headers:{"content-type":"application/json"},body:JSON.stringify({draftId,month,action:"recordLedger"}),signal:controller.signal});
+      const result=await response.json();
+      if(!response.ok || !result.report?.ledger?.recorded) throw Error(result.message || "6단계 대조 기록 확인 필요");
+      if(controller.signal.aborted) return;
+      sessionStorage.setItem(stored,"ledger");
+      setReport(result.report);setRange("ledger");setFilter("남은 항목");setPage(0);
+    } catch(e) {if(!controller.signal.aborted) setError(e instanceof Error ? e.message : "대조 실패");}
+    finally {if(request.current===controller){request.current=null;setBusy(false);}}
   }
   const restore=useEffectEvent(()=>{
     const saved=sessionStorage.getItem(stored);
-    if(saved&&!request.current&&!sending) void show("전체",0,false,saved==="ledger"?"ledger":saved==="cycle"?"cycle":"waiting");
+    if(saved&&!request.current&&!sending) void show(saved==="ledger"?"남은 항목":"전체",0,false,saved==="ledger"?"ledger":saved==="cycle"?"cycle":"waiting");
   });
   useEffect(()=>{restore();},[stored,completed]);
   useEffect(()=>()=>request.current?.abort(),[]);
@@ -63,15 +69,14 @@ export function ReceiptRemainingPanel({draftId,month,refreshing,refreshAudit,com
       <p role="status">{report.goods}개 상품 · {report.accounts.length}개 마켓 계정 · {report.links}개 연동 · 연동 없음 {report.missing.length}개 상품</p>
       <p>마켓 조회 기준 {new Date(report.checkedAt).toLocaleString("ko-KR",{timeZone:"Asia/Seoul"})}. {range==="waiting" ? "기존 처리 상품의 다른 계정 "+report.siblingLinks+"개는 차시 전체에서 확인할 수 있습니다." : range==="ledger" ? "가격 대기 원장의 모든 상품과 마켓 계정이 대상입니다." : "차시 전체 계정을 표시합니다."}</p>
       <button type="button" className={button} disabled={locked} onClick={()=>void show("전체",0,false,range==="waiting"?"cycle":"waiting")}>{range==="waiting"?"차시 전체 계정 보기":"잔여 상품만 보기"}</button>
-      <button type="button" className={button} disabled={locked} onClick={async()=>{
-        if(await refreshAudit()) await show(filter,0);
-      }}>예외 원인 재대조 (송신 없음)</button>
+      <button type="button" className={button} disabled={locked} aria-pressed={filter==="남은 항목"}
+        onClick={()=>void show("남은 항목",0)}>남은 항목 보기 (저장 기록) · {report.totals["남은 항목"]??0}건</button>
       {report.ledger && <p role="status">실제 반영 확인 {report.ledger.matched}건 · {report.ledger.recorded?"6단계 기록 연결 완료":"대조 기록 갱신 필요"} · {report.ledger.complete && report.ledger.recorded?"6단계 마감 요건 충족":"자금 마감 대기"}</p>}
       <ReceiptExceptionPanel key={stored} draftId={draftId} month={month} locked={locked}/>
       <div className="flex flex-wrap gap-1">{remainingFilters.map(f=><button type="button" key={f} className={button} disabled={locked}
         aria-pressed={f===filter} onClick={()=>void show(f,0)}>{f} {f==="전체"?report.links:report.totals[f]||0}</button>)}</div>
       <details><summary>마켓 계정별 대조 결과</summary><ul>{report.accounts.map(a=><li key={a.market+"|"+a.account}>{a.market} · {a.account} · {a.links}건 중 일치 {a.matched}건 · 확정 변경 {a.ready}건</li>)}</ul></details>
-      {(filter==="연동 없음"||filter==="전체")&&report.missing.length>0&&<p>연동을 찾지 못한 상품코드 · {report.missing.join(", ")}</p>}
+      {(filter==="연동 없음"||filter==="전체"||filter==="남은 항목")&&report.missing.length>0&&<p>연동을 찾지 못한 상품코드 · {report.missing.join(", ")}</p>}
       {range==="cycle" && !!report.unlinkedBarcodes?.length && <details><summary>입고 B코드 중 마켓 연동을 확인할 수 없는 품목 {report.unlinkedBarcodes.length}개</summary>
         <p>{report.unlinkedBarcodes.join(", ")}</p><p>입고 옵션과 연결된 판매글을 먼저 확인합니다. 기존 판매글이 확인될 때까지 가격 송신을 보류합니다.</p></details>}
       <div className="max-h-64 overflow-auto">{report.rows.map(r=><div key={r.id} className="border-t border-slate-700 py-1">
