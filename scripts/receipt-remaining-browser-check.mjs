@@ -7,7 +7,7 @@ const {build}=requireTools("esbuild"),{chromium}=requireTools("playwright");
 const script=await build({stdin:{contents:`import {createRoot} from "react-dom/client";
 import {ReceiptRemainingPanel} from "./src/components/china-order-manager/ReceiptRemainingPanel";
 createRoot(document.getElementById("root")).render(<ReceiptRemainingPanel draftId="draft" month="2026-11" refreshing={false} refreshAudit={async()=>{await fetch("/fixture/refresh");return true}}/>);`,resolveDir:process.cwd(),loader:"tsx"},bundle:true,write:false,jsx:"automatic",alias:{"@":path.resolve("src")}});
-let refreshed=false,writes=0,recorded=0,browser;
+let refreshCount=0,writes=0,recorded=0,reportReads=0,browser;
 const server=createServer(async (req,res)=>{
   const url=new URL(req.url,"http://localhost");
   if(url.pathname.endsWith("/exceptions")) {
@@ -19,23 +19,27 @@ const server=createServer(async (req,res)=>{
       unlinked:complete?[{barcode:"BBA7-3",item:"test-item",name:"캔압축기",next:"상세페이지",status:"신규 출시 준비",leads:[]}]:[],
       withdrawn:complete?[{key:"120120",name:"회전 연필꽂이",group:"로켓배송",state:"Z"}]:[]}));
   }
-  if(req.method==="POST" && url.pathname.endsWith("/remaining")) {
+  const isRecord=req.method==="POST" && url.pathname.endsWith("/remaining");
+  if(isRecord) {
     let text="";for await(const part of req) text+=part;
-    assert.equal(JSON.parse(text).action,"recordLedger");recorded++;return res.end("{}");
+    assert.equal(JSON.parse(text).action,"recordLedger");recorded++;
   }
-  if(req.method!=="GET") writes++;
+  if(req.method!=="GET" && !isRecord) writes++;
   if(url.pathname==="/app.js"){res.setHeader("content-type","text/javascript");return res.end(script.outputFiles[0].text);}
   if(url.pathname==="/"){res.setHeader("content-type","text/html;charset=utf-8");return res.end('<div id="root"></div><script src="/app.js"></script>');}
   res.setHeader("content-type","application/json");
-  if(url.pathname==="/fixture/refresh"){refreshed=true;return res.end("{}");}
+  if(url.pathname==="/fixture/refresh"){refreshCount++;return res.end("{}");}
   if(url.pathname.endsWith("/execute"))return res.end('{"job":null}');
-  if(!refreshed){res.statusCode=428;return res.end('{"refresh":true}');}
-  const ledger=url.searchParams.get("range")==="ledger";
+  if(!refreshCount){res.statusCode=428;return res.end('{"refresh":true}');}
+  if(!isRecord) reportReads++;
+  const pending=isRecord || url.searchParams.get("filter")==="남은 항목";
+  const ledger=isRecord || url.searchParams.get("range")==="ledger";
   const full=ledger||url.searchParams.get("range")==="cycle";
-  return res.end(JSON.stringify({active:false,ids:[],draftId:"draft",month:"2026-11",auditId:(full?"c":"a").repeat(64),
+  const report={active:false,ids:[],draftId:"draft",month:"2026-11",auditId:(full?"c":"a").repeat(64),
     ledger:ledger?{matched:34,recorded:recorded>0,complete:false}:undefined,goods:full?323:262,links:1610,accounts:[{market:"TEMU",account:"owner",links:1,ready:0,matched:0}],missing:[],siblingLinks:1,unlinkedBarcodes:full?["BBA7-3"]:[],
-    checkedAt:"2026-12-06T00:00:00Z",totals:{"제외":1},total:1,rows:[{id:"3375795",key:"120601",code:"604644117948779",
-    market:"TEMU",account:"owner",name:"사이드미러 스퀴즈",kind:"제외",parent:"제외",options:"제외",price:"제외",target:null,base:null,reason:"운영 제외 마켓 · TEMU"}]}));
+    checkedAt:"2026-12-06T00:00:00Z",totals:{"제외":1,"남은 항목":0},total:pending?0:1,rows:pending?[]:[{id:"3375795",key:"120601",code:"604644117948779",
+    market:"TEMU",account:"owner",name:"사이드미러 스퀴즈",kind:"제외",parent:"제외",options:"제외",price:"제외",target:null,base:null,reason:"운영 제외 마켓 · TEMU"}]};
+  return res.end(JSON.stringify(isRecord?{report}:report));
 });
 await new Promise(r=>server.listen(0,"127.0.0.1",r));
 try {
@@ -59,9 +63,14 @@ try {
   await page.getByText("원장 삭제 상태 1개",{exact:false}).click();
   await page.getByText("회전 연필꽂이",{exact:false}).waitFor();
   assert.equal(await page.getByRole("button",{name:"운영 제외 상품의 마켓 연결 확인"}).count(),0);
+  await page.getByRole("button",{name:/남은 항목 보기/}).click();
+  await page.waitForFunction(()=>document.querySelector('button[aria-pressed="true"]')?.textContent?.includes("남은 항목"));
+  assert.equal(await page.getByText("사이드미러 스퀴즈 · 120601",{exact:false}).count(),0);
+  const beforeRecord=reportReads;
   await page.getByRole("button",{name:"대기 원장 전체 대조·완료 기록 연결"}).click();
   await page.getByText("실제 반영 확인 34건 · 6단계 기록 연결 완료 · 자금 마감 대기").waitFor();
+  assert.equal(reportReads,beforeRecord,"원장 연결 응답을 받으면 같은 대조를 다시 요청하지 않는다");
   await page.reload();await page.getByText("6단계 기록 연결 완료",{exact:false}).waitFor();
-  assert.equal(recorded,1);assert.equal(await page.getByRole("button",{name:"확정된 잔여 계정만 실제 송신"}).isDisabled(),true);
+  assert.equal(refreshCount,1,"기존 차시 예외 보기와 새로고침이 전체 마켓 조회를 다시 시작했다");assert.equal(recorded,1);assert.equal(await page.getByRole("button",{name:"확정된 잔여 계정만 실제 송신"}).isDisabled(),true);
   assert.equal(writes,0);assert.deepEqual(errors,[]);console.log("잔여·전체 조회, 구 대조 갱신, 정책 미확정 송신 차단, 새로고침 복구 확인");
 } finally {await browser?.close();server.close();}

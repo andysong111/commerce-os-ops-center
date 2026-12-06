@@ -10,7 +10,8 @@ export async function GET(request: Request) {
   const denied = await receiptOwnerError();
   if (denied) return denied;
   const args = new URL(request.url).searchParams;
-  const filter = remainingFilters.find(f => f === (args.get("filter") || "전체"));
+  const choice = args.get("filter") || "전체";
+  const filter = choice === "남은 항목" ? choice : remainingFilters.find(f => f === choice);
   const page = Number(args.get("page") || 0);
   const range = args.get("range") || "waiting";
   const headers = {"Cache-Control":"private, no-store"};

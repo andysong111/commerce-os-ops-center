@@ -1,4 +1,6 @@
 import test from "node:test";
+import { needsRemainingReview } from "../src/lib/receiptUniverseRemainingFilters.ts";
+import { waitingReviewFromCycle } from "../src/lib/receiptUniverseRemaining.ts";
 import { ledgerEvidence } from "../src/lib/receiptUniverseLedger.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -13,6 +15,18 @@ import { readReceiptStorefront } from "../src/lib/receiptMarketObservation.ts";
 import { inspectStoredProduct } from "../src/lib/receiptCorrectionPreview.ts";
 import { correctionDecision, policyMarketResult } from "../src/lib/receiptCorrectionExecution.ts";
 import { receiptMarketAccounts } from "../src/lib/productGroupMarketRegistry.ts";
+
+test("저장된 차시 대조에서 대기 상품을 한 번 분류하고 반영·제외 계정은 남은 목록에서 뺀다",()=>{
+  const row=(key,kind)=>({r:{link:{key}},kind});
+  const entries=[row("A","반영 일치"),row("A","정책 확인"),row("A","제외"),row("B","확정 변경"),row("C","판매처 확인")];
+  const cycle={keys:["A","B","C","D","E"],missing:["D","E"],entries,siblingLinks:7};
+  const view=waitingReviewFromCycle(cycle,["D","B","A"]);
+  assert.deepEqual(view,{keys:["A","B","D"],missing:["D"],entries:entries.slice(0,4),siblingLinks:7});
+  assert.deepEqual(view.entries.filter(e=>needsRemainingReview(e.kind)),[entries[1],entries[3]]);
+  assert.equal(cycle.entries.length,5);
+  assert.equal(needsRemainingReview("옵션 연결 확인"),true);
+  assert.equal(needsRemainingReview("판매처 확인"),true);
+});
 
 const side={id:"3375795",key:"120601",mall:"SMALL_00191",account:"andy8010@naver.com",code:"604644117948779"};
 test("카카오 동네일등의 실제 연동을 소매1 정책에만 연결하고 원본 계정과 다른 판매점은 보존한다",()=>{

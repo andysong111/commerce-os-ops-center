@@ -5,7 +5,7 @@ import { correctionPolicyKey, policyMarketResult } from "./receiptCorrectionExec
 import { equalMotifPolicy } from "./receiptMotifPolicy.ts";
 import { receiptMarketInUse } from "./receiptMarketUsage.ts";
 import { manualHash } from "./receiptManualFlow.ts";
-import type { RemainingFilter, RemainingScope } from "./receiptUniverseRemainingFilters";
+import type { RemainingKind, RemainingScope } from "./receiptUniverseRemainingFilters";
 export { remainingFilters, type RemainingFilter, type RemainingScope } from "./receiptUniverseRemainingFilters.ts";
 
 export type ReceiptHistory = {
@@ -14,6 +14,12 @@ export type ReceiptHistory = {
   finished_at?: string | null;
   source_event_id?: string;
 };
+
+export function waitingReviewFromCycle(review: ReturnType<typeof remainingReview>, waiting: string[]) {
+  const keys = new Set(waiting);
+  return {...review, keys:review.keys.filter(key=>keys.has(key)), missing:review.missing.filter(key=>keys.has(key)),
+    entries:review.entries.filter(entry=>keys.has(entry.r.link.key))};
+}
 
 export const remainingAuditId = (audit:string,range:RemainingScope) => manualHash(["remaining-account-review-v1",audit,range]);
 export function remainingBatchId(reviewId:string, latestBatch:string|undefined, ready:CorrectionRow[]) {
@@ -74,7 +80,7 @@ export function remainingReview(waiting: string[], catalogKeys: string[], rows: 
   });
   const linked = new Set(targetRows.map(r => r.link.key));
   const eligible = new Set(previewTargets(targetRows).eligible.map(r => r.link.id));
-  const classify = (r: CorrectionRow): Exclude<RemainingFilter,"전체"|"연동 없음"> => {
+  const classify = (r: CorrectionRow): RemainingKind => {
     if (!receiptMarketInUse(r.link.mall) || r.price === "제외" || r.parent === "제외" || (r.link.mall === "SMALL_00069" && r.link.account === "sns@276588")) return "제외";
     if (!equalMotifPolicy(r) && new Set(r.details.map(d=>d.barcode)).size !== r.details.length) return "옵션 연결 확인";
     if (!touchedAfterAudit.has(identity(r.link)) && r.price === "일치" && r.parent === "일치" && ["일치","해당 없음"].includes(r.options) &&

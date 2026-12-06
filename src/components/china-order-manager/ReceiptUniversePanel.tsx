@@ -131,7 +131,7 @@ export function ReceiptUniversePanel({
             progress.exactChecked +
             "/" +
             progress.exactTotal+" · 전체 마켓 조회·보류 분류 "+(progress.marketChecked??0)+"/"+(progress.marketTotal??0)
-          : "이번 차시 입고전표와 샵플링 전체 등록 상품을 대조합니다."}
+          : "기존 차시는 아래에서 저장 기록을 보세요. 새 입고나 상품 등록·재연결 후에는 전체 대조를 실행하세요."}
       </p>
       {error && (
         <p role="alert" className="text-amber-300">
