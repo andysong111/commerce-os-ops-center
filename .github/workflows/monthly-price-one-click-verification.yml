@@ -130,6 +130,8 @@ jobs:
           node scripts/inbound-receipt-extension-check.mjs
           node scripts/monthly-price-owned-windows-check.mjs
           node scripts/monthly-price-minimum-browser-check.mjs
+          node scripts/build-dome-workbook.mjs --check
+          node scripts/monthly-price-dome-local-browser-check.mjs
           node scripts/monthly-price-dome-split-browser-check.mjs
           node scripts/monthly-price-supplier-editor-browser-check.mjs
           node scripts/receipt-seo-browser-check.mjs

@@ -27,7 +27,7 @@ export function ReceiptSupplierEditor(props: Props) {
     try {
       const ping = await monthlyPriceBridge("PING",{},5000);
       if (!active()) return;
-      if (ping.report?.supplierEditor !== true) throw Error("A21 확장 0.5.32 이상으로 업데이트하고 OPS를 새로고침하세요.");
+      if (ping.report?.supplierEditor !== true) throw Error("A21 확장 0.5.33 이상으로 업데이트하고 OPS를 새로고침하세요.");
       sessionStorage.setItem(marker,"running");
       for (const [index,item] of items.entries()) {
         if (!active()) return;
@@ -69,7 +69,7 @@ export function ReceiptSupplierEditor(props: Props) {
       disabled={busy || props.disabled} onClick={()=>void start()}>
       {busy ? "자사상품코드 수정 중…" : `자사상품코드 자동 수정 (${items.length}건 · 송신 없음)`}
     </button>
-    <a className="block text-cyan-200 underline" href={download}>A21 확장 0.5.32 받기</a>
+    <a className="block text-cyan-200 underline" href={download}>A21 확장 0.5.33 받기</a>
     <p>중복확인 후 한 건씩 저장합니다. 이미 수정한 상품은 원장을 조회해 확인합니다.</p>
     {notice && <p role="status">{notice}</p>}
     <details><summary>상품별 수정값과 결과 ({items.length}건)</summary>

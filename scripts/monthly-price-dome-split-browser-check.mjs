@@ -19,7 +19,8 @@ const browser = await tools("playwright").chromium.launch({
 });
 try {
   const page = await browser.newPage();
-  await page.route("**/*", (r) => r.abort());
+  await page.route("**/*", r => r.request().url()==="https://fixture.invalid/" ? r.fulfill({contentType:"text/html",body:"<body></body>"}) : r.abort());
+  await page.goto("https://fixture.invalid/");
   await page.addScriptTag({
     content: fs.readFileSync(
       path.resolve(path.dirname(require.resolve("fflate")), "../umd/index.js"),
@@ -163,6 +164,7 @@ try {
   await page
     .getByRole("button", { name: "도매꾹 옵션 상품 전용 코드 분리" })
     .click();
+  await page.getByText("상품별 분리 상태와 수동 복구").click();
   assert.ok(
     (
       await page
@@ -183,7 +185,24 @@ try {
     await page.getByRole("button", { name: "QA 실제 송신" }).count(),
     0,
   );
-  await page.evaluate(() => (window.qaState = "ready"));
+  await page.evaluate(()=>{
+    const originalFetch=window.fetch;
+    window.localSplitCommands=[];
+    window.fetch=async(url,...rest)=>String(url)==="/api/shopling-card-queue" ? Response.json({state:"active"}) : originalFetch(url,...rest);
+    window.addEventListener("message",e=>{
+      const m=e.data;
+      if(m?.direction!=="request" || m.channel!=="commerce-os-monthly-price-v1")return;
+      window.localSplitCommands.push(m.command);
+      let report={domeLocal:true};
+      if(m.command==="DOME_SPLIT_LOCAL" && m.payload.expectedKey==="121080" && m.payload.linkId==="3377209"){
+        window.qaState="ready";report={key:"121080",state:"ready",clone:"900001"};
+      }
+      window.postMessage({channel:m.channel,direction:"response",requestId:m.requestId,response:{ok:true,report}},location.origin);
+    });
+  });
+  await page.getByRole("button",{name:"도매꾹 전용 코드 자동 복사·연결 (송신 없음)"}).click();
+  await page.getByRole("button",{name:"QA 실제 송신"}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.localSplitCommands),["PING","DOME_SPLIT_LOCAL"]);
   await page
     .getByRole("button", { name: "도매꾹 전용 연결 다시 확인" })
     .click();

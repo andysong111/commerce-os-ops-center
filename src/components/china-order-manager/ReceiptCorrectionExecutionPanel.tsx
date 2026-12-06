@@ -195,7 +195,7 @@ export function ReceiptCorrectionExecutionPanel({
               ? "저장된 단계부터 이어가기"
               : recovery === "supplierReadback" ? "수정한 공급사코드 확인·미송신 건 이어가기" : recovery === "splitFloor" ? "거절된 줄자 1m 추가금 0원으로 보정·송신" : recovery === "split" ? "도매꾹 전용 상품 옵션·가격 송신" : recovery === "supplier" ? "도매꾹 공급사상품코드 수정·송신" : recovery === "silverMinimum" ? "은세척천 63개 임시 적용·가격 송신" : recovery === "wholesale4" ? "도매4 확정 가격 수정·송신" : recovery ? "보류 계정 대조 후 확정 가격 수정·송신" : "확정 정책가 원장 수정·실제 송신"}
       </button>
-      {recovery === "silverMinimum" && <a className="text-cyan-200 underline" href="/api/shopling-a21-price-option-resend/download">A21 확장 0.5.32 받기</a>}
+      {recovery === "silverMinimum" && <a className="text-cyan-200 underline" href="/api/shopling-a21-price-option-resend/download">A21 확장 0.5.33 받기</a>}
       {recovery === "supplierReadback" && !job && (
         <button type="button" className="underline" disabled={busy || previewBusy}
           onClick={async () => {
