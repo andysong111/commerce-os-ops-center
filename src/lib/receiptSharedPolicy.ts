@@ -1,4 +1,4 @@
-import { PRODUCT_GROUP_MARKET_REGISTRY } from "./productGroupMarketRegistry.ts";
+import { receiptMarketAccounts } from "./productGroupMarketRegistry.ts";
 import type { StorefrontLink, StorefrontObservation } from "./receiptMarketObservation";
 import type { CorrectionRow } from "./receiptUniverseCorrections";
 
@@ -17,8 +17,7 @@ export async function sharedPolicyScope(row: CorrectionRow, links: StorefrontLin
   observe: (link: StorefrontLink) => Promise<StorefrontObservation>) {
   const { link } = row;
   const peers = links.filter(l => l.key === link.key && l.mall === link.mall);
-  const groupAccounts = PRODUCT_GROUP_MARKET_REGISTRY.filter(a =>
-    a.mallKey === link.mall && a.accountIdLabel === link.account);
+  const groupAccounts = receiptMarketAccounts(link.mall,link.account);
   if (retiringDomeAccount(link) || link.mall !== "SMALL_00069" || groupAccounts.length !== 1 ||
       groupAccounts[0].productGroup !== row.group || !row.target ||
       !peers.some(l => l.id === link.id && l.code === link.code && l.account === link.account) ||

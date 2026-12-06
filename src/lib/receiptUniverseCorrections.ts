@@ -3,7 +3,7 @@ import {
   internalPriceGroupTarget,
   normalizeInternalPriceGroup,
 } from "./internalChinaPriceGroupPolicy.ts";
-import { PRODUCT_GROUP_MARKET_REGISTRY } from "./productGroupMarketRegistry.ts";
+import { PRODUCT_GROUP_MARKET_REGISTRY, receiptMarketAccounts } from "./productGroupMarketRegistry.ts";
 import { shoplingCatalogMarkets } from "./receiptUniverseMallCatalog.ts";
 import { motifListing, motifName, motifs } from "./receiptMotifPolicy.ts";
 import { receiptMarketInUse, unusedReceiptMarketReason } from "./receiptMarketUsage.ts";
@@ -95,12 +95,7 @@ export function correctionRow(input: {
   const { link, hits, multi, candidate, observed, skus } = input;
   const groups = new Set(hits.map((h) => normalizeInternalPriceGroup(h.group)));
   const group = groups.size === 1 ? [...groups][0] : null;
-  const account = PRODUCT_GROUP_MARKET_REGISTRY.find(
-    (a) =>
-      a.productGroup === group &&
-      a.mallKey === link.mall &&
-      a.accountIdLabel === link.account,
-  );
+  const account = receiptMarketAccounts(link.mall,link.account).find(a => a.productGroup === group);
   const exact = hits.filter((h) => h.proof === "option" && h.optionId);
   const codes = [
     ...new Set(
