@@ -23,7 +23,7 @@ export function ReceiptCorrectionExecutionPanel({
   previewBusy,
   activity,
   getProof,
-  recovery, auditId, blockNew,
+  recovery, auditId, blockNew, onCompleted,
 }: {
   draftId: string;
   month: string;
@@ -31,6 +31,7 @@ export function ReceiptCorrectionExecutionPanel({
   recovery?: RecoveryMode;
   auditId?: string;
   blockNew?: boolean;
+  onCompleted?: () => void;
   activity: (busy: boolean) => void;
   getProof: () => Promise<PreviewProof | undefined>;
 }) {
@@ -43,15 +44,16 @@ export function ReceiptCorrectionExecutionPanel({
   const marker = "receipt-correction-run:" + draftId + ":" + month + (recovery ? ":" + recovery : "") + (auditId ? ":" + auditId : "");
   const [policySummary, setPolicySummary] = useState("");
   const ctx = () => ({ draftId, month, ...(recovery ? { mode: recovery } : {}), ...(auditId ? {auditId} : {}) });
-  const inputs = useRef({ activity, getProof });
+  const inputs = useRef({ activity, getProof, onCompleted });
   useEffect(() => {
-    inputs.current = { activity, getProof };
-  }, [activity, getProof]);
+    inputs.current = { activity, getProof, onCompleted };
+  }, [activity, getProof, onCompleted]);
   async function start(resumeId?: string, verifyOnly = false) {
     if (running.current) return;
     const run = new AbortController();
     running.current = run;
     const active = () => !run.signal.aborted && run === running.current;
+    let finished = false;
     setHeldToken("");
     setBusy(true);
     inputs.current.activity(true);
@@ -79,7 +81,7 @@ export function ReceiptCorrectionExecutionPanel({
               progress: (j) => {
                 if (!active()) return;
                 setJob(j);
-                if (j.done) sessionStorage.removeItem(marker);
+                if (j.done) { sessionStorage.removeItem(marker); finished = true; }
                 else sessionStorage.setItem(marker, j.id);
               },
             },
@@ -119,6 +121,7 @@ export function ReceiptCorrectionExecutionPanel({
         running.current = null;
         setBusy(false);
         inputs.current.activity(false);
+        if (finished) inputs.current.onCompleted?.();
       }
     }
   }
@@ -146,7 +149,7 @@ export function ReceiptCorrectionExecutionPanel({
       running.current = null;
       inputs.current.activity(false);
     };
-  }, [draftId, month, marker, recovery]);
+  }, [draftId, month, marker, recovery, auditId]);
   useEffect(() => {
     const jobId = job?.id;
     if (!heldToken || !jobId || job?.done) return;

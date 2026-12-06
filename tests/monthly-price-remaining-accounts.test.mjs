@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { remainingReview } from "../src/lib/receiptUniverseRemaining.ts";
+import { remainingReview, remainingAuditId, remainingBatchId } from "../src/lib/receiptUniverseRemaining.ts";
 import { shoplingCatalogMarkets } from "../src/lib/receiptUniverseMallCatalog.ts";
 import { publicOfferObservation,marketProductUrl } from "../src/lib/receiptUniverseMarketOffer.ts";
 import { correctionRow } from "../src/lib/receiptUniverseCorrections.ts";
@@ -11,10 +11,30 @@ import { storefrontWork } from "../src/lib/receiptUniverseCoverage.ts";
 import { readReceiptStorefront } from "../src/lib/receiptMarketObservation.ts";
 import { inspectStoredProduct } from "../src/lib/receiptCorrectionPreview.ts";
 import { correctionDecision, policyMarketResult } from "../src/lib/receiptCorrectionExecution.ts";
+import { receiptMarketAccounts } from "../src/lib/productGroupMarketRegistry.ts";
 
 const side={id:"3375795",key:"120601",mall:"SMALL_00191",account:"andy8010@naver.com",code:"604644117948779"};
+test("카카오 동네일등의 실제 연동을 소매1 정책에만 연결하고 원본 계정과 다른 판매점은 보존한다",()=>{
+  const link={key:"110571",id:"3058319",mall:"SMALL_00101",account:"andy8010@naver.com 동네일등",code:"320747005"};
+  assert.deepEqual(receiptMarketAccounts(link.mall,link.account).map(a=>a.productGroup),["소매1"]);
+  assert.deepEqual(receiptMarketAccounts(link.mall,"andy8010@naver.com 도매일등"),[]);
+  assert.deepEqual(receiptMarketAccounts("SMALL_00069",link.account),[]);
+  const r=correctionRow({link,hits:[{goodsKey:link.key,barcode:"BBA7-1",optionId:"7",group:"소매1번",parent:"B",proof:"option"}],multi:false,fixed:new Set(),
+    skus:new Map([["BBA7-1",{cost:100,optionName:"단품",name:"재봉용품"}]]),candidate:{pricingBasis:"RECEIVED_COST",productGroup:"소매1",options:[{optionId:"7",barcode:"BBA7-1",unitsPerOrder:1}]}});
+  assert.equal(r.target,260);assert.deepEqual(r.link,link);
+  assert.equal(remainingReview([link.key],[],[r],[]).entries[0].kind,"판매처 확인");
+});
 const row=(link,overrides={})=>({link,market:"도매꾹",name:"상품",codes:["BBA7-1"],group:"도매1",base:900,target:1330,pack:1,onSale:true,
   parent:"일치",price:"인상 필요",options:"해당 없음",reason:"", details:[{barcode:"BBA7-1",optionId:"18",name:"단품",cost:664,units:1,offer:1330}], ...overrides});
+test("완료 묶음은 보존하고 같은 전체 대조에서 새로 확정된 계정만 다음 버튼으로 실행한다",()=>{
+  const review=remainingAuditId("nov","cycle"), a=row({...side,mall:"SMALL_00069",id:"1"}),b=row({...side,mall:"SMALL_00069",id:"2"});
+  assert.equal(remainingBatchId(review,undefined,[a]),review);
+  const next=remainingBatchId(review,review,[a,b]);
+  assert.notEqual(next,review);assert.equal(next,remainingBatchId(review,review,[b,a]));
+  assert.equal(remainingBatchId(review,next,[]),next);
+  assert.notEqual(next,remainingBatchId(review,review,[{...a,target:3000},b]));
+  assert.notEqual(next,remainingBatchId(remainingAuditId("nov","waiting"),review,[a,b]));
+});
 test("사이드미러 120601 TEMU is discovered independently of retail pricing and never written without policy",()=>{
   assert.equal(shoplingCatalogMarkets[side.mall],"TEMU");
   assert.match(readFileSync(new URL("../src/lib/receiptUniverseMarkets.ts",import.meta.url),"utf8"),/Object.keys\(shoplingCatalogMarkets\)/);
@@ -78,6 +98,29 @@ test("BAB5-1 exact five motifs share price and only leaf can resume; price-only 
   const d=correctionDecision(r,saved,price,actual);
   assert.deepEqual(d.edits.map(e=>e.kind),["price"]);assert.deepEqual(d.stages,["price"]);
   assert.equal(policyMarketResult(r,{...actual,base:r.target}),null);
+  const at="2026-12-06T05:35:00Z";
+  const observed={...actual,base:r.target,checkedAt:"2026-12-06T06:21:03.969Z"};
+  const outcome={id:link.id,result:"반영 확인",target:5060,marketChecked:true,observed};
+  const job={input_snapshot:{rows:[r]},result_snapshot:{index:1,outcomes:[outcome]},finished_at:"2026-12-06T06:23:23.006Z"};
+  const review=(jobs,current=r,audit=at)=>remainingReview([], [link.key], [current], jobs, undefined,"cycle",audit).entries[0];
+  const verified=review([job]);
+  assert.equal(verified.kind,"반영 일치");
+  assert.equal(verified.r.base,5060);
+  assert.ok(verified.r.details.every(d=>d.current===5060));
+  assert.equal(verified.r.details.find(d=>d.name==="해피토끼").available,false);
+  for(const change of [
+    {marketChecked:false}, {result:"마켓 거절"}, {observed:undefined}, {target:5500},
+    {observed:{...observed,link:{...link,account:"other"}}},
+    {observed:{...observed,pack:2}}, {observed:{...observed,onSale:false}},
+    {observed:{...observed,checkedAt:at}},
+    {observed:{...observed,checkedAt:"2026-12-06T06:24:00Z"}},
+    {observed:{...observed,options:offers.slice(1)}},
+  ]) assert.equal(review([{...job,result_snapshot:{index:1,outcomes:[{...outcome,...change}]}}]).kind,"판매처 확인");
+  assert.equal(review([job],{...r,target:5070}).kind,"옵션 연결 확인");
+  assert.equal(review([job],r,"2026-12-06T07:00:00Z").kind,"확정 변경");
+  const later={...job,finished_at:null,result_snapshot:{index:0,outcomes:[]}};
+  assert.equal(review([job,later]).kind,"판매처 확인");
+  assert.equal(review([later],verified.r).kind,"판매처 확인");
   const changed={...actual,base:r.target,options:offers.map(o=>({...o,available:o.name==="나뭇잎"}))};
   assert.ok(policyMarketResult(r,changed));
   assert.throws(()=>correctionDecision(r,saved,price,changed),/다른 무늬/);

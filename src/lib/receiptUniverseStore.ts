@@ -25,7 +25,7 @@ import {
   type ReceiptIssue,
 } from "./receiptUniverseCore";
 import { loadProductPlanningSnapshot } from "./productDecisionLiveRefresh";
-import { PRODUCT_GROUP_MARKET_REGISTRY } from "./productGroupMarketRegistry";
+import { receiptMarketAccounts } from "./productGroupMarketRegistry";
 import { normalizeInternalPriceGroup } from "./internalChinaPriceGroupPolicy";
 import { readReceiptStorefront, matchStorefront, type StorefrontObservation } from "./receiptMarketObservation";
 import { storefrontWork, summarizeMarkets, type MarketAuditRow } from "./receiptUniverseCoverage";
@@ -367,12 +367,7 @@ export async function readReceiptUniverse(
         const group = normalizeInternalPriceGroup(hit.group);
         if (
           !group ||
-          !PRODUCT_GROUP_MARKET_REGISTRY.some(
-            (m) =>
-              m.productGroup === group &&
-              m.mallKey === link.mall &&
-              m.accountIdLabel === link.account,
-          )
+          !receiptMarketAccounts(link.mall,link.account).some(m => m.productGroup === group)
         ) {
           issues.push({
             ...hit,

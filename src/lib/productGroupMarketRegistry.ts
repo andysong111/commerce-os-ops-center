@@ -48,6 +48,13 @@ export const PRODUCT_GROUP_MARKET_REGISTRY: ProductGroupMarketAccount[] = [
 
 export const PRODUCT_GROUP_MARKET_MALL_KEYS = [...new Set(PRODUCT_GROUP_MARKET_REGISTRY.map((account) => account.mallKey))];
 
+/** Shopling's linkage API and the original registration worksheet label this one store differently. */
+export function receiptMarketAccounts(mall: string, account: string) {
+  const label = mall === "SMALL_00101" && account === "andy8010@naver.com 동네일등"
+    ? "andy8010@navercom 동네일등" : account;
+  return PRODUCT_GROUP_MARKET_REGISTRY.filter(a => a.mallKey === mall && a.accountIdLabel === label);
+}
+
 export function getMarketsForProductGroup(productGroup: string): ProductGroupMarketAccount[] {
   return PRODUCT_GROUP_MARKET_REGISTRY.filter((account) => account.productGroup === productGroup.trim());
 }

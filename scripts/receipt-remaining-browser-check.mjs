@@ -19,7 +19,7 @@ const server=createServer((req,res)=>{
   if(!refreshed){res.statusCode=428;return res.end('{"refresh":true}');}
   const full=url.searchParams.get("range")==="cycle";
   return res.end(JSON.stringify({active:false,ids:[],draftId:"draft",month:"2026-11",auditId:(full?"c":"a").repeat(64),
-    goods:full?323:262,links:1610,accounts:[{market:"TEMU",account:"owner",links:1,ready:0,matched:0}],missing:[],siblingLinks:1,
+    goods:full?323:262,links:1610,accounts:[{market:"TEMU",account:"owner",links:1,ready:0,matched:0}],missing:[],siblingLinks:1,unlinkedBarcodes:full?["BBA7-3"]:[],
     checkedAt:"2026-12-06T00:00:00Z",totals:{"제외":1},total:1,rows:[{id:"3375795",key:"120601",code:"604644117948779",
     market:"TEMU",account:"owner",name:"사이드미러 스퀴즈",kind:"제외",parent:"제외",options:"제외",price:"제외",target:null,base:null,reason:"운영 제외 마켓 · TEMU"}]}));
 });
@@ -35,6 +35,8 @@ try {
   await page.getByText("운영 제외 마켓 · TEMU",{exact:false}).waitFor();
   await page.getByRole("button",{name:"차시 전체 계정 보기"}).click();
   await page.getByText("323개 상품 ·",{exact:false}).waitFor();
+  await page.getByText("입고 B코드 중 마켓 연동을 확인할 수 없는 품목 1개").click();
+  await page.getByText("BBA7-3",{exact:true}).waitFor();
   await page.reload();await page.getByText("323개 상품 ·",{exact:false}).waitFor();
   assert.equal(writes,0);assert.deepEqual(errors,[]);console.log("잔여·전체 조회, 구 대조 갱신, 정책 미확정 송신 차단, 새로고침 복구 확인");
 } finally {await browser?.close();server.close();}

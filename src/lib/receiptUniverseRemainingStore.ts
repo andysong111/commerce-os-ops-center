@@ -1,10 +1,9 @@
 import { monthlyDb } from "./monthlyPriceStore";
 import { correctionBasis } from "./receiptCorrectionPreviewStore";
-import { manualHash } from "./receiptManualFlow";
-import { remainingReview, type ReceiptHistory, type RemainingFilter, type RemainingScope } from "./receiptUniverseRemaining";
+import { remainingReview, remainingBatchId, remainingAuditId, type ReceiptHistory, type RemainingFilter, type RemainingScope } from "./receiptUniverseRemaining";
+export { remainingAuditId };
 
 type Basis = Awaited<ReturnType<typeof correctionBasis>>;
-export const remainingAuditId = (audit:string, range:RemainingScope) => manualHash(["remaining-account-review-v1",audit,range]);
 export async function remainingPlan(draftId: string, month: string, basis: Basis, range:RemainingScope) {
   if (!basis.scope.allMarkets) throw Error("전체 쇼핑몰 코드를 포함하도록 실입고 전체 대조 테스트를 한 번 실행하세요.");
   const db = await monthlyDb();
@@ -23,8 +22,13 @@ export async function remainingPlan(draftId: string, month: string, basis: Basis
   const unfinished = jobs.filter(j => j.result_snapshot.index < j.input_snapshot.rows.length);
   const active = unfinished.length>0;
   const activeAudit = unfinished.map(j=>j.source_event_id).find(s=>s.startsWith(source+":remaining:"))?.split(":").at(-1);
-  const ids = plan.entries.filter(e => e.kind === "확정 변경").map(e => e.r.link.id).sort();
-  return { plan, active, activeAudit, ids, auditId:remainingAuditId(basis.scope.auditId,range) };
+  const ready = plan.entries.filter(e => e.kind === "확정 변경").map(e => e.r);
+  const ids = ready.map(r => r.link.id).sort();
+  const reviewId = remainingAuditId(basis.scope.auditId,range);
+  const prefix = source+":remaining:";
+  const latest = jobs.filter(j => j.source_event_id === prefix+reviewId ||
+    (j.source_event_id.startsWith(prefix) && j.input_snapshot.remainingReviewId === reviewId)).at(-1);
+  return { plan, active, activeAudit, ids, reviewId, auditId:remainingBatchId(reviewId,latest?.source_event_id.slice(prefix.length),ready) };
 }
 
 export async function remainingReport(draftId:string, month:string, filter:RemainingFilter, page:number, range:RemainingScope) {
@@ -40,8 +44,9 @@ export async function remainingReport(draftId:string, month:string, filter:Remai
     accounts.set(k,a);
   }
   const details = plan.entries.filter(e => filter==="전체" || filter===e.kind);
-  return { draftId,month,auditId,activeAudit,revision:b.revision,ids,active, totals, checkedAt:b.checkedAt,
+  return { draftId,month,range,auditId,activeAudit,revision:b.revision,ids,active, totals, checkedAt:b.checkedAt,
     goods:plan.keys.length, links:plan.entries.length, missing:plan.missing, siblingLinks:plan.siblingLinks,
+    unlinkedBarcodes:range === "cycle" ? b.scope.unlinkedCodes : [],
     accounts:[...accounts.values()].sort((a,b)=>a.market.localeCompare(b.market)||a.account.localeCompare(b.account)),
     total:details.length, rows:details.slice(page*35,(page+1)*35).map(({r,kind,previous})=>({
       key:r.link.key,id:r.link.id,code:r.link.code,market:r.market,account:r.link.account,name:r.name,

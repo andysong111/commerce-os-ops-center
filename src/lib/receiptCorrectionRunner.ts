@@ -7,7 +7,7 @@ import type { CorrectionView } from "./receiptCorrectionExecutionStore";
 const endpoint = "/api/china-order-manager/receipt-universe/execute";
 import type { RecoveryMode } from "./receiptSharedPolicy";
 type Context = { draftId: string; month: string; mode?: RecoveryMode; auditId?:string };
-export type PreviewProof = Context & { revision: string; ids: string[] };
+export type PreviewProof = Context & { revision: string; ids: string[]; range?: "cycle"|"waiting" };
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function request(
   url: string,
@@ -133,6 +133,7 @@ export async function runCorrection(
         job = await send(turn, {
           action: "start",
           ids: proof.ids,
+          ...(proof.range && {range:proof.range}),
           revision: proof.revision,
         });
       }

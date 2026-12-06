@@ -47,6 +47,7 @@ type Scope = {
   silverMinimum?: true;
   floorTape?: true;
   remaining?: true;
+  remainingReviewId?: string;
   supplierReadback?: true;
   splitAnchors?: SplitAnchor[];
   supplierChanges?: Record<string, SupplierChange>;
@@ -375,6 +376,7 @@ export async function sharedRecoveryPlan(id: unknown, cycle: unknown, recovery: 
   return { draftId, month, revision: basis.revision, ids, held };
 }
 type RequestBody = {
+  range?: "waiting"|"cycle";
   auditId?: string;
   mode?: RecoveryMode;
   draftId: string;
@@ -537,11 +539,13 @@ export async function correctionAction(body: RequestBody) {
     const parent = recovery && recovery!=="remaining" ? await lookup(db, id, month, recovery === "supplierReadback" ? "supplier" : undefined) : null;
     let splitAnchors: SplitAnchor[] | undefined;
     let supplierChanges: Record<string, SupplierChange> | undefined;
+    let remainingReviewId: string | undefined;
     if (recovery==="remaining") {
-      const range = body.auditId === remainingAuditId(b.scope.auditId,"cycle") ? "cycle" : "waiting";
+      const range = body.range === "cycle" || (!body.range && body.auditId === remainingAuditId(b.scope.auditId,"cycle")) ? "cycle" : "waiting";
       const plan = await remainingPlan(id,month,b,range);
       if (plan.active || plan.auditId!==body.auditId || ids.length!==plan.ids.length || plan.ids.some(i=>!selected.has(i)))
         throw Error("대조 이후 송신 이력 또는 대상이 변경됐습니다. 잔여 상품을 다시 대조하세요.");
+      remainingReviewId = plan.reviewId;
     } else if(recovery==="split" || recovery==="splitFloor") {
       splitAnchors=await splitAnchorsFor(id,month,recovery);
       if(!splitAnchors.length || splitAnchors.length!==rows.length) throw Error("전용 코드 전체 연결 확인 필요");
@@ -569,7 +573,7 @@ export async function correctionAction(body: RequestBody) {
       if (rows.some(r => !allowed.some(old => correctionPolicyKey(old) === correctionPolicyKey(r))))
         throw Error("원래 작업에서 송신 전 보류한 정책가만 처리할 수 있습니다.");
     }
-    const scope: Scope = { draftId: id, month, revision: b.revision, rows, ...(recovery==="remaining"?{remaining:true as const}:{}), ...(recovery==="splitFloor"?{floorTape:true}:{}), ...(splitAnchors ? {splitAnchors} : {}), ...(recovery==="supplierReadback"?{supplierReadback:true}:{}), ...(supplierChanges ? {supplierChanges} : {}), ...(parent ? { parentId: parent.id } : {}), ...(recovery === "silverMinimum" ? {silverMinimum:true} : {}) };
+    const scope: Scope = { draftId: id, month, revision: b.revision, rows, ...(recovery==="remaining"?{remaining:true as const,remainingReviewId}:{}), ...(recovery==="splitFloor"?{floorTape:true}:{}), ...(splitAnchors ? {splitAnchors} : {}), ...(recovery==="supplierReadback"?{supplierReadback:true}:{}), ...(supplierChanges ? {supplierChanges} : {}), ...(parent ? { parentId: parent.id } : {}), ...(recovery === "silverMinimum" ? {silverMinimum:true} : {}) };
     const ins = await db.from("commerce_operation_runs").upsert(
       {
         operation_type: operation,

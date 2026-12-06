@@ -58,6 +58,8 @@ export function ReceiptRemainingPanel({draftId,month,refreshing,refreshAudit,com
         aria-pressed={f===filter} onClick={()=>void show(f,0)}>{f} {f==="전체"?report.links:report.totals[f]||0}</button>)}</div>
       <details><summary>마켓 계정별 대조 결과</summary><ul>{report.accounts.map(a=><li key={a.market+"|"+a.account}>{a.market} · {a.account} · {a.links}건 중 일치 {a.matched}건 · 확정 변경 {a.ready}건</li>)}</ul></details>
       {(filter==="연동 없음"||filter==="전체")&&report.missing.length>0&&<p>연동을 찾지 못한 상품코드 · {report.missing.join(", ")}</p>}
+      {range==="cycle" && !!report.unlinkedBarcodes?.length && <details><summary>입고 B코드 중 마켓 연동을 확인할 수 없는 품목 {report.unlinkedBarcodes.length}개</summary>
+        <p>{report.unlinkedBarcodes.join(", ")}</p><p>입고 옵션과 연결된 판매글을 먼저 확인합니다. 기존 판매글이 확인될 때까지 가격 송신을 보류합니다.</p></details>}
       <div className="max-h-64 overflow-auto">{report.rows.map(r=><div key={r.id} className="border-t border-slate-700 py-1">
         <p>{r.name} · {r.key} · {r.market} {r.account} · {r.code}</p>
         <p>{r.kind} · 판매중 {r.parent} · 옵션 {r.options} · 가격 {r.price}</p>
@@ -66,6 +68,7 @@ export function ReceiptRemainingPanel({draftId,month,refreshing,refreshAudit,com
       {report.total>35&&<div><button className={button} disabled={locked||!page} onClick={()=>void show(filter,page-1)}>이전</button> {page+1} / {Math.ceil(report.total/35)} <button className={button} disabled={locked||(page+1)*35>=report.total} onClick={()=>void show(filter,page+1)}>다음</button></div>}
       <ReceiptCorrectionExecutionPanel key={report.activeAudit||report.auditId} draftId={draftId} month={month} recovery="remaining" auditId={report.activeAudit||report.auditId}
         previewBusy={busy||refreshing} blockNew={report.active||!report.ids.length} activity={setSending}
+        onCompleted={()=>void show(filter,page)}
         getProof={async()=>{const fresh=await show(filter,page);if(!fresh||fresh.active||!fresh.ids.length||fresh.auditId!==report.auditId) throw Error("확정 변경 대상을 다시 확인하세요.");return fresh;}}/>
     </>}
   </section>;
