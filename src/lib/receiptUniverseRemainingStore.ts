@@ -20,7 +20,7 @@ export async function remainingPlan(draftId: string, month: string, basis: Basis
     if (result.data.length < 25) break;
   }
   const original = jobs.find(j => j.source_event_id === source);
-  const plan = remainingReview(basis.scope.waiting,basis.scope.auditedKeys,basis.scope.rows,jobs,original,range,basis.scope.checkedAt);
+  const plan = remainingReview(basis.scope.waiting,basis.scope.auditedKeys,basis.scope.rows,jobs,original,range,basis.scope.checkedAt,basis.scope.observedTimes);
   const unfinished = jobs.filter(j => j.result_snapshot.index < j.input_snapshot.rows.length);
   const active = unfinished.length>0;
   const activeAudit = unfinished.map(j=>j.source_event_id).find(s=>s.startsWith(source+":remaining:"))?.split(":").at(-1);
@@ -31,7 +31,7 @@ export async function remainingPlan(draftId: string, month: string, basis: Basis
   const latest = jobs.filter(j => j.source_event_id === prefix+reviewId ||
     (j.source_event_id.startsWith(prefix) && j.input_snapshot.remainingReviewId === reviewId)).at(-1);
   const ledger = range === "ledger" ? ledgerEvidence(draftId,month,basis.scope.receiptScope,basis.scope.auditId,basis.checkedAt,
-    basis.scope.waiting,remainingReview(basis.scope.waiting,basis.scope.auditedKeys,basis.scope.rows,jobs,original,"cycle",basis.checkedAt),
+    basis.scope.waiting,remainingReview(basis.scope.waiting,basis.scope.auditedKeys,basis.scope.rows,jobs,original,"cycle",basis.checkedAt,basis.scope.observedTimes),
     active,basis.scope.unlinkedCodes) : undefined;
   return { plan, ledger, active, activeAudit, ids, reviewId, auditId:remainingBatchId(reviewId,latest?.source_event_id.slice(prefix.length),ready) };
 }

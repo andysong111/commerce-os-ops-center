@@ -22,7 +22,7 @@ export function remainingBatchId(reviewId:string, latestBatch:string|undefined, 
 }
 
 export function remainingReview(waiting: string[], catalogKeys: string[], rows: CorrectionRow[],
-  previous: ReceiptHistory[], original?: ReceiptHistory, range:RemainingScope="waiting", checkedAt="") {
+  previous: ReceiptHistory[], original?: ReceiptHistory, range:RemainingScope="waiting", checkedAt="", observedTimes:ReadonlyMap<string,string>=new Map()) {
   const firstGoods = new Set(original?.input_snapshot.rows.map(r => r.link.key));
   const all = [...catalogKeys, ...waiting];
   const keys = new Set(range==="cycle" ? all : range==="ledger" ? waiting : (original && waiting.length ? waiting : all).filter(k => !firstGoods.has(k)));
@@ -31,13 +31,13 @@ export function remainingReview(waiting: string[], catalogKeys: string[], rows: 
   const verified = new Map<string,{policy:string; observed:StorefrontObservation}>();
   const proofSources = new Map<string,string>();
   const touchedAfterAudit = new Set<string>();
-  const auditTime = Date.parse(checkedAt);
   const identity = (l: StorefrontLink) => JSON.stringify([l.key,l.mall,l.account,l.code,l.id]);
   for (const job of previous) {
     // A row without an outcome can already have a live marketplace popup.
     const results = new Map(job.result_snapshot.outcomes.map(o=>[o.id,o]));
     for (const r of job.input_snapshot.rows) {
       const id = identity(r.link);
+      const auditTime = Date.parse(observedTimes.get(r.link.id) || checkedAt);
       known.add(id);
       repeat.delete(id);
       verified.delete(id);
@@ -56,7 +56,7 @@ export function remainingReview(waiting: string[], catalogKeys: string[], rows: 
         (outcome.result==="확인 필요" && outcome.beforeWrites && !outcome.receipts?.length) ||
         (outcome.result==="마켓 거절" && outcome.receipts?.some(receipt=>receipt.rows.some(o=>o.id===r.link.id && o.outcome==="failure"))));
       if (terminal && job.finished_at &&
-          Date.parse(job.finished_at)<Date.parse(checkedAt)) repeat.set(id,correctionPolicyKey(r));
+          Date.parse(job.finished_at)<auditTime) repeat.set(id,correctionPolicyKey(r));
     }
   }
   const targetRows = rows.filter(r => keys.has(r.link.key)).map(r => {

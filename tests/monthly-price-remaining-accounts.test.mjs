@@ -153,3 +153,10 @@ test("11월 대기 원장은 먼저 처리한 상품의 다른 계정까지 포�
   assert.equal(later.complete,false);assert.equal(later.matched.length,1);assert.notEqual(later.fingerprint,good.fingerprint);
   assert.equal(proof([b,c,a]).fingerprint,good.fingerprint);assert.throws(()=>proof([a,a,c]),/중복/);
 });
+test("마켓 조회와 전체 대조 종료 사이에 송신한 건은 조회 당시의 가격으로 완료되지 않는다",()=>{
+  const r={link:{id:"2",key:"110536",mall:"m",account:"a",code:"c"},group:"도매1",price:"일치",parent:"일치",
+    options:"해당 없음",base:500,target:500,pack:1,onSale:true,details:[{barcode:"B",optionId:"1",units:1,cost:250,offer:500,current:500}]};
+  const job={input_snapshot:{rows:[r]},result_snapshot:{index:1,outcomes:[{id:"2",result:"확인 필요"}]},finished_at:"2026-12-06T05:00:00Z"};
+  const plan=remainingReview(["110536"],["110536"],[r],[job],job,"ledger","2026-12-06T06:00:00Z",new Map([["2","2026-12-06T04:00:00Z"]]));
+  assert.equal(plan.entries[0].kind,"판매처 확인");
+});
