@@ -6,7 +6,7 @@ export const sharedPolicyHold = "저장가를 공유하는 다른 마켓 계정�
 export const supplierCodeHold = "도매꾹 공급사상품코드 허용 문자·길이 확인 필요 · 주문 연결용 자사상품코드 변경 전 보류";
 export const optionRangeHold = "도매꾹 옵션 추가금 허용범위 초과 · 기본가와 옵션별 구매가 배분 확인 필요";
 
-export type RecoveryMode = "held" | "wholesale4" | "silverMinimum" | "supplier" | "supplierReadback" | "split" | "splitFloor";
+export type RecoveryMode = "held" | "wholesale4" | "silverMinimum" | "supplier" | "supplierReadback" | "split" | "splitFloor" | "remaining";
 export function wholesaleFourTarget(row: CorrectionRow) {
   return row.group === "도매4" && row.link.mall === "SMALL_00069" && row.link.account === "andy80101";
 }

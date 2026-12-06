@@ -140,7 +140,7 @@ export function matchStorefront(
     base: number;
     pack: number;
     multi: boolean;
-    options: { names: string[]; amount: number }[];
+    options: { names: string[]; amount: number; available?: boolean }[];
   },
 ) {
   if (observed.state !== "observed") return observed.reason ?? "마켓 조회 대기";
@@ -162,7 +162,7 @@ export function matchStorefront(
     if (rows.length !== 1 || matched.has(rows[0].name))
       return "입고 옵션 식별 미확인";
     matched.add(rows[0].name);
-    if (!rows[0].available || rows[0].surcharge !== wanted.amount)
+    if (rows[0].available !== (wanted.available ?? true) || rows[0].surcharge !== wanted.amount)
       return "마켓 옵션 판매상태·추가금 불일치";
   }
   return null;

@@ -1,4 +1,5 @@
 import { domePriceConstraint } from "./receiptSharedPolicy.ts";
+import { equalMotifPolicy } from "./receiptMotifPolicy.ts";
 import type { CorrectionRow } from "./receiptUniverseCorrections";
 import {
   compareSavedPrices,
@@ -30,6 +31,7 @@ export function correctionPolicyKey(r: CorrectionRow) {
     r.target,
     r.pack,
     r.options === "해당 없음",
+    ...(equalMotifPolicy(r) ? ["equal-leaf",r.details.filter(d=>d.name!=="나뭇잎").map(d=>[d.name,d.available]).sort()] : []),
     r.details
       .map((d) => [
         d.optionId,
@@ -112,6 +114,8 @@ export function policyMarketResult(
     market.pack !== row.pack
   )
     return "마켓 계정·판매단위 확인 필요";
+  const motif=equalMotifPolicy(row);
+  if (motif && market.options?.length!==row.details.length) return "물통커버 무늬 구성 확인 필요";
   return matchStorefront(market, {
     base: row.target,
     pack: row.pack,
@@ -119,6 +123,7 @@ export function policyMarketResult(
     options: row.details.map((d) => ({
       names: [d.name],
       amount: d.targetSurcharge ?? 0,
+      ...(motif && d.name!=="나뭇잎" ? {available:d.available!} : {}),
     })),
   });
 }
@@ -213,14 +218,14 @@ export function correctionDecision(
   for (const o of stored.options) {
     if (o.target === null || o.saved === null)
       throw Error("옵션 추가금 확인 필요");
-    if (o.state === "품절" || o.saved !== o.target)
+    if ((!o.preserveState && o.state === "품절") || o.saved !== o.target)
       edits.push({
         kind: "option",
         id: o.id,
         code: o.code,
         state: o.state === "판매중" ? "B" : "C",
         saved: o.saved,
-        ...(o.state === "품절" ? { status: "B" as const } : {}),
+        ...(!o.preserveState && o.state === "품절" ? { status: "B" as const } : {}),
         ...(o.saved !== o.target ? { amount: o.target } : {}),
       });
   }
@@ -245,11 +250,20 @@ export function correctionDecision(
         );
         return (
           options?.length === 1 &&
-          (!options[0].available || options[0].surcharge !== d.targetSurcharge)
+          ((!stored.options.find(o=>o.id===d.optionId)?.preserveState && !options[0].available) || options[0].surcharge !== d.targetSurcharge)
         );
       }))
   )
     needs.add("options");
+  if (equalMotifPolicy(row)) {
+    for (const o of stored.options.filter(o=>o.preserveState)) {
+      const current=market.options?.find(m=>norm(m.name)===norm(o.name));
+      const audited=row.details.find(d=>d.optionId===o.id);
+      if (!current || current.available!==audited?.available ||
+          ((needs.has("options") || needs.has("parent")) && current.available!==(o.state==="판매중")))
+        throw Error("다른 무늬의 판매상태를 보존할 수 없어 재대조 필요");
+    }
+  }
   if (market.base !== row.target || edits.some((e) => e.kind === "price"))
     needs.add("price");
   return { edits, stages: stages.filter((s) => needs.has(s)) };

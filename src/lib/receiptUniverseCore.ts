@@ -10,6 +10,7 @@ export type CatalogHit = ReceiptIdentity & {
   parent: string;
   option: string;
   group: string;
+  optionName?: string;
   retirement?: true;
 };
 export type ReceiptIssue = ReceiptIdentity & { reason: string };
@@ -46,6 +47,7 @@ export function receiptCatalogHits(
       parent: String(row.sale_status ?? ""),
       option: String(row.optStatus ?? ""),
       group: String(row.prod_group ?? ""),
+      ...(typeof row.optionName === "string" ? {optionName:row.optionName} : {}),
       ...(retirement ? { retirement: true as const } : {}),
     };
     if (scope.has(barcode)) hits.push({ ...item, barcode, proof: "option" });

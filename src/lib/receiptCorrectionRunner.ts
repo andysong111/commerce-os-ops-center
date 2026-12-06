@@ -6,7 +6,7 @@ import type { CorrectionView } from "./receiptCorrectionExecutionStore";
 
 const endpoint = "/api/china-order-manager/receipt-universe/execute";
 import type { RecoveryMode } from "./receiptSharedPolicy";
-type Context = { draftId: string; month: string; mode?: RecoveryMode };
+type Context = { draftId: string; month: string; mode?: RecoveryMode; auditId?:string };
 export type PreviewProof = Context & { revision: string; ids: string[] };
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function request(
@@ -141,6 +141,7 @@ export async function runCorrection(
         return;
       }
       const index = job.index;
+      let supplierChecked=false;
       while (io.active() && job && !job.done && job.index === index) {
         const current: CorrectionView = job;
         const label =
@@ -160,6 +161,17 @@ export async function runCorrection(
             continue;
           }
           io.notice(label + "원장 재조회 및 필요한 항목 저장");
+          if (current.checkLocalSupplier && !supplierChecked && current.phase==="inspect") {
+            io.notice(label+"도매꾹 공급사코드 중복확인·원장 대조");
+            await turn.write(()=>monthlyPriceBridge("SUPPLIER_EDIT",{
+              draftId:ctx.draftId,month:ctx.month,jobId:current.id,linkId:current.idLink,
+              expectedKey:current.key,ticket:turn.correctionTicket,
+            },180000),195000);
+            supplierChecked=true;
+            job=await readCorrectionJob(ctx);
+            if (!job || job.index!==index) break;
+            continue;
+          }
           const { observation } = await turn.price("READ", {
             goodsKey: current.key,
           });
