@@ -32,9 +32,10 @@ export async function POST(request: Request) {
       if (b.action === "claim") {
         if (b.phase !== result.state || b.clone !== result.clone || b.cloneCode !== a.cloneCode)
           throw Error("실행 중 분리 대상이 변경되었습니다.");
+        await requireCorrectionTurn(scope, b.ticket);
         const insert = await db.from("commerce_operation_runs").insert({source_event_id:key,
-          operation_type:"RECEIPT_DOME_LOCAL_STEP",source:"ops-center",correlation_id:scope,
-          status:"RUNNING",input_snapshot:{phase:b.phase,link:a.row.link,clone:result.clone,cloneCode:a.cloneCode},result_snapshot:{}});
+          operation_type:"RECEIPT_DOME_LOCAL_CLAIM",source:"ops-center",correlation_id:scope,
+          status:"SUCCEEDED",finished_at:new Date().toISOString(),input_snapshot:{phase:b.phase,link:a.row.link,clone:result.clone,cloneCode:a.cloneCode},result_snapshot:{reserved:true}});
         if (insert.error && insert.error.code !== "23505") throw Error("분리 실행 기록 저장 실패");
         item.permitted = !insert.error;
         item.pending = !!insert.error;
