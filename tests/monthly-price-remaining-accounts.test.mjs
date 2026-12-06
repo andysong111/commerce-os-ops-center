@@ -174,3 +174,45 @@ test("마켓 조회와 전체 대조 종료 사이에 송신한 건은 조회 �
   const plan=remainingReview(["110536"],["110536"],[r],[job],job,"ledger","2026-12-06T06:00:00Z",new Map([["2","2026-12-06T04:00:00Z"]]));
   assert.equal(plan.entries[0].kind,"판매처 확인");
 });
+
+import { acceptedCyclePrice, sellerEvidenceSummary, sellerOfferBatch, sellerOfferChoice } from "../src/lib/receiptSellerOffers.ts";
+import { readSellerOfferCsv, readSellerOptionReferences } from "../src/lib/receiptSellerOfferCsv.ts";
+test("욕실 스프레이건의 현재가 승인은 11월 해당 계정 1건에만 적용하고 다음 차시·옵션·판매가 변경은 다시 대조한다",()=>{
+  const link={id:"3376953",key:"120983",mall:"SMALL_00069",account:"andy8010",code:"64229509"};
+  const draft="nov",scope="scope",month="2026-11";
+  const input={link,hits:[{goodsKey:link.key,barcode:"BBB4-3",optionId:"28575678",group:"도매2번",parent:"B",option:"B",proof:"option"}],
+    multi:false,inconsistent:false,fixed:new Set(),skus:new Map([["BBB4-3",{cost:719,name:"욕실 스프레이건",optionName:"단품"}]]),
+    candidate:{goodsKey:link.key,pricingBasis:"RECEIVED_COST",productGroup:"도매2",options:[{barcode:"BBB4-3",optionId:"28575678",unitsPerOrder:1}]},
+    observed:{link,state:"observed",base:1660,pack:1,onSale:true,options:[],checkedAt:"2026-12-06T07:23:51Z"}};
+  const r=correctionRow(input), a={draftId:draft,month,scope,link,barcode:"BBB4-3",optionId:"28575678",catalogGroup:"도매2",base:1660,units:1,cost:719,decision:"KEEP_THIS_CYCLE"};
+  assert.equal(acceptedCyclePrice(a,r,draft,month,scope),true);
+  for(const changed of [{base:1670},{parent:"확인 필요"},{options:"수정 필요"},{link:{...link,account:"buzz1237"}}]) assert.equal(acceptedCyclePrice(a,{...r,...changed},draft,month,scope),false);
+  assert.equal(acceptedCyclePrice(a,r,draft,"2026-12",scope),false);
+  const p=remainingReview([link.key],[link.key],[r],[],undefined,"cycle",input.observed.checkedAt,new Map(),{draft,month,scope,records:[a]});
+  assert.equal(p.entries[0].kind,"이번 차시 정상");assert.equal(needsRemainingReview(p.entries[0].kind),false);
+  const ledger=ledgerEvidence(draft,month,scope,"audit",input.observed.checkedAt,[link.key],p,false,[]);
+  assert.equal(ledger.accepted.length,1);assert.equal(ledger.matched.length,0);assert.equal(ledger.review,0);
+  const future=correctionRow({...input,accountPolicy:"도매1"});assert.equal(future.target,1440);assert.equal(future.catalogGroup,"도매2");
+  const held=remainingReview([link.key],[],[{...future,sharedAccountPrice:true}],[]);
+  assert.equal(held.entries[0].kind,"정책 확인");
+});
+test("판매자 옵션 자료는 미처리 계정과 옵션번호에만 연결하고 이전 구매가로 현재 가격을 확정하지 않는다",()=>{
+  const link={key:"112838",id:"3251440",mall:"SMALL_00069",account:"everysale999",code:"44068148"};
+  const r={link,market:"도매꾹",base:null,details:[{optionId:"opt1",barcode:"BDE1-1"}]};
+  const pending=new Map([[link.id,r]]),header="샵플링상품코드,연동번호,마켓,계정,마켓상품코드,재조회 시각(KST),구매페이지 확인 결과,기본가(원),판매단위,상품 구매 가능,옵션별 추가금·구매 가능 여부";
+  const line="112838,3251440,도매꾹,everysale999,44068148,2026. 12. 6. 오후 4:26:59,구매페이지 조회됨,9500,1,가능,블랙/40cm / 0원 / 가능 | 화이트/40cm / 100원 / 불가";
+  const now=Date.parse("2026-12-07T00:00:00Z"),parse=(line,scope=pending)=>readSellerOfferCsv(header+"\n"+line,scope,now);
+  const [o]=parse(line);assert.equal(o.checkedAt,"2026-12-06T07:26:59.000Z");assert.equal(o.options[1].surcharge,100);
+  assert.equal(parse(line,new Map()).length,0);assert.throws(()=>parse(line.replace(link.account,"wrong")));
+  assert.throws(()=>parse(line.replace("2026.","2027.")));assert.throws(()=>parse(line.replace(" / 0원"," / ?원")));
+  assert.equal(sellerOfferChoice(o,{...o,base:1}).state,"unavailable");
+  assert.equal(sellerOfferChoice(o,{...o,base:1,checkedAt:"2026-12-04T00:00:00Z"}),o);
+  const second={...o,link:{...link,id:"2"}};
+  assert.equal(sellerOfferBatch("d","m","s","a",[o,second]),sellerOfferBatch("d","m","s","a",[second,o]));
+  const hist="샵플링 상품번호,연동번호,마켓,계정,마켓 상품번호,입고 B코드,옵션번호,마켓 조회시각,점검 당시 마켓 옵션포함 가격\n112838,3251440,도매꾹,everysale999,44068148,BDE1-1,opt1,2026-12-04T11:00:00+09:00,9000";
+  const prior=readSellerOptionReferences(hist,pending,now);assert.equal(prior[0].price,9000);
+  assert.equal(readSellerOptionReferences(hist.replace("opt1","opt2"),pending,now).length,0);
+  const counts=sellerEvidenceSummary([{kind:"판매처 확인",r:{...r,sellerHistory:prior}},{kind:"반영 일치",r}]);
+  assert.equal(counts.ready,0);assert.equal(counts.historicalOnly,1);assert.equal(counts.matched,1);
+});
+

@@ -2,7 +2,7 @@ import { receiptOwnerError } from "@/lib/receiptUniverseAuth";
 import { purchaseRunDraftId, monthlyMonth } from "@/lib/monthlyPriceCore";
 import { remainingFilters } from "@/lib/receiptUniverseRemaining";
 import { isSameOriginOpsRequest } from "@/lib/opsLoginBypass";
-import { remainingReport, recordLedgerReconciliation } from "@/lib/receiptUniverseRemainingStore";
+import { remainingReport, recordLedgerReconciliation, reconcileSellerEvidence } from "@/lib/receiptUniverseRemainingStore";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
@@ -32,6 +32,11 @@ export async function POST(request:Request) {
   if(denied) return denied;
   try {
     const body=await request.json();
+    if(body.action==="sellerEvidence") {
+      if(body.csv!==undefined && (typeof body.csv!=="string" || body.csv.length>2000000)) throw Error("판매자 자료 CSV 크기를 확인하세요.");
+      const result=await reconcileSellerEvidence(purchaseRunDraftId(body.draftId),monthlyMonth(body.month),body.csv);
+      return Response.json(result,{headers:{"Cache-Control":"private, no-store"}});
+    }
     if(body.action!=="recordLedger") throw Error("대기 원장 대조 요청을 확인하세요.");
     return Response.json(await recordLedgerReconciliation(purchaseRunDraftId(body.draftId),monthlyMonth(body.month)),{headers:{"Cache-Control":"private, no-store"}});
   } catch(error) {

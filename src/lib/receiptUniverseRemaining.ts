@@ -1,3 +1,4 @@
+import { acceptedCyclePrice, type CyclePriceAcceptance } from "./receiptSellerOffers.ts";
 import type { CorrectionRow } from "./receiptUniverseCorrections";
 import type { StorefrontLink, StorefrontObservation } from "./receiptMarketObservation";
 import { previewTargets } from "./receiptCorrectionPreview.ts";
@@ -28,7 +29,7 @@ export function remainingBatchId(reviewId:string, latestBatch:string|undefined, 
 }
 
 export function remainingReview(waiting: string[], catalogKeys: string[], rows: CorrectionRow[],
-  previous: ReceiptHistory[], original?: ReceiptHistory, range:RemainingScope="waiting", checkedAt="", observedTimes:ReadonlyMap<string,string>=new Map()) {
+  previous: ReceiptHistory[], original?: ReceiptHistory, range:RemainingScope="waiting", checkedAt="", observedTimes:ReadonlyMap<string,string>=new Map(), disposition?:{draft:string;month:string;scope:string;records:CyclePriceAcceptance[]}) {
   const firstGoods = new Set(original?.input_snapshot.rows.map(r => r.link.key));
   const all = [...catalogKeys, ...waiting];
   const keys = new Set(range==="cycle" ? all : range==="ledger" ? waiting : (original && waiting.length ? waiting : all).filter(k => !firstGoods.has(k)));
@@ -86,6 +87,8 @@ export function remainingReview(waiting: string[], catalogKeys: string[], rows: 
     if (!touchedAfterAudit.has(identity(r.link)) && r.price === "일치" && r.parent === "일치" && ["일치","해당 없음"].includes(r.options) &&
         r.target !== null && r.base === r.target && r.pack && r.details.length &&
         r.details.every(d => d.units === r.pack && d.offer !== null && d.current === d.offer)) return "반영 일치";
+    if(disposition && !touchedAfterAudit.has(identity(r.link)) && disposition.records.some(a=>acceptedCyclePrice(a,r,disposition.draft,disposition.month,disposition.scope))) return "이번 차시 정상";
+    if(r.sharedAccountPrice) return "정책 확인";
     if (eligible.has(r.link.id) && (!known.has(identity(r.link)) || repeat.get(identity(r.link)) === correctionPolicyKey(r)) &&
       r.options !== "확인 필요" &&
       r.pack && r.target && r.details.length && r.base !== null && r.onSale !== null &&
@@ -97,6 +100,10 @@ export function remainingReview(waiting: string[], catalogKeys: string[], rows: 
   };
   return { keys: [...keys].sort(), missing: [...keys].filter(k => !linked.has(k)).sort(),
     siblingLinks: rows.filter(r => firstGoods.has(r.link.key) && !known.has(identity(r.link))).length,
-    entries: targetRows.map(r => ({ r, kind: classify(r), previous: known.has(identity(r.link)),
-      proofSource:r.reason === "송신 후 실제 구매페이지에서 판매상태·구매가 대조 완료" ? proofSources.get(identity(r.link)) : undefined })) };
+    entries: targetRows.map(r => {
+      const kind=classify(r);
+      const proofSource=kind==="이번 차시 정상" && disposition ? "receipt-cycle-keep:"+disposition.draft+":"+disposition.month+":"+r.link.id :
+        r.reason==="송신 후 실제 구매페이지에서 판매상태·구매가 대조 완료" ? proofSources.get(identity(r.link)) : r.sellerSource;
+      return {r,kind,previous:known.has(identity(r.link)),proofSource};
+    }) };
 }

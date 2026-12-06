@@ -32,6 +32,10 @@ type Basis = {
   targetSurcharge: number | null;
 };
 export type CorrectionRow = {
+  catalogGroup?: string;
+  sellerSource?: string;
+  sellerHistory?: {optionId:string;barcode:string;observedAt:string;price:number}[];
+  sharedAccountPrice?: boolean;
   motifPolicy?: "equal-leaf";
   link: StorefrontLink;
   market: string;
@@ -91,10 +95,13 @@ export function correctionRow(input: {
   candidate?: MonthlyPriceCandidate;
   plan?: MonthlyPricePlan;
   fixed: ReadonlySet<string>;
+  useSellerNames?: boolean;
+  accountPolicy?: string;
 }): CorrectionRow {
   const { link, hits, multi, candidate, observed, skus } = input;
   const groups = new Set(hits.map((h) => normalizeInternalPriceGroup(h.group)));
-  const group = groups.size === 1 ? [...groups][0] : null;
+  const catalogGroup = groups.size === 1 ? [...groups][0] : null;
+  const group = catalogGroup && input.accountPolicy ? normalizeInternalPriceGroup(input.accountPolicy) : catalogGroup;
   const account = receiptMarketAccounts(link.mall,link.account).find(a => a.productGroup === group);
   const exact = hits.filter((h) => h.proof === "option" && h.optionId);
   const codes = [
@@ -123,6 +130,7 @@ export function correctionRow(input: {
       candidate?.productName ||
       "",
     group: group ?? hits[0]?.group ?? "",
+    ...(catalogGroup && group!==catalogGroup ? {catalogGroup} : {}),
     codes,
     base: match?.base ?? null,
     pack: match?.pack,
@@ -231,7 +239,7 @@ export function correctionRow(input: {
       baseOptions.find(
         (o) => o.barcode === h.barcode && o.optionId === h.optionId,
       );
-    const names = (motif ? [motifName(h.optionName)] : [sku?.optionName, planned?.optionName, planned?.optionValue])
+    const names = (motif ? [motifName(h.optionName)] : [sku?.optionName, planned?.optionName, planned?.optionValue, input.useSellerNames ? h.optionName : undefined])
       .filter((v): v is string => !!v)
       .map(normal);
     const offers =
@@ -276,7 +284,7 @@ export function correctionRow(input: {
     !candidate.reason &&
     candidate.pricingBasis === "RECEIVED_COST" &&
     (!candidate.productGroup ||
-      normalizeInternalPriceGroup(candidate.productGroup) === group) &&
+      normalizeInternalPriceGroup(candidate.productGroup) === catalogGroup) &&
     candidate.options.length === exact.length &&
     r.details.every((d) => d.offer !== null);
   let derivedBase: number | null = null;

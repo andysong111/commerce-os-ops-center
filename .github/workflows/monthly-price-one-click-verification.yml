@@ -17,6 +17,8 @@ on:
       - 'src/lib/receiptSerial*'
       - 'src/lib/receiptUniverse*'
       - 'src/lib/receiptException*'
+      - 'src/lib/receiptSeller*'
+      - 'src/lib/csvRows.ts'
       - 'src/lib/receiptRetiredListing.ts'
       - 'src/components/china-order-manager/ReceiptExceptionPanel.tsx'
       - 'src/lib/receiptCorrectionPreview*'
