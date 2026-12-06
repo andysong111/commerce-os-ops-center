@@ -20,14 +20,16 @@ export async function remainingPlan(draftId: string, month: string, basis: Basis
   }
   const original = jobs.find(j => j.source_event_id === source);
   const plan = remainingReview(basis.scope.waiting,basis.scope.auditedKeys,basis.scope.rows,jobs,original,range,basis.scope.checkedAt);
-  const active = jobs.some(j => j.result_snapshot.index < j.input_snapshot.rows.length);
+  const unfinished = jobs.filter(j => j.result_snapshot.index < j.input_snapshot.rows.length);
+  const active = unfinished.length>0;
+  const activeAudit = unfinished.map(j=>j.source_event_id).find(s=>s.startsWith(source+":remaining:"))?.split(":").at(-1);
   const ids = plan.entries.filter(e => e.kind === "확정 변경").map(e => e.r.link.id).sort();
-  return { plan, active, ids, auditId:remainingAuditId(basis.scope.auditId,range) };
+  return { plan, active, activeAudit, ids, auditId:remainingAuditId(basis.scope.auditId,range) };
 }
 
 export async function remainingReport(draftId:string, month:string, filter:RemainingFilter, page:number, range:RemainingScope) {
   const b = await correctionBasis(draftId, month);
-  const {plan, active, ids, auditId} = await remainingPlan(draftId,month,b,range);
+  const {plan, active, activeAudit, ids, auditId} = await remainingPlan(draftId,month,b,range);
   const totals: Record<string,number> = { "연동 없음": plan.missing.length };
   for (const e of plan.entries) totals[e.kind] = (totals[e.kind] || 0) + 1;
   const accounts = new Map<string,{market:string;account:string;links:number;ready:number;matched:number}>();
@@ -38,12 +40,12 @@ export async function remainingReport(draftId:string, month:string, filter:Remai
     accounts.set(k,a);
   }
   const details = plan.entries.filter(e => filter==="전체" || filter===e.kind);
-  return { draftId,month,auditId,revision:b.revision,ids,active, totals, checkedAt:b.checkedAt,
+  return { draftId,month,auditId,activeAudit,revision:b.revision,ids,active, totals, checkedAt:b.checkedAt,
     goods:plan.keys.length, links:plan.entries.length, missing:plan.missing, siblingLinks:plan.siblingLinks,
     accounts:[...accounts.values()].sort((a,b)=>a.market.localeCompare(b.market)||a.account.localeCompare(b.account)),
     total:details.length, rows:details.slice(page*35,(page+1)*35).map(({r,kind,previous})=>({
       key:r.link.key,id:r.link.id,code:r.link.code,market:r.market,account:r.link.account,name:r.name,
       kind,price:r.price,parent:r.parent,options:r.options,base:r.base,target:r.target,
-      reason:previous ? "기존 송신 이력 대조 · "+r.reason : r.reason,
+      reason:kind==="옵션 연결 확인" ? "같은 입고 B코드가 여러 옵션에 연결돼 적용 범위 확인 필요" : previous ? "기존 송신 이력 대조 · "+r.reason : r.reason,
     })) };
 }

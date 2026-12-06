@@ -7,6 +7,7 @@ import { monthlyDb } from "./monthlyPriceStore";
 import { monthlyMonth, purchaseRunDraftId } from "./monthlyPriceCore";
 import { correctionBasis } from "./receiptCorrectionPreviewStore";
 import { remainingAuditId, remainingPlan } from "./receiptUniverseRemainingStore";
+import { equalMotifPolicy, motifListing } from "./receiptMotifPolicy";
 import { inspectStoredProduct } from "./receiptCorrectionPreview";
 import type { CorrectionRow } from "./receiptUniverseCorrections";
 import { readReceiptMarkets } from "./receiptUniverseMarkets";
@@ -72,6 +73,7 @@ function view(j: Job) {
     done: !row,
     key: row?.link.key,
     idLink: row?.link.id,
+    ...(row && s.remaining && equalMotifPolicy(row) && motifListing(row.link)?.supplier ? {checkLocalSupplier:true} : {}),
     name: row?.name,
     market: row?.market,
     until: p.until,
@@ -134,12 +136,21 @@ export async function localSupplierEdit(input: {
 }) {
   const draftId = purchaseRunDraftId(input.draftId), month = monthlyMonth(input.month);
   const db = await monthlyDb();
-  const job = await lookup(db, draftId, month, "supplier");
-  if (!job || job.id !== input.jobId || job.result_snapshot.index !== job.input_snapshot.rows.length)
+  let job = await lookup(db, draftId, month, "supplier");
+  if (!job || job.id!==input.jobId) {
+    const found=await db.from("commerce_operation_runs").select(fields).eq("id",input.jobId)
+      .eq("operation_type",operation).eq("correlation_id",sourceId(draftId,month)).eq("input_snapshot->>remaining","true").maybeSingle();
+    if (found.error || !found.data) throw Error("원래 차시의 잔여 계정 작업 확인 필요");
+    job=found.data as Job;
+  }
+  const runningRow=job.input_snapshot.remaining && job.result_snapshot.phase==="inspect"
+    ? job.input_snapshot.rows[job.result_snapshot.index] : undefined;
+  const motif=runningRow && runningRow.link.id===input.linkId && equalMotifPolicy(runningRow) ? motifListing(runningRow.link) : undefined;
+  if (!motif?.supplier && job.result_snapshot.index!==job.input_snapshot.rows.length)
     throw Error("기존 공급사코드 작업 종료와 차시를 확인하세요.");
   const outcome = job.result_snapshot.outcomes.find(o => o.id === input.linkId && supplierReadbackHold(o));
-  const row = outcome && job.input_snapshot.rows.find(r => exactDomeRow(r, outcome));
-  const saved = job.input_snapshot.supplierChanges?.[input.linkId];
+  const row = motif?.supplier ? runningRow : outcome && job.input_snapshot.rows.find(r => exactDomeRow(r, outcome));
+  const saved = motif?.supplier && row ? supplierChange(motif.supplier,row.codes) : job.input_snapshot.supplierChanges?.[input.linkId];
   if (!row || !saved || supplierChange(saved.before, row.codes).after !== saved.after)
     throw Error("기존 보류 기록과 상품코드가 일치하지 않습니다.");
   const key = row.link.key;
@@ -154,9 +165,14 @@ export async function localSupplierEdit(input: {
   if (attempts.includes(key)) return {...item, state:"pending" as const};
   if (input.action === "inspect") return {...item, state:"ready" as const};
   const basis = await correctionBasis(draftId, month);
-  const fresh = basis.eligible.find(r => exactDomeRow(r, outcome!));
+  const fresh = basis.eligible.find(r => motif?.supplier ? r.link.id===row.link.id && equalMotifPolicy(r) : exactDomeRow(r, outcome!));
   if (!fresh || correctionPolicyKey(row) !== correctionPolicyKey(fresh))
     throw Error("계정 또는 입고 정책이 변경되어 저장을 보류했습니다.");
+  if (motif?.supplier) {
+    const links=await readReceiptMarkets(shoplingReadConfigFromEnv(process.env),[key]);
+    if (inspectStoredProduct(row,values,links).reason || !await sharedPolicyScope(row,links,readReceiptStorefront))
+      throw Error("상품·무늬·도매꾹 계정이 바뀌어 공급사코드 저장 보류");
+  }
   await requireCorrectionTurn(sourceId(draftId, month), input.ticket);
   // CAS before native click. Never grant a second save after timeout, refresh or another operator.
   const p = job.result_snapshot;

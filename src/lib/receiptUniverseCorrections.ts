@@ -5,6 +5,7 @@ import {
 } from "./internalChinaPriceGroupPolicy.ts";
 import { PRODUCT_GROUP_MARKET_REGISTRY } from "./productGroupMarketRegistry.ts";
 import { shoplingCatalogMarkets } from "./receiptUniverseMallCatalog.ts";
+import { motifListing, motifName, motifs } from "./receiptMotifPolicy.ts";
 import type { CatalogHit } from "./receiptUniverseCore";
 import type {
   StorefrontLink,
@@ -30,6 +31,7 @@ type Basis = {
   targetSurcharge: number | null;
 };
 export type CorrectionRow = {
+  motifPolicy?: "equal-leaf";
   link: StorefrontLink;
   market: string;
   group: string;
@@ -190,6 +192,11 @@ export function correctionRow(input: {
     (t) => t.kind === "MALL_PRICE" && t.mallKey === link.mall,
   )?.target.sellPrice;
   const quotedOptions = match?.options;
+  const motif = !!motifListing(link) && !fixed && codes.length===1 && codes[0]==="BAB5-1" &&
+    skus.get("BAB5-1")?.optionName==="나뭇잎" && exact.length===motifs.length &&
+    quotedOptions?.length===motifs.length && motifs.every(name =>
+      exact.filter(h=>motifName(h.optionName)===name).length===1 &&
+      quotedOptions.filter(o=>o.name===name && typeof o.available==="boolean" && Number.isSafeInteger(o.surcharge)).length===1);
   const reasons = new Set<string>();
   if (!match) reasons.add(input.deferred || "실판매가 미확인");
   if (r.parent === "확인 필요" && match?.onSale === false)
@@ -225,7 +232,7 @@ export function correctionRow(input: {
       baseOptions.find(
         (o) => o.barcode === h.barcode && o.optionId === h.optionId,
       );
-    const names = [sku?.optionName, planned?.optionName, planned?.optionValue]
+    const names = (motif ? [motifName(h.optionName)] : [sku?.optionName, planned?.optionName, planned?.optionValue])
       .filter((v): v is string => !!v)
       .map(normal);
     const offers =
@@ -252,7 +259,7 @@ export function correctionRow(input: {
               : null,
       available: opt?.available ?? null,
       surcharge: opt?.surcharge ?? null,
-      targetSurcharge: planned?.targetAmount ?? null,
+      targetSurcharge: motif ? 0 : planned?.targetAmount ?? null,
     });
   }
   if (ambiguous) {
@@ -326,11 +333,18 @@ export function correctionRow(input: {
     )
       r.options = "일치";
   }
+  if (motif && candidateExact && r.details.every(d=>d.offer===r.details[0].offer && d.units===match?.pack)) {
+    r.motifPolicy="equal-leaf";
+    const leaf = r.details.find(d=>d.name==="나뭇잎")!;
+    const status = exact.find(h=>h.optionId===leaf.optionId)?.option;
+    r.options = status==="C" || leaf.available===false || r.details.some(d=>d.surcharge!==0)
+      ? "수정 필요" : status==="B" && leaf.available===true ? "일치" : "확인 필요";
+  }
   if (fixed) {
     r.price = "현재가 유지";
     reasons.add("고정 판매원가 적용");
   } else if (account) {
-    r.target = mallTarget ?? derivedBase;
+    r.target = r.motifPolicy ? r.details[0].offer : mallTarget ?? derivedBase;
     const trusted =
       link.mall === "SMALL_00069" &&
       match?.pack !== undefined &&

@@ -7,6 +7,7 @@ import {
 } from "./monthlyPriceObservation.ts";
 import type { CorrectionRow } from "./receiptUniverseCorrections";
 import type { StorefrontLink } from "./receiptMarketObservation";
+import { equalMotifPolicy, motifName } from "./receiptMotifPolicy.ts";
 
 export function previewTargets(rows: CorrectionRow[]) {
   const differences = rows.filter(
@@ -51,7 +52,8 @@ export function inspectStoredProduct(
     options: [] as StoredOption[],
   });
   if (readError) return hold(readError);
-  if (new Set(r.details.map((d) => d.barcode)).size !== r.details.length)
+  const motif = equalMotifPolicy(r);
+  if (!motif && new Set(r.details.map((d) => d.barcode)).size !== r.details.length)
     return hold(
       "같은 입고 B코드에 여러 샵플링 옵션이 연결됨 · 입고한 옵션과 나머지 옵션의 가격 적용 범위 확인 필요",
     );
@@ -88,7 +90,8 @@ export function inspectStoredProduct(
     if (
       !p ||
       !d.optionId ||
-      normalizeShoplingBcode(p.optPtnOptCd) !== d.barcode
+      normalizeShoplingBcode(p.optPtnOptCd) !== d.barcode ||
+      (motif && motifName(p.optionName)!==d.name)
     )
       return hold("입고 B코드·옵션번호 연결 재확인");
     if (r.options !== "해당 없음")
@@ -97,6 +100,7 @@ export function inspectStoredProduct(
         code: d.barcode,
         name: d.name,
         state: status(p.optStatus),
+        ...(motif && d.name!=="나뭇잎" ? { preserveState:true } : {}),
         saved: amount(p.optAmt),
         target: d.targetSurcharge,
       });
@@ -107,6 +111,7 @@ export function inspectStoredProduct(
   return { reason: "", parent, options };
 }
 type StoredOption = {
+  preserveState?: boolean;
   id: string;
   code: string;
   name: string;
@@ -151,7 +156,7 @@ export function compareSavedPrices(
   if (priceIssue) issues.push(priceIssue);
   if (!stored.reason) {
     if (stored.parent === "품절") changes.push("상품 판매중");
-    if (stored.options.some((o) => o.state === "품절"))
+    if (stored.options.some((o) => !o.preserveState && o.state === "품절"))
       changes.push("입고 옵션 판매중");
     if (
       stored.options.some(

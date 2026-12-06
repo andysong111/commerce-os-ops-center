@@ -64,7 +64,7 @@ export function ReceiptRemainingPanel({draftId,month,refreshing,refreshAudit,com
         <p>조회가 {r.base===null?"미확인":r.base+"원"} · 정책가 {r.target===null?"미확정":r.target+"원"} · {r.reason}</p>
       </div>)}</div>
       {report.total>35&&<div><button className={button} disabled={locked||!page} onClick={()=>void show(filter,page-1)}>이전</button> {page+1} / {Math.ceil(report.total/35)} <button className={button} disabled={locked||(page+1)*35>=report.total} onClick={()=>void show(filter,page+1)}>다음</button></div>}
-      <ReceiptCorrectionExecutionPanel key={report.auditId} draftId={draftId} month={month} recovery="remaining" auditId={report.auditId}
+      <ReceiptCorrectionExecutionPanel key={report.activeAudit||report.auditId} draftId={draftId} month={month} recovery="remaining" auditId={report.activeAudit||report.auditId}
         previewBusy={busy||refreshing} blockNew={report.active||!report.ids.length} activity={setSending}
         getProof={async()=>{const fresh=await show(filter,page);if(!fresh||fresh.active||!fresh.ids.length||fresh.auditId!==report.auditId) throw Error("확정 변경 대상을 다시 확인하세요.");return fresh;}}/>
     </>}
