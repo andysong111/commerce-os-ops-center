@@ -146,6 +146,7 @@ export async function readReceiptCorrectionScope(
       different.add(key);
   }
   const samePriceSource = existing.run?.source_hash === source.sourceHash;
+  const observedTimes = new Map([...observations].map(([id,o])=>[id,o.checkedAt]));
   const rows = links.map((link) => {
     const item = items.get(link.key);
     return correctionRow({
@@ -174,7 +175,7 @@ export async function readReceiptCorrectionScope(
   const allMarkets = Array.isArray(audit.marketCatalog) &&
     receiptLinkMarkets.every(mall => (audit.marketCatalog as unknown[]).includes(mall));
   const auditedKeys = [...new Set([...queriedKeys, ...direct.keys(), ...catalog.keys()])].sort();
-  return { rows, checkedAt: audit.finished_at, unlinkedCodes, auditId: audit.correlation_id.slice("receipt-audit:".length),
+  return { rows, observedTimes, receiptScope:scope, checkedAt: audit.finished_at, unlinkedCodes, auditId: audit.correlation_id.slice("receipt-audit:".length),
     allMarkets, waiting: manualPricePlan(existing.items).waiting, auditedKeys };
 }
 

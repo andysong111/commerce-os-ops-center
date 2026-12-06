@@ -248,3 +248,5 @@ The goal is that a new Codex session can start from repository context and conti
 ### 샵플링 카드 동시 전송
 
 재고 직접 입력·피킹 품절, 운영 재전송, 입고 판매중, 월 가격·옵션 전송과 SEO 마켓전송은 같은 서버 대기열을 사용한다. 실행 순서는 `shoplingCardQueue`의 FIFO와 원장 버전 비교로 정한다. 재고는 B코드 하나씩 원래 실행 ID·옵션 상태·종료 영수증과 확장 유휴 상태를 확인한다. 탭을 닫아도 이미 시작한 건의 전송권을 시간 경과만으로 해제하지 않는다. 두 브라우저 프로필·세 카드·탭 종료·다른 작업 영수증을 함께 검증하는 명령은 `node scripts/shopling-card-queue-browser-check.mjs`이다.
+
+6단계의 **대기 원장 전체 대조·완료 기록 연결**은 입고 차시의 대기 상품코드를 모두 포함한다. 먼저 처리한 코드의 다른 마켓 계정도 대조한다. 확인된 구매가·상품·옵션의 계정과 정책 근거를 차시별로 기록하고, 확정된 미처리 계정만 기존 송신 버튼에 연결한다. 원래 접수 성공만 있는 계정은 실제 반영으로 세지 않는다. 미확인, 미연결, 진행 중인 송신이 남으면 자금 마감을 보류하며 조회·기록은 실제 송신을 시작하지 않는다. 회귀 검사는 monthly-price-remaining-accounts.test.mjs 및 receipt-remaining-browser-check.mjs에 있다.

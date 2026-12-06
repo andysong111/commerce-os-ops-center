@@ -1,7 +1,8 @@
 import { receiptOwnerError } from "@/lib/receiptUniverseAuth";
 import { purchaseRunDraftId, monthlyMonth } from "@/lib/monthlyPriceCore";
 import { remainingFilters } from "@/lib/receiptUniverseRemaining";
-import { remainingReport } from "@/lib/receiptUniverseRemainingStore";
+import { isSameOriginOpsRequest } from "@/lib/opsLoginBypass";
+import { remainingReport, recordLedgerReconciliation } from "@/lib/receiptUniverseRemainingStore";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
@@ -13,7 +14,7 @@ export async function GET(request: Request) {
   const page = Number(args.get("page") || 0);
   const range = args.get("range") || "waiting";
   const headers = {"Cache-Control":"private, no-store"};
-  if (!filter || (range!=="waiting" && range!=="cycle") || !Number.isSafeInteger(page) || page < 0 || page > 100000)
+  if (!filter || (range!=="waiting" && range!=="cycle" && range!=="ledger") || !Number.isSafeInteger(page) || page < 0 || page > 100000)
     return Response.json({message:"조회할 범위를 확인하세요."},{status:400,headers});
   try {
     const report = await remainingReport(purchaseRunDraftId(args.get("draftId")),monthlyMonth(args.get("month")),filter,page,range);
@@ -22,5 +23,17 @@ export async function GET(request: Request) {
     const message = e instanceof Error ? e.message.split("https:")[0].slice(0,150) : "대조 기록 조회 실패";
     const refresh = message.startsWith("전체 쇼핑몰 코드를 포함") || message.startsWith("이 차시의 실입고 전체 대조를 먼저");
     return Response.json({message,refresh},{status:refresh ? 428 : 409,headers});
+  }
+}
+export async function POST(request:Request) {
+  if(!isSameOriginOpsRequest(request)) return new Response(null,{status:403});
+  const denied=await receiptOwnerError();
+  if(denied) return denied;
+  try {
+    const body=await request.json();
+    if(body.action!=="recordLedger") throw Error("대기 원장 대조 요청을 확인하세요.");
+    return Response.json(await recordLedgerReconciliation(purchaseRunDraftId(body.draftId),monthlyMonth(body.month)),{headers:{"Cache-Control":"private, no-store"}});
+  } catch(error) {
+    return Response.json({message:error instanceof Error ? error.message.split("https:")[0].slice(0,150) : "대기 원장 대조 실패"},{status:409});
   }
 }

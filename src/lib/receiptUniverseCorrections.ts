@@ -137,6 +137,9 @@ export function correctionRow(input: {
   if (!receiptMarketInUse(link.mall)) {
     return {...r,parent:"제외",options:"제외",price:"제외",reason:unusedReceiptMarketReason};
   }
+  if (hits.some(inactiveReceiptListing) && (input.inconsistent || !hits.every(inactiveReceiptListing))) {
+    return {...r,reason:"운영·제외 상품 연결 혼재 또는 대조 불일치"};
+  }
   if (hits.some(inactiveReceiptListing)) {
     return {
       ...r,

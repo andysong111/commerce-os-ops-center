@@ -88,7 +88,9 @@ export async function readManualRun(id: unknown, month: unknown) {
     unresolved:marketRows.filter(r=>r.mall!=="SMALL_00069" || !!checks.get(r.id)?.reason).length};
   const legacy=c.events.some(e=>!["serialStart","serialPermit","serialResult","serialPlan"].includes(e.type)) && !progress.verifiedFlow;
   const originalFlow=!progress.verifiedFlow && (legacy||serialActive||prices.items.some(i=>!!i.transmission));
-  return {...progress,serialActive,serial,serialHistory,markets,...receiptWorkflowMode(progress.verifiedFlow,originalFlow,process.env.RECEIPT_VERIFIED_LIVE_ENABLED==="1"),
+  const ledgerDone = !progress.done && originalFlow && !serialActive &&
+    await (await import("./receiptUniverseRemainingStore")).ledgerCloseConfirmed(draftId,cycle,c.scope);
+  return {...progress,done:progress.done || ledgerDone,serialActive,serial,serialHistory,markets,...receiptWorkflowMode(progress.verifiedFlow,originalFlow,process.env.RECEIPT_VERIFIED_LIVE_ENABLED==="1"),
     codes:c.codes, priorTransmission:!serialActive && prices.items.some(i=>!!i.transmission),runId:prices.run?.id};
 }
 export async function verifyNextReceiptMarket(draftId:string,month:string){

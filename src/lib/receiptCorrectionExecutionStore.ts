@@ -376,7 +376,7 @@ export async function sharedRecoveryPlan(id: unknown, cycle: unknown, recovery: 
   return { draftId, month, revision: basis.revision, ids, held };
 }
 type RequestBody = {
-  range?: "waiting"|"cycle";
+  range?: "waiting"|"cycle"|"ledger";
   auditId?: string;
   mode?: RecoveryMode;
   draftId: string;
@@ -547,7 +547,7 @@ export async function correctionAction(body: RequestBody) {
     let supplierChanges: Record<string, SupplierChange> | undefined;
     let remainingReviewId: string | undefined;
     if (recovery==="remaining") {
-      const range = body.range === "cycle" || (!body.range && body.auditId === remainingAuditId(b.scope.auditId,"cycle")) ? "cycle" : "waiting";
+      const range = body.range === "ledger" ? "ledger" : body.range === "cycle" || (!body.range && body.auditId === remainingAuditId(b.scope.auditId,"cycle")) ? "cycle" : "waiting";
       const plan = await remainingPlan(id,month,b,range);
       if (plan.active || plan.auditId!==body.auditId || ids.length!==plan.ids.length || plan.ids.some(i=>!selected.has(i)))
         throw Error("대조 이후 송신 이력 또는 대상이 변경됐습니다. 잔여 상품을 다시 대조하세요.");

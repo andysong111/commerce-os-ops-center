@@ -36,9 +36,19 @@ export function ReceiptRemainingPanel({draftId,month,refreshing,refreshAudit,com
       if(request.current===controller){setBusy(false);request.current=null;}
     }
   }
+  async function reconcileLedger() {
+    setBusy(true);setError("");
+    try {
+      const response=await fetch("/api/china-order-manager/receipt-universe/remaining",{method:"POST",
+        headers:{"content-type":"application/json"},body:JSON.stringify({draftId,month,action:"recordLedger"})});
+      if(!response.ok) throw Error((await response.json()).message || "대조 기록 저장 실패");
+      await show("전체",0,false,"ledger");
+    } catch(e) {setError(e instanceof Error ? e.message : "대조 실패");}
+    finally {setBusy(false);}
+  }
   const restore=useEffectEvent(()=>{
     const saved=sessionStorage.getItem(stored);
-    if(saved&&!request.current&&!sending) void show("전체",0,false,saved==="cycle"?"cycle":"waiting");
+    if(saved&&!request.current&&!sending) void show("전체",0,false,saved==="ledger"?"ledger":saved==="cycle"?"cycle":"waiting");
   });
   useEffect(()=>{restore();},[stored,completed]);
   useEffect(()=>()=>request.current?.abort(),[]);
@@ -47,14 +57,16 @@ export function ReceiptRemainingPanel({draftId,month,refreshing,refreshAudit,com
   return <section className="space-y-2 rounded border border-cyan-700 p-2" aria-label="잔여 상품 마켓 대조">
     <button type="button" className={button} disabled={locked} onClick={()=>void show("전체",0,true)}>
       {busy?"잔여 계정 대조 중…":"잔여 상품 전 마켓 계정 대조 (송신 없음)"}</button>
+    <button type="button" className={button} disabled={locked} onClick={()=>void reconcileLedger()}>대기 원장 전체 대조·완료 기록 연결</button>
     {error&&<p role="alert">{error}</p>}
     {report&&<>
       <p role="status">{report.goods}개 상품 · {report.accounts.length}개 마켓 계정 · {report.links}개 연동 · 연동 없음 {report.missing.length}개 상품</p>
-      <p>마켓 조회 기준 {new Date(report.checkedAt).toLocaleString("ko-KR",{timeZone:"Asia/Seoul"})}. {range==="waiting" ? "기존 처리 상품의 다른 계정 "+report.siblingLinks+"개는 차시 전체에서 확인할 수 있습니다." : "차시 전체 계정을 표시합니다."}</p>
+      <p>마켓 조회 기준 {new Date(report.checkedAt).toLocaleString("ko-KR",{timeZone:"Asia/Seoul"})}. {range==="waiting" ? "기존 처리 상품의 다른 계정 "+report.siblingLinks+"개는 차시 전체에서 확인할 수 있습니다." : range==="ledger" ? "가격 대기 원장의 모든 상품과 마켓 계정이 대상입니다." : "차시 전체 계정을 표시합니다."}</p>
       <button type="button" className={button} disabled={locked} onClick={()=>void show("전체",0,false,range==="waiting"?"cycle":"waiting")}>{range==="waiting"?"차시 전체 계정 보기":"잔여 상품만 보기"}</button>
       <button type="button" className={button} disabled={locked} onClick={async()=>{
         if(await refreshAudit()) await show(filter,0);
       }}>예외 원인 재대조 (송신 없음)</button>
+      {report.ledger && <p role="status">실제 반영 확인 {report.ledger.matched}건 · {report.ledger.recorded?"6단계 기록 연결 완료":"대조 기록 갱신 필요"} · {report.ledger.complete && report.ledger.recorded?"6단계 마감 요건 충족":"자금 마감 대기"}</p>}
       <ReceiptExceptionPanel key={stored} draftId={draftId} month={month} locked={locked}/>
       <div className="flex flex-wrap gap-1">{remainingFilters.map(f=><button type="button" key={f} className={button} disabled={locked}
         aria-pressed={f===filter} onClick={()=>void show(f,0)}>{f} {f==="전체"?report.links:report.totals[f]||0}</button>)}</div>
@@ -70,7 +82,7 @@ export function ReceiptRemainingPanel({draftId,month,refreshing,refreshAudit,com
       {report.total>35&&<div><button className={button} disabled={locked||!page} onClick={()=>void show(filter,page-1)}>이전</button> {page+1} / {Math.ceil(report.total/35)} <button className={button} disabled={locked||(page+1)*35>=report.total} onClick={()=>void show(filter,page+1)}>다음</button></div>}
       <ReceiptCorrectionExecutionPanel key={report.activeAudit||report.auditId} draftId={draftId} month={month} recovery="remaining" auditId={report.activeAudit||report.auditId}
         previewBusy={busy||refreshing} blockNew={report.active||!report.ids.length} activity={setSending}
-        onCompleted={()=>void show(filter,page)}
+        onCompleted={()=>range==="ledger"?void reconcileLedger():void show(filter,page)}
         getProof={async()=>{const fresh=await show(filter,page);if(!fresh||fresh.active||!fresh.ids.length||fresh.auditId!==report.auditId) throw Error("확정 변경 대상을 다시 확인하세요.");return fresh;}}/>
     </>}
   </section>;
