@@ -12,6 +12,7 @@ export type ReceiptHistory = {
   input_snapshot: { rows: CorrectionRow[]; remainingReviewId?:string };
   result_snapshot: { index: number; outcomes: { id: string; result: string; target?: number|null; observed?: StorefrontObservation; marketChecked?:boolean; beforeWrites?:boolean; receipts?:{rows:{id:string;outcome:string}[]}[] }[] };
   finished_at?: string | null;
+  source_event_id?: string;
 };
 
 export const remainingAuditId = (audit:string,range:RemainingScope) => manualHash(["remaining-account-review-v1",audit,range]);
@@ -24,10 +25,11 @@ export function remainingReview(waiting: string[], catalogKeys: string[], rows: 
   previous: ReceiptHistory[], original?: ReceiptHistory, range:RemainingScope="waiting", checkedAt="") {
   const firstGoods = new Set(original?.input_snapshot.rows.map(r => r.link.key));
   const all = [...catalogKeys, ...waiting];
-  const keys = new Set(range==="cycle" ? all : (original && waiting.length ? waiting : all).filter(k => !firstGoods.has(k)));
+  const keys = new Set(range==="cycle" ? all : range==="ledger" ? waiting : (original && waiting.length ? waiting : all).filter(k => !firstGoods.has(k)));
   const known = new Set<string>();
   const repeat = new Map<string,string>();
   const verified = new Map<string,{policy:string; observed:StorefrontObservation}>();
+  const proofSources = new Map<string,string>();
   const touchedAfterAudit = new Set<string>();
   const auditTime = Date.parse(checkedAt);
   const identity = (l: StorefrontLink) => JSON.stringify([l.key,l.mall,l.account,l.code,l.id]);
@@ -39,6 +41,7 @@ export function remainingReview(waiting: string[], catalogKeys: string[], rows: 
       known.add(id);
       repeat.delete(id);
       verified.delete(id);
+      proofSources.delete(id);
       const outcome = results.get(r.link.id);
       if (!job.finished_at || Date.parse(job.finished_at) >= auditTime) touchedAfterAudit.add(id);
       const observation = outcome?.observed;
@@ -46,6 +49,7 @@ export function remainingReview(waiting: string[], catalogKeys: string[], rows: 
           outcome?.result === "반영 확인" && outcome.marketChecked && observation?.link &&
           outcome.target === r.target && Date.parse(observation.checkedAt) > auditTime &&
           Date.parse(observation.checkedAt) <= Date.parse(job.finished_at) && Date.parse(job.finished_at) <= Date.now()) {
+        if (job.source_event_id) proofSources.set(id,job.source_event_id);
         verified.set(id,{policy:correctionPolicyKey(r),observed:observation});
       }
       const terminal = outcome && ((outcome.result==="반영 확인" && outcome.marketChecked) ||
@@ -87,5 +91,6 @@ export function remainingReview(waiting: string[], catalogKeys: string[], rows: 
   };
   return { keys: [...keys].sort(), missing: [...keys].filter(k => !linked.has(k)).sort(),
     siblingLinks: rows.filter(r => firstGoods.has(r.link.key) && !known.has(identity(r.link))).length,
-    entries: targetRows.map(r => ({ r, kind: classify(r), previous: known.has(identity(r.link)) })) };
+    entries: targetRows.map(r => ({ r, kind: classify(r), previous: known.has(identity(r.link)),
+      proofSource:r.reason === "송신 후 실제 구매페이지에서 판매상태·구매가 대조 완료" ? proofSources.get(identity(r.link)) : undefined })) };
 }

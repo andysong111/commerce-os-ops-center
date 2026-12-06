@@ -1,4 +1,5 @@
 import test from "node:test";
+import { ledgerEvidence } from "../src/lib/receiptUniverseLedger.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { remainingReview, remainingAuditId, remainingBatchId } from "../src/lib/receiptUniverseRemaining.ts";
@@ -134,4 +135,21 @@ test("BAB5-1 exact five motifs share price and only leaf can resume; price-only 
     const held=correctionRow(bad);assert.notEqual(remainingReview([link.key],[],[held],[]).entries[0].kind,"확정 변경");
   }
   assert.ok(inspectStoredProduct(r,variants.map((p,i)=>i? p:{...p,optionName:"나뭇잎"}),[link]).reason);
+});
+test("11월 대기 원장은 먼저 처리한 상품의 다른 계정까지 포함하고 전체 마감은 별도로 판정한다",()=>{
+  const row=(key,id,account,price="일치")=>({link:{key,id,mall:"SMALL_00069",code:id,account},group:"도매1",price,parent:"일치",
+    options:"해당 없음",base:500,target:500,onSale:true,pack:1,codes:["B"],details:[{optionId:"1",barcode:"B",cost:250,units:1,offer:500,current:500}]});
+  const a=row("110536","1","one"), b=row("110536","2","two"), c=row("110538","3","one");
+  const historical={input_snapshot:{rows:[a]},result_snapshot:{index:1,outcomes:[]},finished_at:"2026-12-05T10:00:00Z"};
+  const at="2026-12-06T04:00:00Z", review=(rows,range,keys=["110536","110538"])=>remainingReview(["110536"],keys,rows,[historical],historical,range,at);
+  assert.deepEqual(review([a,b,c],"waiting").keys,[]);
+  assert.deepEqual(review([a,b,c],"ledger").entries.map(e=>e.r.link.id),["1","2"]);
+  const proof=(rows,active=false,unlinked=[],keys)=>ledgerEvidence("draft","2026-11","scope","audit",at,["110536"],review(rows,"cycle",keys),active,unlinked);
+  const good=proof([a,b,c]);assert.equal(good.matched.length,2);assert.equal(good.complete,true);
+  assert.equal(proof([a,b,{...c,onSale:null,parent:"확인 필요"}]).complete,false);
+  assert.equal(proof([a,b,c],true).complete,false);assert.equal(proof([a,b,c],false,["B"]).complete,false);
+  assert.equal(proof([a,b,c],false,[],["110536","110538","110540"]).complete,false);
+  const later=proof([a,{...b,base:null,price:"확인 필요"},c]);
+  assert.equal(later.complete,false);assert.equal(later.matched.length,1);assert.notEqual(later.fingerprint,good.fingerprint);
+  assert.equal(proof([b,c,a]).fingerprint,good.fingerprint);assert.throws(()=>proof([a,a,c]),/중복/);
 });
