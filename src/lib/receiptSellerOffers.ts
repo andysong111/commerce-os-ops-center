@@ -14,6 +14,9 @@ export type CyclePriceAcceptance = {
   draftId:string; month:string; scope:string; link:StorefrontLink; barcode:string; optionId:string; catalogGroup:string;
   nextGroup:string; base:number; units:number; cost:number; checkedAt:string; decision:"KEEP_THIS_CYCLE";
 };
+export function appliesToNextReceipt(a:CyclePriceAcceptance,agreedAt:string,draft:string,month:string,receivedAt:number) {
+  return a.draftId!==draft && a.month<=month && receivedAt>Date.parse(agreedAt);
+}
 export function acceptedCyclePrice(a:CyclePriceAcceptance,r:CorrectionRow,draft:string,month:string,scope:string) {
   const d=r.details[0];
   return a.decision==="KEEP_THIS_CYCLE" && a.draftId===draft && a.month===month && a.scope===scope &&

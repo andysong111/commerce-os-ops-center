@@ -1,5 +1,5 @@
 import { readSellerEvidence, readCycleAcceptances } from "./receiptSellerEvidenceStore";
-import { inSellerAuditWindow, sameSellerLink, sellerOfferChoice, sellerOfferSignature } from "./receiptSellerOffers";
+import { appliesToNextReceipt, inSellerAuditWindow, sameSellerLink, sellerOfferChoice, sellerOfferSignature } from "./receiptSellerOffers";
 import { monthlyDb, loadMonthlyPriceStatus } from "./monthlyPriceStore";
 import { loadMonthlyPriceSources } from "./monthlyPriceSource";
 import { readReceiptJournal } from "./receiptOnSaleStore";
@@ -153,6 +153,7 @@ export async function readReceiptCorrectionScope(
   }
   const samePriceSource = existing.run?.source_hash === source.sourceHash;
   const observedTimes = new Map([...observations].map(([id,o])=>[id,o.checkedAt]));
+  const receivedTimes=new Map(targets.map(t=>[t.barcode,t.receivedAt]));
   const rows = links.map((link) => {
     const item = items.get(link.key);
     const raw = observations.get(link.id);
@@ -160,7 +161,7 @@ export async function readReceiptCorrectionScope(
     const saved = imported && inSellerAuditWindow(imported,raw?.checkedAt ?? audit.finished_at) ? imported : undefined;
     const evidence = saved && sameSellerLink(link,saved.link) ? sellerOfferChoice(raw,saved) : raw;
     const hits=direct.get(link.key) ?? [];
-    const approval = acceptances.findLast(a=>a.month<month && sameSellerLink(a.link,link) && hits.length===1 &&
+    const approval = acceptances.findLast(a=>appliesToNextReceipt(a,a.agreedAt,draftId,month,receivedTimes.get(a.barcode)??0) && sameSellerLink(a.link,link) && hits.length===1 &&
       hits[0].proof==="option" && hits[0].barcode===a.barcode && hits[0].optionId===a.optionId &&
       String(hits[0].group).trim().replace(/번$/,"")===a.catalogGroup);
     const row=correctionRow({

@@ -37,14 +37,14 @@ export async function readSellerEvidence(draft:string,month:string,scope:string,
 }
 export async function readCycleAcceptances(month:string) {
   const db=await monthlyDb();
-  const out:CyclePriceAcceptance[]=[];
+  const out:(CyclePriceAcceptance & {agreedAt:string})[]=[];
   for(let offset=0;;offset+=100) {
-    const q=await db.from("commerce_operation_runs").select("input_snapshot").eq("operation_type","RECEIPT_CYCLE_PRICE_ACCEPTANCE")
+    const q=await db.from("commerce_operation_runs").select("input_snapshot,created_at").eq("operation_type","RECEIPT_CYCLE_PRICE_ACCEPTANCE")
       .eq("status","SUCCEEDED").order("created_at").order("id").range(offset,offset+99);
     if(q.error || !Array.isArray(q.data)) throw Error("운영자 가격 결정 기록 조회 실패");
     for(const item of q.data) {
       const a=item.input_snapshot as CyclePriceAcceptance;
-      if(a?.decision==="KEEP_THIS_CYCLE" && a.month<=month && a.link?.id) out.push(a);
+      if(a?.decision==="KEEP_THIS_CYCLE" && a.month<=month && a.link?.id) out.push({...a,agreedAt:item.created_at});
     }
     if(q.data.length<100) break;
   }

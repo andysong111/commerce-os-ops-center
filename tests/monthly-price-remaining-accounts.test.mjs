@@ -175,7 +175,7 @@ test("마켓 조회와 전체 대조 종료 사이에 송신한 건은 조회 �
   assert.equal(plan.entries[0].kind,"판매처 확인");
 });
 
-import { inSellerAuditWindow, acceptedCyclePrice, sellerEvidenceSummary, sellerOfferBatch, sellerOfferChoice } from "../src/lib/receiptSellerOffers.ts";
+import { appliesToNextReceipt, inSellerAuditWindow, acceptedCyclePrice, sellerEvidenceSummary, sellerOfferBatch, sellerOfferChoice } from "../src/lib/receiptSellerOffers.ts";
 import { readSellerOfferCsv, readSellerOptionReferences } from "../src/lib/receiptSellerOfferCsv.ts";
 test("욕실 스프레이건의 현재가 승인은 11월 해당 계정 1건에만 적용하고 다음 차시·옵션·판매가 변경은 다시 대조한다",()=>{
   const link={id:"3376953",key:"120983",mall:"SMALL_00069",account:"andy8010",code:"64229509"};
@@ -192,6 +192,10 @@ test("욕실 스프레이건의 현재가 승인은 11월 해당 계정 1건에�
   assert.equal(p.entries[0].kind,"이번 차시 정상");assert.equal(needsRemainingReview(p.entries[0].kind),false);
   const ledger=ledgerEvidence(draft,month,scope,"audit",input.observed.checkedAt,[link.key],p,false,[]);
   assert.equal(ledger.accepted.length,1);assert.equal(ledger.matched.length,0);assert.equal(ledger.review,0);
+  const agreed="2026-12-06T11:00:00Z",next=Date.parse("2026-12-07T00:00:00Z");
+  assert.equal(appliesToNextReceipt(a,agreed,"another-nov-draft",month,next),true);
+  assert.equal(appliesToNextReceipt(a,agreed,draft,month,next),false);
+  assert.equal(appliesToNextReceipt(a,agreed,"older-draft",month,Date.parse(agreed)-1),false);
   const future=correctionRow({...input,accountPolicy:"도매1"});assert.equal(future.target,1440);assert.equal(future.catalogGroup,"도매2");
   const held=remainingReview([link.key],[],[{...future,sharedAccountPrice:true}],[]);
   assert.equal(held.entries[0].kind,"정책 확인");
