@@ -1,0 +1,39 @@
+import assert from "node:assert/strict";
+import {createRequire} from "node:module";
+import path from "node:path";
+import {createServer} from "node:http";
+const requireTools=createRequire(path.resolve(process.env.MONTHLY_PRICE_BROWSER_TOOLS||"/tmp/monthly-price-browser","package.json"));
+const {build}=requireTools("esbuild"),{chromium}=requireTools("playwright");
+const script=await build({stdin:{contents:`import {createRoot} from "react-dom/client";
+import {ReceiptRemainingPanel} from "./src/components/china-order-manager/ReceiptRemainingPanel";
+createRoot(document.getElementById("root")).render(<ReceiptRemainingPanel draftId="draft" month="2026-11" refreshing={false} refreshAudit={async()=>{await fetch("/fixture/refresh");return true}}/>);`,resolveDir:process.cwd(),loader:"tsx"},bundle:true,write:false,jsx:"automatic",alias:{"@":path.resolve("src")}});
+let refreshed=false,writes=0,browser;
+const server=createServer((req,res)=>{
+  const url=new URL(req.url,"http://localhost");
+  if(req.method!=="GET") writes++;
+  if(url.pathname==="/app.js"){res.setHeader("content-type","text/javascript");return res.end(script.outputFiles[0].text);}
+  if(url.pathname==="/"){res.setHeader("content-type","text/html;charset=utf-8");return res.end('<div id="root"></div><script src="/app.js"></script>');}
+  res.setHeader("content-type","application/json");
+  if(url.pathname==="/fixture/refresh"){refreshed=true;return res.end("{}");}
+  if(url.pathname.endsWith("/execute"))return res.end('{"job":null}');
+  if(!refreshed){res.statusCode=428;return res.end('{"refresh":true}');}
+  const full=url.searchParams.get("range")==="cycle";
+  return res.end(JSON.stringify({active:false,ids:[],draftId:"draft",month:"2026-11",auditId:(full?"c":"a").repeat(64),
+    goods:full?323:262,links:1610,accounts:[{market:"TEMU",account:"owner",links:1,ready:0,matched:0}],missing:[],siblingLinks:1,
+    checkedAt:"2026-12-06T00:00:00Z",totals:{"정책 확인":1},total:1,rows:[{id:"3375795",key:"120601",code:"604644117948779",
+    market:"TEMU",account:"owner",name:"사이드미러 스퀴즈",kind:"정책 확인",parent:"확인 필요",options:"해당 없음",price:"확인 필요",target:null,base:null,reason:"계정별 정책 확인"}]}));
+});
+await new Promise(r=>server.listen(0,"127.0.0.1",r));
+try {
+  browser=await chromium.launch({headless:true,...(process.env.RECEIPT_QA_CHROME?{executablePath:process.env.RECEIPT_QA_CHROME}:{})});
+  const page=await browser.newPage();const errors=[];page.on("pageerror",e=>errors.push(e.message));
+  await page.goto("http://127.0.0.1:"+server.address().port);
+  await page.getByRole("button",{name:"잔여 상품 전 마켓 계정 대조 (송신 없음)"}).click();
+  await page.getByText("사이드미러 스퀴즈 · 120601", {exact:false}).waitFor();
+  assert.equal(await page.getByRole("button",{name:"확정된 잔여 계정만 실제 송신"}).isDisabled(),true);
+  await page.getByRole("button",{name:"정책 확인 1"}).click();
+  await page.getByRole("button",{name:"차시 전체 계정 보기"}).click();
+  await page.getByText("323개 상품 ·",{exact:false}).waitFor();
+  await page.reload();await page.getByText("323개 상품 ·",{exact:false}).waitFor();
+  assert.equal(writes,0);assert.deepEqual(errors,[]);console.log("잔여·전체 조회, 구 대조 갱신, 정책 미확정 송신 차단, 새로고침 복구 확인");
+} finally {await browser?.close();server.close();}

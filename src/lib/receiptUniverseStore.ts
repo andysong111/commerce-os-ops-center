@@ -14,6 +14,7 @@ import {
 import { shoplingAccountFingerprint } from "./shopling/shoplingBcodeIndex";
 import {
   readReceiptMarkets,
+  receiptLinkMarkets,
   type ReceiptMarket,
 } from "./receiptUniverseMarkets";
 import {
@@ -134,7 +135,8 @@ async function auditContext(
   const correlationId =
     "receipt-audit:" +
     manualHash([
-      "catalog-v5",
+      "catalog-v6",
+      [...receiptLinkMarkets].sort(),
       shoplingAccountFingerprint(config),
       scope,
       month,
@@ -497,6 +499,7 @@ export async function readReceiptUniverse(
         hits.some((h) => !newRows.has(receiptCatalogIdentity(h))) ||
         directHits.some((h) => !oldRows.has(receiptCatalogIdentity(h)));
       const clearance = {
+        marketCatalog: [...receiptLinkMarkets].sort(),
         scope: ctx.scope,
         sourceHash: source.sourceHash,
         blockers,

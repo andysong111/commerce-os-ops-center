@@ -5,6 +5,7 @@ import type { readReceiptUniverse } from "@/lib/receiptUniverseStore";
 import { PRODUCT_GROUP_MARKET_REGISTRY } from "@/lib/productGroupMarketRegistry";
 import { INTERNAL_PRICE_GROUP_MALLS } from "@/lib/internalChinaPriceGroupPolicy";
 import { ReceiptCorrectionPanel } from "./ReceiptCorrectionPanel";
+import { ReceiptRemainingPanel } from "./ReceiptRemainingPanel";
 
 const marketNames=new Map(Object.values(INTERNAL_PRICE_GROUP_MALLS).flat().map(m=>[m.mallKey,m.mallName]));
 for(const m of PRODUCT_GROUP_MARKET_REGISTRY)marketNames.set(m.mallKey,m.marketName);
@@ -79,7 +80,7 @@ export function ReceiptUniversePanel({
             localStorage.removeItem(sessionKey);
           if (result.clearanceId)
             onChecked({ scope: result.scope, id: result.clearanceId });
-          return;
+          return true;
         }
       }
     } catch (e) {
@@ -243,6 +244,8 @@ export function ReceiptUniversePanel({
           </details>
         </>
       )}
+      <ReceiptRemainingPanel key={"remaining:"+sessionKey} draftId={draftId} month={month} refreshing={working}
+        refreshAudit={inspect} completed={progress?.report?.checkedAt}/>
       <ReceiptCorrectionPanel key={sessionKey} draftId={draftId} month={month}/>
     </section>
   );

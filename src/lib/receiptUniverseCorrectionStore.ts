@@ -2,7 +2,8 @@ import { monthlyDb, loadMonthlyPriceStatus } from "./monthlyPriceStore";
 import { loadMonthlyPriceSources } from "./monthlyPriceSource";
 import { readReceiptJournal } from "./receiptOnSaleStore";
 import { receiptOnSaleTargets } from "./receiptOnSaleCore";
-import { receiptScope } from "./receiptManualFlow";
+import { manualPricePlan, receiptScope } from "./receiptManualFlow";
+import { receiptLinkMarkets } from "./receiptUniverseMarkets";
 import { monthlyMonth, purchaseRunDraftId } from "./monthlyPriceCore";
 import { loadProductPlanningSnapshot } from "./productDecisionLiveRefresh";
 import { readFixedSellingCosts } from "./fixedSellingCostStore";
@@ -23,6 +24,7 @@ import {
 type AuditPart = {
   hits?: CatalogHit[];
   direct?: {
+    keys?: string[];
     hits: CatalogHit[];
     links: StorefrontLink[];
     optionKeys: string[];
@@ -56,7 +58,7 @@ export async function readReceiptCorrectionScope(
     scope = receiptScope(draftId, targets);
   const last = await db
     .from("commerce_operation_runs")
-    .select("correlation_id,finished_at")
+    .select("correlation_id,finished_at,marketCatalog:input_snapshot->marketCatalog")
     .eq("operation_type", "RECEIPT_UNIVERSE_CLEARANCE")
     .eq("status", "SUCCEEDED")
     .eq("input_snapshot->>scope", scope)
@@ -65,7 +67,7 @@ export async function readReceiptCorrectionScope(
     .maybeSingle();
   if (last.error) throw Error("완료된 대조 기록을 읽을 수 없습니다.");
   if (!last.data) throw Error("이 차시의 실입고 전체 대조를 먼저 완료하세요.");
-  const audit = last.data as { correlation_id: string; finished_at: string };
+  const audit = last.data as { correlation_id: string; finished_at: string; marketCatalog: unknown };
   if (
     !/^receipt-audit:[a-f0-9]{64}$/.test(audit.correlation_id) ||
     !Number.isFinite(Date.parse(audit.finished_at))
@@ -96,6 +98,7 @@ export async function readReceiptCorrectionScope(
     });
   }
   const catalog = new Map<string, CatalogHit[]>(),
+    queriedKeys = new Set<string>(),
     direct = new Map<string, CatalogHit[]>(),
     multi = new Set<string>();
   const observations = new Map<string, StorefrontObservation>(),
@@ -115,6 +118,7 @@ export async function readReceiptCorrectionScope(
       const p = row.input_snapshot as AuditPart;
       for (const h of p.hits ?? []) append(catalog, h);
       if (p.direct) {
+        for (const key of p.direct.keys ?? []) queriedKeys.add(key);
         links.push(...p.direct.links);
         for (const key of p.direct.optionKeys) multi.add(key);
         for (const h of p.direct.hits) append(direct, h);
@@ -166,7 +170,11 @@ export async function readReceiptCorrectionScope(
     ),
   );
   const unlinkedCodes = targets.filter((t) => !provenCodes.has(t.barcode)).map((t) => t.barcode);
-  return { rows, checkedAt: audit.finished_at, unlinkedCodes };
+  const allMarkets = Array.isArray(audit.marketCatalog) &&
+    receiptLinkMarkets.every(mall => (audit.marketCatalog as unknown[]).includes(mall));
+  const auditedKeys = [...new Set([...queriedKeys, ...direct.keys(), ...catalog.keys()])].sort();
+  return { rows, checkedAt: audit.finished_at, unlinkedCodes, auditId: audit.correlation_id.slice("receipt-audit:".length),
+    allMarkets, waiting: manualPricePlan(existing.items).waiting, auditedKeys };
 }
 
 export async function readReceiptCorrections(

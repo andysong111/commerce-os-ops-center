@@ -29,12 +29,12 @@ export async function GET(request: Request) {
     const token = q.get("receiptToken");
     if (token !== null) return Response.json({ recorded: await hasCorrectionReceipt(q.get("draftId"), q.get("month"), token) }, { headers });
     const mode = q.get("mode");
-    const recovery = mode === "held" || mode === "wholesale4" || mode === "silverMinimum" || mode === "supplier" || mode === "supplierReadback" || mode === "split" || mode === "splitFloor" ? mode : undefined;
+    const recovery = mode === "held" || mode === "wholesale4" || mode === "silverMinimum" || mode === "supplier" || mode === "supplierReadback" || mode === "split" || mode === "splitFloor" || mode === "remaining" ? mode : undefined;
     if (mode && !recovery) return Response.json({message:"실행 구분 확인 필요"}, {status:400, headers});
-    if (recovery && q.get("plan") === "1")
+    if (recovery && recovery !== "remaining" && q.get("plan") === "1")
       return Response.json(await sharedRecoveryPlan(q.get("draftId"), q.get("month"), recovery), { headers });
     return Response.json(
-      { job: await correctionStatus(q.get("draftId"), q.get("month"), recovery) },
+      { job: await correctionStatus(q.get("draftId"), q.get("month"), recovery, q.get("auditId") ?? undefined) },
       { headers },
     );
   } catch (error) {
@@ -49,7 +49,7 @@ export async function POST(request: Request) {
   try {
     const b = await request.json();
     if (
-      (b?.mode !== undefined && b.mode !== "held" && b.mode !== "wholesale4" && b.mode !== "silverMinimum" && b.mode !== "supplier" && b.mode !== "supplierReadback" && b.mode !== "split" && b.mode !== "splitFloor") ||
+      (b?.mode !== undefined && b.mode !== "held" && b.mode !== "wholesale4" && b.mode !== "silverMinimum" && b.mode !== "supplier" && b.mode !== "supplierReadback" && b.mode !== "split" && b.mode !== "splitFloor" && b.mode !== "remaining") ||
       !["start", "inspect", "permit", "receipt", "market", "recheck"].includes(
         b?.action,
       ) ||

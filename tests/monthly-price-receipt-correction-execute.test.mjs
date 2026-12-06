@@ -237,6 +237,8 @@ function harness({ initiallyCorrect = false, ambiguous = false, parent = null, p
       let update = null,
         version, source, updateId;
       const q = {
+        order(){ return q; },
+        async range(){ return {data:j?.input_snapshot.remaining ? [{result_snapshot:j.result_snapshot}] : []}; },
         select() {
           return q;
         },
@@ -280,6 +282,10 @@ function harness({ initiallyCorrect = false, ambiguous = false, parent = null, p
     "./receiptSilverMinimum": silver,
     "./receiptDomeRepair": domeRepair,
     "./receiptDomeSplitStore": {},
+    "./receiptUniverseRemainingStore": {
+      remainingAuditId: (_,range)=> (range==="cycle"?"c":"a").repeat(64),
+      remainingPlan: async (_,__,___,range)=>({active:false,ids:[activeRow.link.id],auditId:(range==="cycle"?"c":"a").repeat(64)}),
+    },
     "./monthlyPriceObservation": observation,
     "./monthlyPriceStore": { monthlyDb: async () => db },
     "./monthlyPriceCore": {
@@ -287,7 +293,7 @@ function harness({ initiallyCorrect = false, ambiguous = false, parent = null, p
       purchaseRunDraftId: (x) => x,
     },
     "./receiptCorrectionPreviewStore": {
-      correctionBasis: async () => ({ revision: "r", eligible: [activeRow] }),
+      correctionBasis: async () => ({ revision: "r", eligible: [activeRow], scope:{auditId:"audit"} }),
     },
     "./receiptCorrectionPreview": { inspectStoredProduct: () => stored },
     "./receiptUniverseMarkets": { readReceiptMarkets: async () => [activeRow.link, ...peers] },
@@ -565,4 +571,12 @@ test("A4 local save grants at most one claim per held goods key and reconciles l
   assert.equal((await instance(change.after).localSupplierEdit(req)).state,"confirmed");
   await assert.rejects(()=>instance("unrelated").localSupplierEdit(req));
   assert.deepEqual(Array.from(parent.result_snapshot.localSupplierSaves),[link.key]);
+});
+
+test("remaining account sends require the current audit scope and exact set before storing a job",async()=>{
+  const h=harness();
+  await assert.rejects(()=>h.call("start",{mode:"remaining",auditId:"d".repeat(64)}),/대조 이후/);
+  await assert.rejects(()=>h.call("start",{mode:"remaining",auditId:"a".repeat(64),ids:["999999"]}),/범위 밖/);
+  const job=await h.call("start",{mode:"remaining",auditId:"a".repeat(64)});
+  assert.equal(job.total,1);assert.equal(job.phase,"inspect");
 });

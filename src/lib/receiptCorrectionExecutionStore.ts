@@ -6,6 +6,7 @@ import { retiringDomeAccount, wholesaleFourTarget, type RecoveryMode, domePriceC
 import { monthlyDb } from "./monthlyPriceStore";
 import { monthlyMonth, purchaseRunDraftId } from "./monthlyPriceCore";
 import { correctionBasis } from "./receiptCorrectionPreviewStore";
+import { remainingAuditId, remainingPlan } from "./receiptUniverseRemainingStore";
 import { inspectStoredProduct } from "./receiptCorrectionPreview";
 import type { CorrectionRow } from "./receiptUniverseCorrections";
 import { readReceiptMarkets } from "./receiptUniverseMarkets";
@@ -43,6 +44,7 @@ type Scope = {
   parentId?: string;
   silverMinimum?: true;
   floorTape?: true;
+  remaining?: true;
   supplierReadback?: true;
   splitAnchors?: SplitAnchor[];
   supplierChanges?: Record<string, SupplierChange>;
@@ -95,7 +97,11 @@ function view(j: Job) {
   };
 }
 export type CorrectionView = ReturnType<typeof view>;
-function recoverySuffix(mode?: RecoveryMode) {
+function recoverySuffix(mode?: RecoveryMode, auditId?: string) {
+  if (mode === "remaining") {
+    if (!auditId || !/^[a-f0-9]{64}$/.test(auditId)) throw Error("전 마켓 대조 실행번호를 확인하세요.");
+    return ":remaining:" + auditId;
+  }
   if (mode === "supplierReadback") return ":supplier-readback-v1";
   if (mode === "splitFloor") return ":split-1m-floor-v1";
   if (mode === "split") return ":split-options-v1";
@@ -103,21 +109,21 @@ function recoverySuffix(mode?: RecoveryMode) {
   if (mode === "silverMinimum") return ":silver-minimum-v1";
   return mode === "wholesale4" ? ":wholesale4-price-v1" : mode === "held" ? ":held-price-v1" : "";
 }
-async function lookup(db: Db, draftId: string, month: string, recovery?: RecoveryMode) {
+async function lookup(db: Db, draftId: string, month: string, recovery?: RecoveryMode, auditId?:string) {
   const q = await db
     .from("commerce_operation_runs")
     .select(fields)
     .eq("operation_type", operation)
-    .eq("source_event_id", sourceId(draftId, month) + recoverySuffix(recovery))
+    .eq("source_event_id", sourceId(draftId, month) + recoverySuffix(recovery,auditId))
     .maybeSingle();
   if (q.error) throw Error("원장 수정 실행 기록 조회 실패");
   return q.data as Job | null;
 }
-export async function correctionStatus(id: unknown, cycle: unknown, recovery?: RecoveryMode) {
+export async function correctionStatus(id: unknown, cycle: unknown, recovery?: RecoveryMode, auditId?:string) {
   const job = await lookup(
     await monthlyDb(),
     purchaseRunDraftId(id),
-    monthlyMonth(cycle), recovery,
+      monthlyMonth(cycle), recovery, auditId,
   );
   return job ? view(job) : null;
 }
@@ -170,6 +176,16 @@ export async function hasCorrectionReceipt(id: unknown, cycle: unknown, token: s
     if (!job) continue;
     const progress = job.result_snapshot;
     if ([progress, ...progress.outcomes].some(item => item.receipts.some(receipt => receipt.token === token))) return true;
+  }
+  const source = sourceId(purchaseRunDraftId(id),monthlyMonth(cycle));
+  for (let offset=0; ; offset+=25) {
+    const batch = await db.from("commerce_operation_runs").select("result_snapshot")
+      .eq("operation_type",operation).eq("correlation_id",source).eq("input_snapshot->>remaining","true")
+      .order("id").range(offset,offset+24);
+    if (batch.error || !Array.isArray(batch.data)) throw Error("잔여 계정 송신 영수증 조회 실패");
+    if (batch.data.some(({result_snapshot:p}:{result_snapshot:Progress}) =>
+      [p,...p.outcomes].some(o=>o.receipts.some(r=>r.token===token)))) return true;
+    if (batch.data.length<25) break;
   }
   return false;
 }
@@ -342,6 +358,7 @@ export async function sharedRecoveryPlan(id: unknown, cycle: unknown, recovery: 
   return { draftId, month, revision: basis.revision, ids, held };
 }
 type RequestBody = {
+  auditId?: string;
   mode?: RecoveryMode;
   draftId: string;
   month: string;
@@ -409,6 +426,9 @@ async function liveDecision(
     throw new CorrectionHold(message(error));
   }
   if (isolated) return result;
+  if (s.remaining && links.some(l => l.id !== row.link.id) &&
+      result.edits.some(e => e.kind === "parent" || e.kind === "option"))
+    throw new CorrectionHold("다른 계정과 공유하는 상품·옵션 원장 변경 범위 확인 필요");
   if (s.supplierChanges) {
     const change = s.supplierChanges[row.link.id];
     if (!change || !await sharedPolicyScope(row,links,readReceiptStorefront)) throw new CorrectionHold("도매꾹 송신 계정과 그룹 확인 필요");
@@ -481,7 +501,7 @@ export async function correctionAction(body: RequestBody) {
     source = sourceId(id, month);
   const recovery = body.mode;
   await requireCorrectionTurn(source, body.ticket);
-  let j = await lookup(db, id, month, recovery);
+  let j = await lookup(db, id, month, recovery,body.auditId);
   if (body.action === "start") {
     if (j) return view(j);
     const b = await correctionBasis(id, month),
@@ -496,10 +516,15 @@ export async function correctionAction(body: RequestBody) {
       rows = b.eligible.filter((r) => selected.has(r.link.id));
     if (rows.length !== ids.length)
       throw Error("미리보기 범위 밖의 상품이 포함됐습니다.");
-    const parent = recovery ? await lookup(db, id, month, recovery === "supplierReadback" ? "supplier" : undefined) : null;
+    const parent = recovery && recovery!=="remaining" ? await lookup(db, id, month, recovery === "supplierReadback" ? "supplier" : undefined) : null;
     let splitAnchors: SplitAnchor[] | undefined;
     let supplierChanges: Record<string, SupplierChange> | undefined;
-    if(recovery==="split" || recovery==="splitFloor") {
+    if (recovery==="remaining") {
+      const range = body.auditId === remainingAuditId(b.scope.auditId,"cycle") ? "cycle" : "waiting";
+      const plan = await remainingPlan(id,month,b,range);
+      if (plan.active || plan.auditId!==body.auditId || ids.length!==plan.ids.length || plan.ids.some(i=>!selected.has(i)))
+        throw Error("대조 이후 송신 이력 또는 대상이 변경됐습니다. 잔여 상품을 다시 대조하세요.");
+    } else if(recovery==="split" || recovery==="splitFloor") {
       splitAnchors=await splitAnchorsFor(id,month,recovery);
       if(!splitAnchors.length || splitAnchors.length!==rows.length) throw Error("전용 코드 전체 연결 확인 필요");
       for(const [i,original] of rows.entries()){
@@ -526,13 +551,13 @@ export async function correctionAction(body: RequestBody) {
       if (rows.some(r => !allowed.some(old => correctionPolicyKey(old) === correctionPolicyKey(r))))
         throw Error("원래 작업에서 송신 전 보류한 정책가만 처리할 수 있습니다.");
     }
-    const scope: Scope = { draftId: id, month, revision: b.revision, rows, ...(recovery==="splitFloor"?{floorTape:true}:{}), ...(splitAnchors ? {splitAnchors} : {}), ...(recovery==="supplierReadback"?{supplierReadback:true}:{}), ...(supplierChanges ? {supplierChanges} : {}), ...(parent ? { parentId: parent.id } : {}), ...(recovery === "silverMinimum" ? {silverMinimum:true} : {}) };
+    const scope: Scope = { draftId: id, month, revision: b.revision, rows, ...(recovery==="remaining"?{remaining:true as const}:{}), ...(recovery==="splitFloor"?{floorTape:true}:{}), ...(splitAnchors ? {splitAnchors} : {}), ...(recovery==="supplierReadback"?{supplierReadback:true}:{}), ...(supplierChanges ? {supplierChanges} : {}), ...(parent ? { parentId: parent.id } : {}), ...(recovery === "silverMinimum" ? {silverMinimum:true} : {}) };
     const ins = await db.from("commerce_operation_runs").upsert(
       {
         operation_type: operation,
         status: "RUNNING",
         source: "ops-center",
-        source_event_id: source + recoverySuffix(recovery),
+        source_event_id: source + recoverySuffix(recovery,body.auditId),
         correlation_id: source,
         input_snapshot: scope,
         result_snapshot: initialProgress(),
@@ -540,7 +565,7 @@ export async function correctionAction(body: RequestBody) {
       { onConflict: "source_event_id", ignoreDuplicates: true },
     );
     if (ins.error) throw Error("원장 수정 시작 기록 실패");
-    j = await lookup(db, id, month, recovery);
+    j = await lookup(db, id, month, recovery,body.auditId);
     if (!j) throw Error("시작 기록을 다시 확인하세요.");
     return view(j);
   }

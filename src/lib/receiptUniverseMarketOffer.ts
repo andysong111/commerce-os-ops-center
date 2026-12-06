@@ -21,6 +21,7 @@ const routes: Record<string, string> = {
   SMALL_00179: "https://www.tobizon.co.kr/mall/goods/goods_view.php?goodscd=",
   SMALL_00188: "https://sellius.kr/shop/item.php?it_id=",
   SMALL_00190: "https://www.domesin.com/shop.html?p=view.html&iid=",
+  SMALL_00191: "https://www.temu.com/goods.html?goods_id=",
 };
 export function marketProductUrl(l: StorefrontLink): string {
   if (!/^[A-Za-z0-9_-]{1,50}$/.test(l.code)) return "";
@@ -103,7 +104,7 @@ export function publicOfferObservation(
   if (!url) return fail("판매자 자료 필요");
   const source = new URL(address);
   if (new URL(url).origin !== source.origin) return fail("판매처 주소 미확인");
-  const offers: { base: number; onSale?: boolean }[] = [];
+  const offers: { base: number; onSale?: boolean; pack?:number }[] = [];
   let sellerUnknown = false;
   for (const match of html.matchAll(
     /<script\b[^>]*\btype\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script\s*>/gi,
@@ -148,8 +149,14 @@ export function publicOfferObservation(
         /^https?:\/\/schema\.org\//,
         "",
       );
+      // Minimum order and inventory quantities are different from pieces in one sale unit.
+      const properties = [product.additionalProperty ?? []].flat().map(obj);
+      const unitFields = properties.filter(p =>
+        p["@type"]==="PropertyValue" && ["판매단위수량","판매구성수량"].includes(String(p.name).replace(/\s/g,"")));
+      const pack = unitFields.length===1 ? price(unitFields[0].value) : undefined;
       offers.push({
         base,
+        ...(pack ? {pack} : {}),
         onSale:
           availability === "InStock"
             ? true

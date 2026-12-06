@@ -28,6 +28,8 @@ on:
       - 'src/components/china-order-manager/ReceiptUniversePanel.tsx'
       - 'src/app/api/china-order-manager/receipt-universe/**'
       - 'tests/monthly-price-receipt-universe.test.mjs'
+      - 'tests/monthly-price-remaining-accounts.test.mjs'
+      - 'src/components/china-order-manager/ReceiptRemainingPanel.tsx'
       - 'src/lib/receiptRegistrationPrice.ts'
       - 'src/app/api/seo-listing-lifecycle/market-recovery/**'
       - 'scripts/receipt-manual-browser-check.mjs'
@@ -124,6 +126,7 @@ jobs:
         run: |
           node scripts/shopling-card-queue-browser-check.mjs
           node --experimental-strip-types scripts/receipt-manual-browser-check.mjs
+          node scripts/receipt-remaining-browser-check.mjs
           node --experimental-strip-types scripts/monthly-price-serial-browser-check.mjs
           node scripts/monthly-price-browser-check.mjs
           node scripts/receipt-on-sale-browser-check.mjs

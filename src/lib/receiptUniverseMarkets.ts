@@ -1,5 +1,6 @@
 import { INTERNAL_PRICE_GROUP_MALLS } from "./internalChinaPriceGroupPolicy";
 import { PRODUCT_GROUP_MARKET_REGISTRY } from "./productGroupMarketRegistry";
+import { shoplingCatalogMarkets } from "./receiptUniverseMallCatalog";
 import { postShoplingXml } from "./shopling/shoplingTlsTransport";
 import { parseSimpleXml } from "./shopling/simpleXml";
 import type { ShoplingReadConfig } from "./shopling/shoplingReadClient";
@@ -11,8 +12,9 @@ export type ReceiptMarket = {
   account: string;
   code: string;
 };
-const markets = Array.from(
+export const receiptLinkMarkets = Array.from(
   new Set([
+    ...Object.keys(shoplingCatalogMarkets),
     ...PRODUCT_GROUP_MARKET_REGISTRY.map((m) => m.mallKey),
     ...Object.values(INTERNAL_PRICE_GROUP_MALLS)
       .flat()
@@ -33,7 +35,7 @@ export async function readReceiptMarkets(
   keys: string[],
 ) {
   const targets = keys.flatMap((key) =>
-    markets.map((m) => field("goods_key", key) + field("mall_key", m)),
+    receiptLinkMarkets.map((m) => field("goods_key", key) + field("mall_key", m)),
   );
   const body =
     '<?xml version="1.0" encoding="UTF-8"?><reqst><apiGetMallGoodsCd>' +
@@ -75,7 +77,7 @@ export async function readReceiptMarkets(
   for (const r of rows) {
     if (
       !keys.includes(r.goods_key) ||
-      !markets.includes(r.mall_key) ||
+      !receiptLinkMarkets.includes(r.mall_key) ||
       r.code !== "000"
     )
       throw Error("조회한 상품·마켓과 응답이 다릅니다.");

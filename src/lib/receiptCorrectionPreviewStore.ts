@@ -28,7 +28,7 @@ export async function correctionBasis(id: unknown, month: unknown) {
       ),
     })),
   ]);
-  return { eligible, pending, revision, checkedAt: scope.checkedAt };
+  return { eligible, pending, revision, checkedAt: scope.checkedAt, scope };
 }
 export async function readCorrectionPreview(
   id: unknown,

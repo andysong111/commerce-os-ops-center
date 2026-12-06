@@ -4,6 +4,7 @@ import {
   normalizeInternalPriceGroup,
 } from "./internalChinaPriceGroupPolicy.ts";
 import { PRODUCT_GROUP_MARKET_REGISTRY } from "./productGroupMarketRegistry.ts";
+import { shoplingCatalogMarkets } from "./receiptUniverseMallCatalog.ts";
 import type { CatalogHit } from "./receiptUniverseCore";
 import type {
   StorefrontLink,
@@ -118,7 +119,7 @@ export function correctionRow(input: {
       account?.marketName ??
       PRODUCT_GROUP_MARKET_REGISTRY.find((a) => a.mallKey === link.mall)
         ?.marketName ??
-      link.mall,
+      shoplingCatalogMarkets[link.mall] ?? link.mall,
     name:
       codes.map((b) => skus.get(b)?.name).find(Boolean) ||
       candidate?.productName ||
@@ -334,7 +335,10 @@ export function correctionRow(input: {
       link.mall === "SMALL_00069" &&
       match?.pack !== undefined &&
       r.details.every((d) => d.units === null || d.units === match.pack);
-    if (r.target !== null && r.base !== null && trusted)
+    const sameUnitOffer = match?.pack !== undefined && r.details.length > 0 &&
+      r.details.every(d => d.units === match.pack && d.offer !== null);
+    if (r.target !== null && r.base === r.target && sameUnitOffer) r.price = "일치";
+    else if (r.target !== null && r.base !== null && trusted)
       r.price =
         r.base < r.target
           ? "인상 필요"
@@ -360,6 +364,11 @@ export function correctionRow(input: {
     } else if (match && r.target !== null && r.base !== r.target)
       reasons.add("할인·판매단위 확인");
     else if (r.target === null) reasons.add("상품 구성·옵션별 가격 근거 확인");
+  }
+  if (!multi && quotedOptions?.length) {
+    const only = r.details.length === 1 ? r.details[0] : undefined;
+    if (quotedOptions.length !== 1 || !only || only.surcharge !== 0 || only.available !== true)
+      r.options = "확인 필요";
   }
   if (
     !reasons.size &&
