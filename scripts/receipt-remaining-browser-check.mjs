@@ -20,8 +20,8 @@ const server=createServer((req,res)=>{
   const full=url.searchParams.get("range")==="cycle";
   return res.end(JSON.stringify({active:false,ids:[],draftId:"draft",month:"2026-11",auditId:(full?"c":"a").repeat(64),
     goods:full?323:262,links:1610,accounts:[{market:"TEMU",account:"owner",links:1,ready:0,matched:0}],missing:[],siblingLinks:1,
-    checkedAt:"2026-12-06T00:00:00Z",totals:{"정책 확인":1},total:1,rows:[{id:"3375795",key:"120601",code:"604644117948779",
-    market:"TEMU",account:"owner",name:"사이드미러 스퀴즈",kind:"정책 확인",parent:"확인 필요",options:"해당 없음",price:"확인 필요",target:null,base:null,reason:"계정별 정책 확인"}]}));
+    checkedAt:"2026-12-06T00:00:00Z",totals:{"제외":1},total:1,rows:[{id:"3375795",key:"120601",code:"604644117948779",
+    market:"TEMU",account:"owner",name:"사이드미러 스퀴즈",kind:"제외",parent:"제외",options:"제외",price:"제외",target:null,base:null,reason:"운영 제외 마켓 · TEMU"}]}));
 });
 await new Promise(r=>server.listen(0,"127.0.0.1",r));
 try {
@@ -31,7 +31,8 @@ try {
   await page.getByRole("button",{name:"잔여 상품 전 마켓 계정 대조 (송신 없음)"}).click();
   await page.getByText("사이드미러 스퀴즈 · 120601", {exact:false}).waitFor();
   assert.equal(await page.getByRole("button",{name:"확정된 잔여 계정만 실제 송신"}).isDisabled(),true);
-  await page.getByRole("button",{name:"정책 확인 1"}).click();
+  await page.getByRole("button",{name:"제외 1",exact:true}).click();
+  await page.getByText("운영 제외 마켓 · TEMU",{exact:false}).waitFor();
   await page.getByRole("button",{name:"차시 전체 계정 보기"}).click();
   await page.getByText("323개 상품 ·",{exact:false}).waitFor();
   await page.reload();await page.getByText("323개 상품 ·",{exact:false}).waitFor();

@@ -30,6 +30,7 @@ import { normalizeInternalPriceGroup } from "./internalChinaPriceGroupPolicy";
 import { readReceiptStorefront, matchStorefront, type StorefrontObservation } from "./receiptMarketObservation";
 import { storefrontWork, summarizeMarkets, type MarketAuditRow } from "./receiptUniverseCoverage";
 import { readMarketSlice } from "./receiptUniverseMarketReads";
+import { receiptLinkScope } from "./receiptMarketUsage";
 
 const operationType = "RECEIPT_REGISTERED_CATALOG_AUDIT";
 type Segment = {
@@ -67,6 +68,7 @@ type Clearance = {
   keys: string[];
   owners: Record<string, string[]>;
   retired: string[];
+  unusedMarketKeys?: string[];
   linkHash: string;
   links: ReceiptMarket[];
   checkedAt: string;
@@ -308,7 +310,7 @@ export async function readReceiptUniverse(
       const hits = Array.from(saved.values()).flatMap((s) => s.hits);
       const direct = Array.from(directs.values());
       const directHits = direct.flatMap((d) => d.hits);
-      const links = direct.flatMap((d) => d.links);
+      const {active:links, unusedOnly} = receiptLinkScope(direct.flatMap((d) => d.links));
       const candidates = source.candidates.filter((c) =>
         /^\d+$/.test(c.goodsKey),
       );
@@ -323,14 +325,14 @@ export async function readReceiptUniverse(
         directHits.filter((h) => h.retirement).map((h) => h.goodsKey),
       );
       const activeHits = directHits.filter(
-        (h) => h.parent !== "E" && !retiredSet.has(h.goodsKey),
+        (h) => h.parent !== "E" && !retiredSet.has(h.goodsKey) && !unusedOnly.has(h.goodsKey),
       );
       const issues = reconcileReceiptUniverse(ctx.codes, hits, planned).filter(
-        (i) => !retiredSet.has(i.goodsKey),
+        (i) => !retiredSet.has(i.goodsKey) && !unusedOnly.has(i.goodsKey),
       );
       const stateIssues: ReceiptIssue[] = [];
       for (const hit of directHits.filter(
-        (h) => h.proof === "option" && h.parent !== "E",
+        (h) => h.proof === "option" && h.parent !== "E" && !unusedOnly.has(h.goodsKey),
       )) {
         if (hit.parent !== "B")
           stateIssues.push({ ...hit, reason: "샵플링 상품 판매중 전환 필요" });
@@ -383,10 +385,10 @@ export async function readReceiptUniverse(
         }
       }
       for (const h of directHits)
-        if (h.parent !== "E" && !linked.has(h.goodsKey))
+        if (h.parent !== "E" && !linked.has(h.goodsKey) && !unusedOnly.has(h.goodsKey))
           issues.push({ ...h, reason: "마켓 연동 없음" });
       for (const c of candidates)
-        if (c.reason && !retiredSet.has(c.goodsKey))
+        if (c.reason && !retiredSet.has(c.goodsKey) && !unusedOnly.has(c.goodsKey))
           for (const o of c.options)
             issues.push({
               goodsKey: c.goodsKey,
@@ -402,6 +404,7 @@ export async function readReceiptUniverse(
           if (
             row.parent !== "E" &&
             !retiredSet.has(row.goodsKey) &&
+              !unusedOnly.has(row.goodsKey) &&
             !inWorksheet.has(row.goodsKey)
           )
             issues.push({
@@ -500,6 +503,7 @@ export async function readReceiptUniverse(
         directHits.some((h) => !oldRows.has(receiptCatalogIdentity(h)));
       const clearance = {
         marketCatalog: [...receiptLinkMarkets].sort(),
+        unusedMarketKeys: [...unusedOnly].sort(),
         scope: ctx.scope,
         sourceHash: source.sourceHash,
         blockers,

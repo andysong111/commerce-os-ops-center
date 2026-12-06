@@ -8,9 +8,10 @@ import {
 import type { CorrectionRow } from "./receiptUniverseCorrections";
 import type { StorefrontLink } from "./receiptMarketObservation";
 import { equalMotifPolicy, motifName } from "./receiptMotifPolicy.ts";
+import { receiptMarketInUse } from "./receiptMarketUsage.ts";
 
 export function previewTargets(rows: CorrectionRow[]) {
-  const differences = rows.filter(
+  const differences = rows.filter(r=>receiptMarketInUse(r.link.mall)).filter(
     (r) => r.price === "인상 필요" || r.price === "인하 필요" ||
       (r.price === "일치" && (r.parent === "전환 필요" || r.options === "수정 필요")),
   );

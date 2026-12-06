@@ -12,6 +12,7 @@ import { applyShoplingProductStatus } from "./shopling/shoplingProductStatus";
 import { requireProductMasterInventoryIdentity } from "./productMasterInventoryIdentity";
 
 import { assertStageLinks, confirmedReceiptRows, planMarketRows, serialCursor, validateBatchReceipt, type MarketLink, type SerialEvent, type SerialReceipt } from "./receiptSerialFlow";
+import { receiptLinkScope, receiptMarketInUse, unusedReceiptMarketReason } from "./receiptMarketUsage";
 
 const operation = "RECEIPT_MANUAL_TRANSMISSION";
 async function writeEvent(draftId: string, event: ManualEvent & SerialEvent) {
@@ -136,7 +137,7 @@ export async function manualStockStep(draftId: string, scope: string, barcode: s
     const {readReceiptClearance}=await import("./receiptUniverseStore");
     const proof=await readReceiptClearance(run.universeId??"",scope);
     const expected=(proof.owners[barcode]??[]).filter(k=>proof.keys.includes(k));
-    const unexplained=active.some(s=>!proof.retired.includes(s.goodsKey) && !(proof.owners[barcode]??[]).includes(s.goodsKey));
+    const unexplained=active.some(s=>!proof.retired.includes(s.goodsKey) && !proof.unusedMarketKeys?.includes(s.goodsKey) && !(proof.owners[barcode]??[]).includes(s.goodsKey));
     active=active.filter(s=>proof.keys.includes(s.goodsKey));
     if(unexplained || !active.length || manualHash(active.map(s=>s.goodsKey).sort())!==manualHash(expected))
       throw Error("이 B코드에 연결된 전체 상품번호가 실입고 대조 결과와 달라 저장을 보류했습니다.");
@@ -197,8 +198,19 @@ export async function serialReceiptStep(draftId:string,month:string,input:{actio
   const log=(e:SerialEvent)=>writeEvent(draftId,{scope:p.scope,...e});
   if(input.action==="serialPlan"){
     if(!p.serial){
-      const groups=p.next==="parent" || p.next==="options"?[{keys:p.next==="parent"?p.applicableStock:p.applicableOptions,malls:[]}]:p.prices.groups;
-      const receivedRows=input.rows??[];
+      const scopeGroups=p.next==="parent" || p.next==="options"?[{keys:p.next==="parent"?p.applicableStock:p.applicableOptions,malls:[]}]:p.prices.groups;
+      const {active:receivedRows,unusedOnly}=receiptLinkScope(input.rows??[]);
+      if(unusedOnly.size) {
+        const {readReceiptMarkets}=await import("./receiptUniverseMarkets");
+        const {shoplingReadConfigFromEnv}=await import("./shopling/shoplingReadClient");
+        const config=shoplingReadConfigFromEnv(process.env);
+        for(const key of unusedOnly) {
+          if(!scopeGroups.some(g=>g.keys.includes(key)) || !receiptLinkScope(await readReceiptMarkets(config,[key])).unusedOnly.has(key))
+            throw Error("운영 제외 상품의 다른 마켓 연동을 다시 확인하세요.");
+        }
+      }
+      const groups=scopeGroups.filter(g=>!g.malls.length || g.malls.some(receiptMarketInUse))
+        .map(g=>({keys:g.keys.filter(k=>g.malls.length || !unusedOnly.has(k)),malls:g.malls.filter(receiptMarketInUse)}));
       let plannedRows=receivedRows;
       if(p.verifiedFlow && p.next==="price"){
         const {items}=await loadMonthlyPriceStatus(month,draftId);
@@ -223,7 +235,7 @@ export async function serialReceiptStep(draftId:string,month:string,input:{actio
         const started=events.find(e=>e.type==="serialStart");
         const {readReceiptClearance,accountScopeHash}=await import("./receiptUniverseStore");
         const proof=await readReceiptClearance(started?.universeId??"",p.scope);
-        if(manualHash(proof.keys)!==manualHash([...p.stock.keys].sort()) || accountScopeHash(plan.rows)!==accountScopeHash(proof.links.filter(l=>p.applicableStock.includes(l.key))))throw Error("전수 대조와 A21의 상품 또는 마켓 연동번호가 달라 송신을 보류했습니다.");
+        if(manualHash(proof.keys)!==manualHash([...p.stock.keys].sort()) || accountScopeHash(plan.rows)!==accountScopeHash(proof.links.filter(l=>receiptMarketInUse(l.mall) && p.applicableStock.includes(l.key))))throw Error("전수 대조와 A21의 상품 또는 마켓 연동번호가 달라 송신을 보류했습니다.");
       }
       if (p.next !== "parent") {
         const { events } = await readContext(draftId);
@@ -247,6 +259,7 @@ export async function serialReceiptStep(draftId:string,month:string,input:{actio
   }
   if(!cursor.batch || cursor.batch.token!==input.token || !/^[0-9a-f-]{36}$/.test(input.owner || ""))throw new Error("현재 묶음과 실행 정보가 다릅니다.");
   if(input.action==="serialPermit"){
+    if(!cursor.owner && cursor.batch.rows.some(r=>!receiptMarketInUse(r.mall))) throw Error(unusedReceiptMarketReason+" · 송신 전 대조 필요");
     if(p.verifiedFlow && !cursor.owner){
       const {readReceiptMarkets}=await import("./receiptUniverseMarkets");
       const {ShoplingReadClient,shoplingReadConfigFromEnv}=await import("./shopling/shoplingReadClient");

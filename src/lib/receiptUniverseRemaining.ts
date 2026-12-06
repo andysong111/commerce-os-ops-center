@@ -3,6 +3,7 @@ import type { StorefrontLink } from "./receiptMarketObservation";
 import { previewTargets } from "./receiptCorrectionPreview.ts";
 import { correctionPolicyKey } from "./receiptCorrectionExecution.ts";
 import { equalMotifPolicy } from "./receiptMotifPolicy.ts";
+import { receiptMarketInUse } from "./receiptMarketUsage.ts";
 import type { RemainingFilter, RemainingScope } from "./receiptUniverseRemainingFilters";
 export { remainingFilters, type RemainingFilter, type RemainingScope } from "./receiptUniverseRemainingFilters.ts";
 
@@ -39,7 +40,7 @@ export function remainingReview(waiting: string[], catalogKeys: string[], rows: 
   const linked = new Set(targetRows.map(r => r.link.key));
   const eligible = new Set(previewTargets(targetRows).eligible.map(r => r.link.id));
   const classify = (r: CorrectionRow): Exclude<RemainingFilter,"전체"|"연동 없음"> => {
-    if (r.price === "제외" || r.parent === "제외" || (r.link.mall === "SMALL_00069" && r.link.account === "sns@276588")) return "제외";
+    if (!receiptMarketInUse(r.link.mall) || r.price === "제외" || r.parent === "제외" || (r.link.mall === "SMALL_00069" && r.link.account === "sns@276588")) return "제외";
     if (!equalMotifPolicy(r) && new Set(r.details.map(d=>d.barcode)).size !== r.details.length) return "옵션 연결 확인";
     if (r.price === "일치" && r.parent === "일치" && ["일치","해당 없음"].includes(r.options) &&
         r.target !== null && r.base === r.target && r.pack && r.details.length &&

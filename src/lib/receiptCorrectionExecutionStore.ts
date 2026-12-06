@@ -8,6 +8,7 @@ import { monthlyMonth, purchaseRunDraftId } from "./monthlyPriceCore";
 import { correctionBasis } from "./receiptCorrectionPreviewStore";
 import { remainingAuditId, remainingPlan } from "./receiptUniverseRemainingStore";
 import { equalMotifPolicy, motifListing } from "./receiptMotifPolicy";
+import { receiptMarketInUse, unusedReceiptMarketReason } from "./receiptMarketUsage";
 import { inspectStoredProduct } from "./receiptCorrectionPreview";
 import type { CorrectionRow } from "./receiptUniverseCorrections";
 import { readReceiptMarkets } from "./receiptUniverseMarkets";
@@ -395,6 +396,7 @@ async function liveDecision(
   row: CorrectionRow,
   observation: unknown,
 ) {
+  if (!receiptMarketInUse(row.link.mall)) throw new CorrectionHold(unusedReceiptMarketReason);
   if (retiringDomeAccount(row.link)) throw new CorrectionHold("도매5 삭제 예정 계정 · 송신 제외");
   const config = shoplingReadConfigFromEnv(process.env),
     key = row.link.key;

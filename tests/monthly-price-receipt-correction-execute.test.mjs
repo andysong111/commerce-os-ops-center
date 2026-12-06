@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as domeRepair from "../src/lib/receiptDomeRepair.ts";
 import * as motifPolicy from "../src/lib/receiptMotifPolicy.ts";
+import * as usage from "../src/lib/receiptMarketUsage.ts";
 import * as silver from "../src/lib/receiptSilverMinimum.ts";
 import * as observation from "../src/lib/monthlyPriceObservation.ts";
 import * as shared from "../src/lib/receiptSharedPolicy.ts";
@@ -284,6 +285,7 @@ function harness({ initiallyCorrect = false, ambiguous = false, parent = null, p
     "./receiptDomeRepair": domeRepair,
     "./receiptDomeSplitStore": {},
     "./receiptMotifPolicy": motifPolicy,
+    "./receiptMarketUsage": usage,
     "./receiptUniverseRemainingStore": {
       remainingAuditId: (_,range)=> (range==="cycle"?"c":"a").repeat(64),
       remainingPlan: async (_,__,___,range)=>({active:false,ids:[activeRow.link.id],auditId:(range==="cycle"?"c":"a").repeat(64)}),

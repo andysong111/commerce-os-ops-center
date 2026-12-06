@@ -6,6 +6,7 @@ import {
 import { PRODUCT_GROUP_MARKET_REGISTRY } from "./productGroupMarketRegistry.ts";
 import { shoplingCatalogMarkets } from "./receiptUniverseMallCatalog.ts";
 import { motifListing, motifName, motifs } from "./receiptMotifPolicy.ts";
+import { receiptMarketInUse, unusedReceiptMarketReason } from "./receiptMarketUsage.ts";
 import type { CatalogHit } from "./receiptUniverseCore";
 import type {
   StorefrontLink,
@@ -138,6 +139,9 @@ export function correctionRow(input: {
     reason: "",
     details: [],
   };
+  if (!receiptMarketInUse(link.mall)) {
+    return {...r,parent:"제외",options:"제외",price:"제외",reason:unusedReceiptMarketReason};
+  }
   if (
     hits.length &&
     (hits.every((h) => h.parent === "E") || hits.every((h) => h.retirement))

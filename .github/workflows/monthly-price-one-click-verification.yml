@@ -21,6 +21,7 @@ on:
       - 'src/lib/receiptCorrectionRunner.ts'
       - 'src/lib/receiptSharedPolicy.ts'
       - 'src/lib/receiptMotifPolicy.ts'
+      - 'src/lib/receiptMarketUsage.ts'
       - 'src/lib/receiptSilverMinimum.ts'
       - 'src/lib/receiptDome*'
       - 'src/lib/receiptOptionPriceWarnings.ts'

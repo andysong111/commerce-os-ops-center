@@ -1,4 +1,5 @@
 import { marketProductUrl } from "./receiptUniverseMarketOffer.ts";
+import { receiptMarketInUse, unusedReceiptMarketReason } from "./receiptMarketUsage.ts";
 import type {
   StorefrontLink,
   StorefrontObservation,
@@ -34,7 +35,7 @@ export function storefrontWork(
     if (o.holdMarket) blocked.set(link.mall, o.reason ?? "접근 제한");
   }
   const deferred = (l: StorefrontLink) =>
-    !marketProductUrl(l)
+    !receiptMarketInUse(l.mall) ? unusedReceiptMarketReason : !marketProductUrl(l)
       ? "해당 마켓 계정의 판매자 자료 필요"
       : blocked.has(l.mall)
         ? "이번 조회 보류 · " + blocked.get(l.mall)
