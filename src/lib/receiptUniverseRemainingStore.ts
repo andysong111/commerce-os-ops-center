@@ -1,4 +1,4 @@
-import { sellerOfferChoice, sellerOfferSignature, sellerEvidenceSummary } from "./receiptSellerOffers";
+import { inSellerAuditWindow, sellerOfferChoice, sellerOfferSignature, sellerEvidenceSummary } from "./receiptSellerOffers";
 import { saveSellerOffers, saveSellerReferences } from "./receiptSellerEvidenceStore";
 import { readSellerOfferCsv, readSellerOptionReferences } from "./receiptSellerOfferCsv";
 import { needsRemainingReview } from "./receiptUniverseRemainingFilters";
@@ -97,7 +97,10 @@ export async function reconcileSellerEvidence(id:string,month:string,csv?:string
   const historyFile=csv?.split(/\r?\n/,1)[0]?.includes("점검 당시 마켓 옵션포함 가격");
   const refs=historyFile ? readSellerOptionReferences(csv!,pending).filter(ref=>
     !pending.get(ref.link.id)?.sellerHistory?.some(r=>r.optionId===ref.optionId && r.barcode===ref.barcode && r.observedAt>=ref.observedAt)) : [];
-  for(const o of csv && !historyFile ? readSellerOfferCsv(csv,pending) : []) choices.set(o.link.id,sellerOfferChoice(choices.get(o.link.id),o));
+  for(const o of csv && !historyFile ? readSellerOfferCsv(csv,pending) : []) {
+    if(!inSellerAuditWindow(o,b.scope.observations.get(o.link.id)?.checkedAt ?? b.scope.checkedAt)) continue;
+    choices.set(o.link.id,sellerOfferChoice(choices.get(o.link.id),o));
+  }
   const changed=[...choices.values()].filter(o=>{
     const prior=b.scope.sellerOffers.get(o.link.id);
     if(!prior) return true;

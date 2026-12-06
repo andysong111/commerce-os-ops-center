@@ -1,5 +1,5 @@
 import { readSellerEvidence, readCycleAcceptances } from "./receiptSellerEvidenceStore";
-import { sameSellerLink, sellerOfferChoice, sellerOfferSignature } from "./receiptSellerOffers";
+import { inSellerAuditWindow, sameSellerLink, sellerOfferChoice, sellerOfferSignature } from "./receiptSellerOffers";
 import { monthlyDb, loadMonthlyPriceStatus } from "./monthlyPriceStore";
 import { loadMonthlyPriceSources } from "./monthlyPriceSource";
 import { readReceiptJournal } from "./receiptOnSaleStore";
@@ -156,7 +156,8 @@ export async function readReceiptCorrectionScope(
   const rows = links.map((link) => {
     const item = items.get(link.key);
     const raw = observations.get(link.id);
-    const saved = sellerOffers.get(link.id);
+    const imported = sellerOffers.get(link.id);
+    const saved = imported && inSellerAuditWindow(imported,raw?.checkedAt ?? audit.finished_at) ? imported : undefined;
     const evidence = saved && sameSellerLink(link,saved.link) ? sellerOfferChoice(raw,saved) : raw;
     const hits=direct.get(link.key) ?? [];
     const approval = acceptances.findLast(a=>a.month<month && sameSellerLink(a.link,link) && hits.length===1 &&

@@ -43,8 +43,13 @@ export function readSellerOfferCsv(csv:string, pending:Map<string,CorrectionRow>
     if(!row) continue;
     if(row.link.key!==key || row.link.account!==account || row.link.code!==code ||
         ![row.market,row.link.mall,shoplingCatalogMarkets[row.link.mall]].includes(market)) throw Error("판매자 자료의 계정·상품번호 불일치 · "+id);
-    if(result!=="구매페이지 조회됨") continue;
     const time=observedAt(at);
+    if(result!=="구매페이지 조회됨") {
+      if(Number.isFinite(time) && time<=now && result.trim()) offers.push({
+        link:row.link,checkedAt:new Date(time).toISOString(),state:"unavailable",reason:result.slice(0,120)
+      });
+      continue;
+    }
     const integer=(v:string)=>/^\d+$/.test(v) && Number.isSafeInteger(+v) && +v>0;
     if(!Number.isFinite(time) || time>now || !integer(amount) || (unit && !integer(unit)) ||
       !["가능","불가","미확인",""].includes(state)) throw Error("조회 시각·가격·판매단위를 확인하세요 · "+id);

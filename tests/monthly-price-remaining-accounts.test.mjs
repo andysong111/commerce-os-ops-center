@@ -175,7 +175,7 @@ test("마켓 조회와 전체 대조 종료 사이에 송신한 건은 조회 �
   assert.equal(plan.entries[0].kind,"판매처 확인");
 });
 
-import { acceptedCyclePrice, sellerEvidenceSummary, sellerOfferBatch, sellerOfferChoice } from "../src/lib/receiptSellerOffers.ts";
+import { inSellerAuditWindow, acceptedCyclePrice, sellerEvidenceSummary, sellerOfferBatch, sellerOfferChoice } from "../src/lib/receiptSellerOffers.ts";
 import { readSellerOfferCsv, readSellerOptionReferences } from "../src/lib/receiptSellerOfferCsv.ts";
 test("욕실 스프레이건의 현재가 승인은 11월 해당 계정 1건에만 적용하고 다음 차시·옵션·판매가 변경은 다시 대조한다",()=>{
   const link={id:"3376953",key:"120983",mall:"SMALL_00069",account:"andy8010",code:"64229509"};
@@ -205,6 +205,9 @@ test("판매자 옵션 자료는 미처리 계정과 옵션번호에만 연결�
   const [o]=parse(line);assert.equal(o.checkedAt,"2026-12-06T07:26:59.000Z");assert.equal(o.options[1].surcharge,100);
   assert.equal(parse(line,new Map()).length,0);assert.throws(()=>parse(line.replace(link.account,"wrong")));
   assert.throws(()=>parse(line.replace("2026.","2027.")));assert.throws(()=>parse(line.replace(" / 0원"," / ?원")));
+  const failed=parse(line.replace("구매페이지 조회됨","상품별 단일 구매가 확인 필요").replace("4:26:59","4:27:00"))[0];
+  assert.equal(sellerOfferChoice(o,failed).state,"unavailable");
+  assert.equal(inSellerAuditWindow({...o,checkedAt:"2020-01-01T00:00:00Z"},o.checkedAt),false);
   assert.equal(sellerOfferChoice(o,{...o,base:1}).state,"unavailable");
   assert.equal(sellerOfferChoice(o,{...o,base:1,checkedAt:"2026-12-04T00:00:00Z"}),o);
   const second={...o,link:{...link,id:"2"}};

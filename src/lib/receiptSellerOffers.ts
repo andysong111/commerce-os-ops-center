@@ -31,6 +31,10 @@ export function sellerOfferBatch(draft:string,month:string,scope:string,audit:st
     offers.map(o=>[o.link.id,o.checkedAt,sellerOfferSignature(o)]).sort((a,b)=>a[0].localeCompare(b[0]))]);
 }
 // File timestamps can be rounded to seconds. Two different prices in the same second need another observation.
+export function inSellerAuditWindow(o:StorefrontObservation,baseline:string) {
+  const at=Math.floor(Date.parse(o.checkedAt)/1000), since=Math.floor(Date.parse(baseline)/1000);
+  return Number.isFinite(at) && Number.isFinite(since) && at>=since && at<=Math.floor(Date.now()/1000);
+}
 export function sellerOfferChoice(current:StorefrontObservation|undefined,incoming:StorefrontObservation) {
   if (!current) return incoming;
   if (!sameSellerLink(current.link,incoming.link)) return current;
