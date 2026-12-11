@@ -437,7 +437,22 @@ export async function POST(request: NextRequest) {
 
   if (action === "retry") {
     const ids = runIds(body.runIds);
-    const jobs = await retrySeoRunJobs(context, ids);
+    let receiptRetry;
+    if (body.receiptDraftId !== undefined) {
+      if (!isSameOriginOpsRequest(request)) return new Response(null,{status:403});
+      const draftId = text(body.receiptDraftId);
+      if (!draftId || ids.length !== 1 || !text(body.revision)) {
+        return Response.json({ok:false,message:"재실행할 차시와 상품을 확인하세요."},{status:400});
+      }
+      const report = await readReceiptSeoReport(context,draftId);
+      const row = report.rows.find(r=>r.runId===ids[0] && r.draftId===draftId && r.checkpointRetry?.revision===body.revision);
+      if (!row?.costHash || !row.checkpointRetry) {
+        return Response.json({ok:false,message:"기존 작업 상태가 바뀌었습니다. 새로고침한 결과를 확인하세요."},{status:409});
+      }
+      receiptRetry = {draftId,revision:row.checkpointRetry.revision,costHash:row.costHash};
+    }
+    const jobs = await retrySeoRunJobs(context, ids, receiptRetry);
+    if (!jobs.length && receiptRetry) return Response.json({ok:false,message:"기존 작업이 이미 변경되었습니다. 최신 결과를 확인하세요."},{status:409});
     scheduleSeoRunWorker(
       `retry:${context.identity.userId.slice(0, 8)}:${crypto.randomUUID()}`,
       Math.max(1, ids.length),

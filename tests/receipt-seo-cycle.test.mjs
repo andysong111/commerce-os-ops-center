@@ -163,17 +163,37 @@ test("waiting for receipt prices preserves the marketplace queue until this orig
   assert.deepEqual(turns,["take"]);
 });
 
-test("receipt account fallback uses one bounded allowance per verified Shopling readback",()=>{
+test("missing account limits allow serial receipt registration within the verified Shopling capacity",()=>{
   const market={blocked:true,safeBatchCount:0,reasonCodes:["REQUIRED_MARKET_CAPACITY_MISSING"]};
   const product={blocked:false,safeNewProductCount:650};
   const budget=(m=market,p=product,at="now",cycle=true)=>receiptMarketBudget(m,p,at,"original",cycle);
-  assert.deepEqual(budget(),{marketLimit:3,marketObservedAt:"original"});
+  assert.deepEqual(budget(),{marketLimit:650,marketObservedAt:"original"});
+  assert.equal(check({jobs:[],marketSlots:budget().marketLimit-10,productSlots:640})[0].state,"NEW");
   assert.deepEqual(budget(market,product,"later"),budget());
   assert.equal(budget(market,{...product,safeNewProductCount:1}).marketLimit,1);
   assert.equal(budget(market,{...product,blocked:true}).marketLimit,0);
   assert.equal(budget({...market,reasonCodes:["ACTIVE_COUNT_EXCEEDS_MAXIMUM"]}).marketLimit,0);
   assert.equal(budget({...market,blocked:false,safeBatchCount:0}).marketLimit,0);
   assert.equal(budget(market,product,"now",false).marketLimit,0);
+});
+
+test("only an unchanged failed preparation offers a checkpoint retry from the receipt page",async()=>{
+  const failed={...job,status:"failed",updated_at:"2026-12-11T11:13:02Z",registration_status:"idle",registration_job_id:"",
+    input_payload:{receiptDraftId:draft,autoQueueShoplingRegistration:false,receiptCostHash:receiptCycleCostHash([basis])}};
+  const row=check({jobs:[failed],marketSlots:0})[0];
+  assert.deepEqual(row.checkpointRetry,{name:cardRow.name,revision:failed.updated_at});
+  for (const change of [{status:"queued"},{status:"ready"},{archived_at:failed.updated_at},{registration_status:"failed"},
+    {registration_job_id:"original"},{input_payload:{...failed.input_payload,receiptCostHash:"stale"}},
+    {input_payload:{...failed.input_payload,receiptDraftId:"other"}},{input_payload:{...failed.input_payload,autoQueueShoplingRegistration:true}}]) {
+    assert.equal(check({jobs:[{...failed,...change}]})[0].checkpointRetry,undefined);
+  }
+  const requests=[];
+  const client=loadPurchaseCycleModule("src/lib/receiptSeoClient.ts",{"./seoMarketBrowserBridge":{}},{
+    fetch:async(url,options)=>{requests.push([url,JSON.parse(options.body)]);return Response.json({ok:true,jobs:[{run_id:run}]});}});
+  await client.retryReceiptPreparation(draft,row);
+  assert.deepEqual(requests,[["/api/seo-run-jobs",{action:"retry",receiptDraftId:draft,runIds:[run],revision:failed.updated_at}]]);
+  await assert.rejects(client.retryReceiptPreparation("other",row));
+  assert.equal(requests.length,1);
 });
 
 test("newly sourced options can use explicit pack evidence; missing evidence or conflicting units stay on hold",()=>{

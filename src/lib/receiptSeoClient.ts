@@ -80,6 +80,12 @@ export async function prepareReceiptSeo(draftId:string, rows:ReceiptSeoResult[])
   const skipped = [...(result.missing ?? []),...(result.excluded ?? [])].join(" · ");
   return "SEO 자료 준비 접수 "+count+"/"+batch.length+"상품"+(skipped ? " · "+skipped : "");
 }
+export async function retryReceiptPreparation(draftId:string,row:ReceiptSeoResult) {
+  if (row.draftId!==draftId || !row.checkpointRetry) throw Error("재실행 대상이 바뀌었습니다.");
+  const data=await json("/api/seo-run-jobs",{action:"retry",receiptDraftId:draftId,runIds:[row.runId],revision:row.checkpointRetry.revision});
+  if (!data.jobs?.some((j:{run_id:string})=>j.run_id===row.runId)) throw Error("재실행 접수 기록을 확인하세요.");
+  return row.model+" SEO 자료 준비 재접수 완료";
+}
 export async function confirmReceiptWarehouse(draftId:string,itemId:string,revision:string) {
   await json("/api/china-order-manager/receipt-seo",{action:"confirmWarehouseOptions",draftId,itemId,revision});
 }
