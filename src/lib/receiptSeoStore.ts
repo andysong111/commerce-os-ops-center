@@ -1,3 +1,6 @@
+import { checkReceiptCardScope, receiptScopedCard, type ReceiptCardScope } from "./receiptSeoCardScope";
+import { verifiedCycleChannels } from "./receiptSeoCycle";
+import { readReceiptRoundMembership } from "./receiptSeoEnrollment";
 import { verifiedMarketOnlyUploadJob } from "./shoplingMarketAutoResumePolicy";
 import {
   readSeoPages as pages,
@@ -24,6 +27,7 @@ import {
   receiptSeoPriceReady,
   selectReceiptSeoOptionCosts,
   receiptSeoRecord,
+  receiptExplicitUnits,
   type ReceiptSeoCard,
   type ReceiptSeoReport,
   type ReceiptSeoLine,
@@ -125,11 +129,17 @@ async function readIntake(db: Db, selected?: string, optionCodes?: string[]) {
     const events = logs.map((r) => receiptSeoRecord(r.input_snapshot));
     for (const target of targets) {
       const cost = price.run?.source_snapshot.costs.find(c => c.barcode === target.barcode);
-      const listings = price.items.flatMap(i => i.candidate.pricingBasis === "RECEIVED_COST" ?
+      const originals = rows.map(r => receiptSeoRecord(r.result_snapshot)).filter(r => r.barcode === target.barcode && r.receiptId === target.receiptId);
+      const original = originals.length === 1 ? originals[0] : {};
+      const physicalCost = receiptSeoRecord(original.receiptCost);
+      const listings = price.items.flatMap(i => /^\d+$/.test(i.goods_key) && i.candidate.pricingBasis === "RECEIVED_COST" ?
         i.candidate.options.filter(o => o.barcode === target.barcode && o.currentCostKrw === cost?.unitCostKrw)
           .map(o => ({ goodsKey: i.goods_key, unitsPerOrder: o.unitsPerOrder })) : []);
       lines.push({
         ...target,
+        model: text(physicalCost.modelNumber),
+        supplierOption: text(physicalCost.optionName),
+        optionBarcodeNo: text(receiptSeoRecord(original.receiptLocation).catalogBarcode),
         draftId,
         legacyPreview: draftId === legacyPreview,
         goodsKeys: price.items
@@ -139,8 +149,10 @@ async function readIntake(db: Db, selected?: string, optionCodes?: string[]) {
               i.candidate.options.some((o) => o.barcode === target.barcode),
           )
           .map((i) => i.goods_key),
+        costVerified: !!cost && cost.draftId === draftId && cost.quantity === target.quantity && cost.receiptIds.includes(target.receiptId) &&
+          ["CONFIRMED_RECEIPT_AND_CLOSED_COST","CONFIRMED_PHYSICAL_AND_ORDER_COST"].includes(cost.provenance),
         priceReady: receiptSeoPriceReady(target, draftId, price, confirmed, savedPricePlans),
-        registrationCost: cost && listings.length ? {unitCostKrw: cost.unitCostKrw, listings} : undefined,
+        registrationCost: cost ? {unitCostKrw: cost.unitCostKrw, listings} : undefined,
         saleReady:
           manualSales.has(target.barcode) || receiptOnSaleState(target, undefined, events).state === "ACCEPTED",
       });
@@ -149,10 +161,43 @@ async function readIntake(db: Db, selected?: string, optionCodes?: string[]) {
   return lines;
 }
 
-export async function loadReceiptSeoOptionCosts(codes: string[], previousKeys: string[]) {
+export async function loadReceiptSeoOptionCosts(codes: string[], previousKeys: string[], draftId?: string, explicitUnits?: Record<string,number>) {
   const db = await createSupabaseAdminClient();
   if (!db) throw new Error("입고 가격 원장을 연결할 수 없습니다.");
-  return selectReceiptSeoOptionCosts(codes, previousKeys, await readIntake(db, undefined, codes));
+  return selectReceiptSeoOptionCosts(codes, previousKeys, await readIntake(db, draftId, codes), draftId, explicitUnits);
+}
+
+async function readCardScopes(db: Db, owner: string, draftId: string, lines: ReceiptSeoLine[]) {
+  const rows = await pages(() => db.from("commerce_operation_runs").select("id,source_event_id,input_snapshot")
+    .eq("operation_type","RECEIPT_SEO_CARD_APPROVAL").eq("source","ops-center-receipt-seo")
+    .eq("correlation_id","receipt-seo-approval:"+owner+":"+draftId).eq("status","SUCCEEDED"),"id");
+  const scopes = new Map<string,ReceiptCardScope & {reviewError?:string}>();
+  for (const row of rows) {
+    const scope = row.input_snapshot as ReceiptCardScope;
+    if (!scope?.options?.length || scopes.has(scope.itemId) ||
+        row.source_event_id !== "receipt-seo-approval:"+owner+":"+draftId+":"+scope.itemId)
+      throw Error("입고 회차별 출시 승인 기록을 확인하세요.");
+    const projection = await byIds(scope.options.map(o=>o.optionBarcodeNo), ids => db.from("option_bcode_projection_ledger").select("option_barcode_no,b_code").in("option_barcode_no",ids),"option_barcode_no");
+    try {
+      checkReceiptCardScope(scope,owner,draftId,lines,new Map(projection.map(r=>[text(r.b_code),text(r.option_barcode_no)])));
+      scopes.set(scope.itemId,scope);
+    } catch(error) {
+      scopes.set(scope.itemId,{...scope,reviewError:error instanceof Error ? error.message : "회차 승인 근거 확인 필요"});
+    }
+  }
+  return scopes;
+}
+
+export async function loadReceiptCardScope(owner:string,draftId:string,itemId:string) {
+  const db = await createSupabaseAdminClient();
+  if (!db) throw Error("입고 출시 승인 기록 연결을 확인하세요.");
+  const {data,error}=await db.from("commerce_operation_runs").select("id").eq("source_event_id","receipt-seo-approval:"+owner+":"+draftId+":"+itemId).maybeSingle();
+  if(error)throw Error("입고 출시 승인 조회 실패");
+  if(!data)return undefined;
+  const scope=(await readCardScopes(db,owner,draftId,await readIntake(db,draftId))).get(itemId);
+  if(!scope)throw Error("승인 원장의 차시·출처를 확인하세요.");
+  if(scope.reviewError)throw Error(scope.reviewError);
+  return scope;
 }
 
 export async function readReceiptSeoReport(
@@ -182,7 +227,8 @@ export async function readReceiptSeoReport(
       ).is("archived_at", null),
     "item_id",
   );
-  const scope = (r: Row) => [text(r.barcode), ...codes(r.option_barcodes)];
+  const approvals = draftId ? await readCardScopes(db,owner,draftId,lines) : new Map<string,ReceiptCardScope & {reviewError?:string}>();
+  const scope = (r: Row) => approvals.get(text(r.item_id))?.options.map(o=>o.barcode) ?? [text(r.barcode), ...codes(r.option_barcodes)];
   const selectedCards = summaries.filter((r) =>
     scope(r).some((b) => targetCodes.has(b)),
   );
@@ -210,19 +256,24 @@ export async function readReceiptSeoReport(
   const byId = new Map(items.map((r) => [text(r.id), r]));
   const cards: ReceiptSeoCard[] = matches.map((row) => {
     const id = text(row.item_id),
-      item = byId.get(id) ?? {};
+      approval = approvals.get(id),
+      original = byId.get(id) ?? {},
+      cardMismatch = approval && (original.modelNumber!==approval.model || original.productName!==approval.productName),
+      approvalError = approval?.reviewError || (cardMismatch ? "회차 승인과 현재 출시 카드의 상품 정보가 다릅니다." : ""),
+      item = receiptScopedCard(original,approvalError ? undefined : approval);
     const material = productLaunchSeoMaterialReadiness(item);
-    const exclusion = legacySeoRegistrationExclusion(item);
+    const exclusion = legacySeoRegistrationExclusion(item,!!approval);
     const goodsKeys = Object.values(receiptSeoRecord(item.shoplingProducts))
       .map((r) => text(receiptSeoRecord(r).goodsKey))
       .filter(Boolean);
     return {
       id,
       codes: scope(row).filter(Boolean),
+      explicitUnits: receiptExplicitUnits(item),
       model: text(item.modelNumber),
       name: text(item.productName),
       materialError: material.errors[0] || "",
-      excluded: exclusion.reason,
+      excluded: approvalError || exclusion.reason,
       priorUpload:
         [row.shopling_upload_status, row.market_registration_status].some(
           (s) => !!s && s !== "미시작",
@@ -265,7 +316,7 @@ export async function readReceiptSeoReport(
   ] = await Promise.all([
     scoped(
       "seo_run_jobs",
-      "run_id,launch_item_id,run_created_at,status,registration_status,registration_job_id,registration_payload,archived_at",
+      "run_id,launch_item_id,run_created_at,input_payload,status,registration_status,registration_job_id,registration_payload,archived_at",
       "run_id",
     ),
     listings(
@@ -280,7 +331,7 @@ export async function readReceiptSeoReport(
     ),
     listings(
       "shopling_product_group_registry",
-      "goods_key,launch_item_id",
+      "goods_key,launch_item_id,product_group_key,product_group_label,shopling_status",
       "goods_key",
     ),
     byIds(
@@ -321,7 +372,7 @@ export async function readReceiptSeoReport(
     (batch) =>
       ownerRows(
         "product_launch_upload_jobs",
-        "id,launch_item_id,status,result",
+        "id,launch_item_id,status,result,payload",
       ).in("id", batch),
     "id",
   );
@@ -335,6 +386,7 @@ export async function readReceiptSeoReport(
               {
                 itemId: text(upload.launch_item_id),
                 goodsKeys: proof.goodsKeys,
+                channels: draftId && jobs.some(j=>j.registration_job_id===upload.id && j.run_id===receiptSeoRecord(upload.payload).receiptRunId && receiptSeoRecord(j.input_payload).receiptDraftId===draftId) ? verifiedCycleChannels(receiptSeoRecord(upload.payload),receiptSeoRecord(upload.result),draftId) : undefined,
               },
             ] as const,
           ]
@@ -410,6 +462,7 @@ export async function readReceiptSeoReport(
     ledger,
     registry,
     verifiedUploads,
+    enrolled: draftId && uploadIds.length ? await readReceiptRoundMembership(db,owner,draftId) : undefined,
     isolatedIds: new Set(isolations.map((r) => text(r.launch_item_id))),
     marketSlots: matchesPolicy
       ? dispatchBudget.marketLimit - reserved(marketAt, false)

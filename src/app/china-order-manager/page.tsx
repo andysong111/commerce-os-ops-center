@@ -11,6 +11,9 @@ import { ReceiptRestockAlerts } from "@/components/china-order-manager/ReceiptRe
 import { readInboundRecord, postedId } from "@/lib/confirmedInboundVoucherStore";
 import { InboundVoucherEntry } from "@/components/china-order-manager/InboundVoucherEntry";
 import { ManualReceiptPanel } from "@/components/china-order-manager/ManualReceiptPanel";
+import { receiptCycleComplete } from "@/lib/receiptSeoCycle";
+import { readReceiptSeoReport } from "@/lib/receiptSeoStore";
+import { getProductLaunchAdminConfig, resolveProductLaunchIdentity } from "@/lib/productLaunchTrackerServer";
 import { readManualRun } from "@/lib/receiptManualStore";
 import type { ReactNode } from "react";
 import { InternalChinaFundingClosePanel } from "@/components/china-order-manager/InternalChinaFundingClosePanel";
@@ -467,8 +470,17 @@ export default async function ChinaOrderManagerPage({
     ? barcodeReceiptEvidence
     : null;
   const fundingDone = selectedFundingCloses.length > 0;
-  const transmissionConfirmed = Boolean(selectedDraftId && receiptDone && (forwarderDone || voucherDone) &&
-    (await readManualRun(selectedDraftId,selectedMonth).catch(()=>null))?.done);
+  const manual = selectedDraftId && receiptDone && (forwarderDone || voucherDone)
+    ? await readManualRun(selectedDraftId,selectedMonth).catch(()=>null) : null;
+  let transmissionConfirmed = false;
+  if (manual?.done && selectedDraftId) {
+    const identity = await resolveProductLaunchIdentity(new Request("http://localhost"), { requireSameOrigin: false });
+    const config = getProductLaunchAdminConfig();
+    if (config.ok && identity.ok) {
+      const report = await readReceiptSeoReport({config:config.value,identity:identity.value}, selectedDraftId).catch(()=>null);
+      transmissionConfirmed = !!report && receiptCycleComplete(report.rows, manual.codes, selectedDraftId);
+    }
+  }
   const currentFundingTarget = costRows.find(row=>row.draftId===selectedDraftId && (row.summary?.actualCostKrw ?? 0)>0)
     ?? (transmissionConfirmed && selectedEffectiveForwarderCloses[0] ? {draftId:selectedDraftId,summary:selectedEffectiveForwarderCloses[0]} : null);
   const currentFundingStored = selectedFundingCloses[0] ?? null;
@@ -870,8 +882,8 @@ export default async function ChinaOrderManagerPage({
                     draftId={invoiceScope.draftId} cycleMonth={selectedMonth} evidenceHash={invoiceScope.evidenceHash}
                     invoice={invoiceRead.invoice} />)}
             </FlowStep>
-            {selectedDraftId && <ManualReceiptPanel key={selectedDraftId} month={selectedMonth} draftId={selectedDraftId} ready={receiptDone && (voucherDone ? voucherVerified : forwarderDone)}>
-              <ReceiptSeoPanel key={"seo-" + selectedDraftId} draftId={selectedDraftId} />
+            {selectedDraftId && <ManualReceiptPanel key={selectedDraftId} month={selectedMonth} draftId={selectedDraftId} ready={receiptDone && (voucherDone ? voucherVerified : forwarderDone)}
+              seo={receiptDone && <ReceiptSeoPanel key={"seo-" + selectedDraftId} draftId={selectedDraftId} month={selectedMonth} />}>
               <ReceiptRestockAlerts key={"sms-" + selectedDraftId} draftId={selectedDraftId} />
             </ManualReceiptPanel>}
             <FlowStep

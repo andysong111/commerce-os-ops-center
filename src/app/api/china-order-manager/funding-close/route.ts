@@ -1,3 +1,6 @@
+import { requireSeoTitleLedgerContext } from "@/lib/seoTitleLedgerServer";
+import { readReceiptSeoReport } from "@/lib/receiptSeoStore";
+import { receiptCycleComplete } from "@/lib/receiptSeoCycle";
 import { readManualRun } from "@/lib/receiptManualStore";
 import { recordInternalChinaFundingClose } from "@/lib/internalChinaFundingClose";
 import { isSameOriginOpsRequest } from "@/lib/opsLoginBypass";
@@ -58,7 +61,13 @@ export async function POST(request: Request) {
 
   try {
     const input = await request.json();
-    if (!(await readManualRun(input.draftId,input.cycleMonth)).done) throw new Error("발주차시 6단계에서 전송 완료를 먼저 확인하세요.");
+    const auth=await requireSeoTitleLedgerContext(request);
+    if(!auth.ok)return auth.response;
+    const manual = await readManualRun(input.draftId,input.cycleMonth);
+    if (!manual.done) throw new Error("발주차시 6단계에서 전송 완료를 먼저 확인하세요.");
+    const {rows}=await readReceiptSeoReport(auth.value,input.draftId);
+    if(!receiptCycleComplete(rows, manual.codes, input.draftId))
+      throw Error("실입고 B코드별 새 SEO 등록과 여섯 그룹의 물갈이 편입을 먼저 확인하세요.");
     const result = await recordInternalChinaFundingClose(input);
     const message =
       result.trackingMode === "SIMPLIFIED_NO_WORLDFIRST"

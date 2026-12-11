@@ -118,6 +118,7 @@ export async function POST(request: NextRequest) {
       const report = await readReceiptSeoReport(authenticated.value,body.receiptDraftId as string | undefined);
       if (body.receiptDraftId !== undefined || report.coveredItemIds.length) {
         const ids = body.runIds.map(text);
+        if (body.receiptDraftId && ids.length !== 1) throw new Error("입고 차시는 한 상품씩 원래 송신 결과를 확인하세요.");
         const covered = new Set(report.coveredItemIds);
         const scoped = body.receiptDraftId !== undefined ? ids : (await listSeoRunJobs(authenticated.value,{
           runIds:ids,includeArchived:false,limit:ids.length})).filter(r => covered.has(r.launch_item_id)).map(r => r.run_id);

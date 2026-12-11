@@ -29,7 +29,7 @@ function CopyKeys({values,label}:{values:string[];label:string}) {
     <textarea ref={input} className="mt-1 w-full rounded bg-slate-950 p-2" rows={2} readOnly value={values.join(",")}/></label>
     <button className="underline" onClick={async()=>{try{await navigator.clipboard.writeText(values.join(","));setNotice("복사했습니다.");}catch{input.current?.select();setNotice("Ctrl+C로 복사하세요.");}}}>번호 복사</button> {notice}</div>;
 }
-export function ManualReceiptPanel({draftId,month,ready,children}:{draftId:string;month:string;ready:boolean;children:React.ReactNode}) {
+export function ManualReceiptPanel({draftId,month,ready,seo,children}:{draftId:string;month:string;ready:boolean;seo?:React.ReactNode;children:React.ReactNode}) {
   const router=useRouter(), mounted=useRef(false), lock=useRef(false);
   const [state,setState]=useState<State|null>(null),[busy,setBusy]=useState(false),[note,setNote]=useState(""),[error,setError]=useState("");
   const [external,setExternal]=useState(false), [checked,setChecked]=useState(false);
@@ -182,6 +182,7 @@ export function ManualReceiptPanel({draftId,month,ready,children}:{draftId:strin
       {state.serialHistory.map(h=><p key={h.stage}>{{parent:"상품 판매중",options:"입고 옵션",price:"쇼핑몰별 판매가",pricedOptions:"가격 반영 후 옵션"}[h.stage]} · 결과 확인 {h.sent}/{h.total}행 · 마켓 거절 {h.failed}행</p>)}
     </details>}
     {note && <p role="status">{note}</p>}{error && <p role="alert" className="text-amber-300">{error}</p>}
+    {seo}
     {state?.done && children}
   </section>;
 }

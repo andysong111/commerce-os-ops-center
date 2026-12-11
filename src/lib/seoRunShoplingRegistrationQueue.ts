@@ -48,6 +48,7 @@ type RegistrationRun = {
   owner_email: string;
   launch_item_id: string;
   model_number: string;
+  input_payload: UnknownRecord;
   result_payload: UnknownRecord;
   registration_status: string;
   registration_job_id: string;
@@ -167,7 +168,7 @@ function isTransientRegistrationError(messageInput: unknown) {
 async function readRegistrationRuns(config: ProductLaunchAdminConfig) {
   const params = new URLSearchParams({
     select:
-      "run_id,owner_id,owner_email,launch_item_id,model_number,result_payload,registration_status,registration_job_id,registration_request_id,registration_payload,run_created_at,updated_at",
+      "run_id,owner_id,owner_email,launch_item_id,model_number,input_payload,result_payload,registration_status,registration_job_id,registration_request_id,registration_payload,run_created_at,updated_at",
     status: "eq.ready",
     archived_at: "is.null",
     registration_status: "in.(queued,running,submitting)",
@@ -190,6 +191,7 @@ async function readRegistrationRuns(config: ProductLaunchAdminConfig) {
       launch_item_id: text(row.launch_item_id),
       model_number: text(row.model_number),
       result_payload: record(row.result_payload),
+      input_payload: record(row.input_payload),
       registration_status: text(row.registration_status),
       registration_job_id: text(row.registration_job_id),
       registration_request_id: text(row.registration_request_id),
@@ -454,10 +456,15 @@ async function startRegistrationRun(
       },
     };
 
+    const draftId = text(run.input_payload.receiptDraftId);
+    const scopedRun = run.run_id.startsWith("seo-run-receipt-cycle-");
+    const scope = scopedRun && draftId ? await (await import("./receiptSeoStore")).loadReceiptCardScope(run.owner_id,draftId,run.launch_item_id) : undefined;
+    const {receiptScopedCard} = await import("./receiptSeoCardScope");
+    const cardForUpload = receiptScopedCard(item,scope);
     let historicalOptionRecovery:
       | Awaited<ReturnType<typeof recoverProductLaunchOrderOptionsFromSuccessfulUpload>>
       | null = null;
-    if (!array(item.orderOptions).length) {
+    if (!array(cardForUpload.orderOptions).length) {
       historicalOptionRecovery =
         await recoverProductLaunchOrderOptionsFromSuccessfulUpload(
           config,
@@ -465,10 +472,10 @@ async function startRegistrationRun(
           state.policy,
         );
       if (historicalOptionRecovery) {
-        item.orderOptions = historicalOptionRecovery.options;
+        cardForUpload.orderOptions = historicalOptionRecovery.options;
       }
     }
-    if (!array(item.orderOptions).length) {
+    if (!array(cardForUpload.orderOptions).length) {
       throw new Error(
         "발주·입고 옵션가격이 없습니다. 동일 카드 과거 성공등록에서도 복구할 옵션을 찾지 못했습니다.",
       );
@@ -477,7 +484,7 @@ async function startRegistrationRun(
     const stockIndex = buildProductLaunchStockStatusIndex(
       await loadProductLaunchShoplingStockSnapshot({ maxAgeMs: 0 }),
     );
-    const stockAvailability = classifyProductLaunchStockAvailability(item, stockIndex);
+    const stockAvailability = classifyProductLaunchStockAvailability(cardForUpload, stockIndex,!!scope);
     const stockBlockReason = productLaunchStockBlockReason(stockAvailability);
     if (stockBlockReason) throw new Error(stockBlockReason);
 
@@ -486,6 +493,8 @@ async function startRegistrationRun(
       (job) => selfCodeBaseFromPayload(job.payload) === normalizeCode(newSelfCodeBase),
     );
     if (sameCodeJob) {
+      if (run.run_id.startsWith("seo-run-receipt-cycle-") && record(sameCodeJob.payload).receiptRunId !== run.run_id)
+        throw Error("같은 자사상품코드가 다른 등록회차에 있습니다. 원래 업로드 연결을 확인하세요.");
       const sameStatus = text(sameCodeJob.status);
       if (["queued", "running", "success"].includes(sameStatus)) {
         latestPayload = {
@@ -548,19 +557,33 @@ async function startRegistrationRun(
     }
 
     const previousKeys = itemGoodsKeys({shoplingProducts: historyEntry.previousProducts ?? previousSnapshot.shoplingProducts ?? item.shoplingProducts});
-    let receiptCosts;
+    let receiptCosts: Map<string,import("./receiptSeoPortfolio").ReceiptSeoOptionCost> | undefined;
+    if (scopedRun) {
+      const { receiptCycleRunId } = await import("./receiptSeoCycle");
+      if (!draftId || receiptCycleRunId(run.owner_id,draftId,run.launch_item_id) !== run.run_id) throw Error("입고 차시와 등록회차가 다릅니다.");
+    }
     if (run.run_id.startsWith("seo-run-receipt-")) {
       const {loadReceiptSeoOptionCosts} = await import("./receiptSeoStore");
-      const options = array(item.orderOptions);
+      const options = array(cardForUpload.orderOptions);
       const codes = options.map(value => normalizeCode(record(value).barcode || (options.length === 1 ? item.barcode : "")));
-      receiptCosts = await loadReceiptSeoOptionCosts(codes, previousKeys);
+      const {receiptExplicitUnits} = await import("./receiptSeoPortfolio");
+      receiptCosts = await loadReceiptSeoOptionCosts(codes, previousKeys, draftId || undefined, draftId ? receiptExplicitUnits(cardForUpload) : undefined);
+      if(draftId){
+        const {receiptCycleCostHash}=await import("./receiptSeoCycle");
+        const selected=array(run.input_payload.receiptOptionBcodes).map(normalizeCode).sort();
+        if(!selected.length || JSON.stringify(selected)!==JSON.stringify([...receiptCosts.keys()].sort()) ||
+           run.input_payload.receiptCostHash!==receiptCycleCostHash(receiptCosts.values()))throw Error("이번 입고 옵션·원가 승인 범위와 등록 원장이 다릅니다.");
+      }
     }
     const jobId = randomUUID();
     const requestId = `product-launch-${Date.now()}-${jobId.slice(0, 8)}`;
-    const fixedCosts = await loadFixedRegistrationCosts(item, previousKeys, receiptCosts);
+    const prepared = receiptScopedCard(item,scope);
+    const fixedCosts = await loadFixedRegistrationCosts(prepared, previousKeys, receiptCosts);
     const basePayload = buildProductLaunchShoplingPayload(
-      applyProductLaunchStockAvailability(item, stockAvailability), state.policy, requestId, receiptCosts, fixedCosts,
+      applyProductLaunchStockAvailability(prepared, stockAvailability), state.policy, requestId, receiptCosts, fixedCosts,
     );
+    if(draftId && basePayload.channels.some(channel=>[...receiptCosts!.keys()].some(b=>
+        channel.options.filter(o=>o.barcode===b && o.stockStatus==="ON_SALE").length!==1)))throw Error("입고 옵션의 판매 가능 상태와 신규등록 자료를 확인하세요.");
     await persistPreparedItem(
       config,
       { userId: run.owner_id, email: run.owner_email },
@@ -571,6 +594,8 @@ async function startRegistrationRun(
     );
 
     const payload = { ...basePayload,
+      ...(draftId && {receiptDraftId:draftId, receiptRunId:run.run_id,
+        receiptFixedCosts:[...fixedCosts].filter(([barcode])=>receiptCosts?.has(barcode)).map(([barcode,basis])=>({barcode,...basis}))}),
       ...(receiptCosts && {receiptOptionCosts: [...receiptCosts.values()]}),
       ...(historicalOptionRecovery && {optionRecovery: historicalOptionRecovery.evidence}),
     };

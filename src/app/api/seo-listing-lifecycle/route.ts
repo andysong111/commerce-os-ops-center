@@ -1,4 +1,5 @@
 import { readSeoPagesResult } from "@/lib/seoStoragePages";
+import { receiptRotationPortfolio } from "@/lib/receiptSeoEnrollment";
 import { readReceiptSeoReport } from "@/lib/receiptSeoStore";
 import { NextRequest } from "next/server";
 import {
@@ -191,6 +192,11 @@ export async function GET(request: NextRequest) {
   }
 
   try {
+    if(request.nextUrl.searchParams.get("view")==="receipt-rounds") {
+      const page=Number(request.nextUrl.searchParams.get("page") || 0);
+      if(!Number.isSafeInteger(page) || page<0) return Response.json({ok:false},{status:400});
+      return Response.json({ok:true,...await receiptRotationPortfolio(admin,context.identity.userId,page)}, {headers:{"cache-control":"no-store"}});
+    }
     const [
       jobs,
       jobHistory,

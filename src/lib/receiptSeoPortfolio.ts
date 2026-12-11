@@ -1,5 +1,6 @@
 import { marketOnlyLedgerSafety } from "./shoplingMarketAutoResumePolicy.ts";
 import { createHash } from "node:crypto";
+import { buildReceiptCycle, type ReceiptUploadChannel } from "./receiptSeoCycle.ts";
 import { SEO_LISTING_SHADOW_EXPECTED_PROFILES } from "./seoListingLifecycleReconciliation.ts";
 import {
   freshCodeRelistReady,
@@ -14,26 +15,50 @@ export type ReceiptSeoLine = {
   quantity: number;
   receiptId: string;
   receivedAt: number;
+  model?: string;
+  optionBarcodeNo?: string;
+  supplierOption?: string;
   legacyPreview?: boolean;
   priceReady: boolean;
   saleReady: boolean;
+  costVerified?: boolean;
   goodsKeys?: string[];
   registrationCost?: { unitCostKrw: number; listings: { goodsKey: string; unitsPerOrder: number }[] };
 };
 export type ReceiptSeoOptionCost = { barcode: string; draftId: string; receiptId: string; unitCostKrw: number; unitsPerOrder: number };
 
-export function selectReceiptSeoOptionCosts(codes: string[], previousKeys: string[], lines: ReceiptSeoLine[]): Map<string, ReceiptSeoOptionCost> {
+export function receiptExplicitUnits(item: Record<string, unknown>): Record<string, number> {
+  const options: Record<string, unknown>[] = Array.isArray(item.orderOptions) ? item.orderOptions : [];
+  const choices = new Map<string, Set<number>>();
+  for (const option of options) {
+    const barcode = String(option.barcode || (options.length === 1 ? item.barcode : "") || "").trim().toUpperCase();
+    if (!barcode) continue;
+    const units = option.unitsPerOrder != null ? Number(option.unitsPerOrder) :
+      /^(?:단품|낱개|1개|1개입)$/.test(String(option.saleOption ?? "").trim()) ? 1 : 0;
+    const set = choices.get(barcode) ?? new Set<number>();
+    set.add(units);
+    choices.set(barcode,set);
+  }
+  return Object.fromEntries([...choices].flatMap(([code,set])=>{
+    const [units] = set;
+    return set.size===1 && Number.isSafeInteger(units) && units>0 ? [[code,units]] : [];
+  }));
+}
+
+export function selectReceiptSeoOptionCosts(codes: string[], previousKeys: string[], lines: ReceiptSeoLine[], draftId?: string, explicitUnits?: Record<string,number>): Map<string, ReceiptSeoOptionCost> {
   const result = new Map<string, ReceiptSeoOptionCost>();
   for (const barcode of codes) {
-    const receipts = lines.filter(line => line.barcode === barcode)
+    const receipts = lines.filter(line => line.barcode === barcode && (!draftId || line.draftId === draftId))
       .sort((a, b) => b.receivedAt - a.receivedAt || b.receiptId.localeCompare(a.receiptId));
     const line = receipts[0];
     if (!line) continue; // A sibling option can belong to an earlier product launch.
     const cost = line.registrationCost;
-    if (!line.priceReady || !line.saleReady || !cost || !Number.isSafeInteger(cost.unitCostKrw) || cost.unitCostKrw <= 0)
-      throw new Error(`${barcode}의 최근 입고 원가와 샵플링 판매중 접수를 확인해 주세요.`);
+    const ready = draftId ? line.costVerified === true : line.priceReady && line.saleReady;
+    if (!ready || !cost || !Number.isSafeInteger(cost.unitCostKrw) || cost.unitCostKrw <= 0)
+      throw new Error(`${barcode}의 입고 원가와 등록 조건을 확인해 주세요.`);
     const matchingKeys = cost.listings.filter(listing => previousKeys.includes(listing.goodsKey));
     const units = new Set((matchingKeys.length ? matchingKeys : cost.listings).map(listing => listing.unitsPerOrder));
+    if (draftId && explicitUnits?.[barcode]) units.add(explicitUnits[barcode]);
     const [unitsPerOrder] = units;
     if (units.size !== 1 || !Number.isSafeInteger(unitsPerOrder) || unitsPerOrder <= 0)
       throw new Error(`${barcode}의 상품 한 건당 판매 수량을 확인해 주세요.`);
@@ -49,6 +74,7 @@ export type ReceiptSeoCard = {
   name: string;
   materialError: string;
   excluded?: string;
+  explicitUnits?: Record<string, number>;
   priorUpload: boolean;
   goodsKeys: string[];
 };
@@ -70,6 +96,8 @@ export type ReceiptSeoResult = {
   reason: string;
   rotation: string;
   markets: number;
+  costHash?: string;
+  groups?: { profile: string; goodsKey: string; sent: boolean; enrolled: boolean }[];
 };
 export type ReceiptSeoBudget = {
   marketLimit: number;
@@ -214,7 +242,7 @@ export function receiptSeoPriceReady(
   });
 }
 
-export function buildReceiptSeoReport(input: {
+export type ReceiptSeoReportInput = {
   owner: string;
   lines: ReceiptSeoLine[];
   cards: ReceiptSeoCard[];
@@ -226,9 +254,13 @@ export function buildReceiptSeoReport(input: {
   marketSlots: number;
   productSlots: number;
   now: Date;
-  verifiedUploads: Map<string, { itemId: string; goodsKeys: string[] }>;
+  verifiedUploads: Map<string, { itemId: string; goodsKeys: string[]; channels?: ReceiptUploadChannel[] }>;
+  enrolled?: Map<string, string[]>;
   draftId?: string;
-}): ReceiptSeoReport {
+};
+
+export function buildReceiptSeoReport(input: ReceiptSeoReportInput): ReceiptSeoReport {
+  if (input.draftId) return buildReceiptCycle(input, input.draftId);
   const byCode = new Map<string, ReceiptSeoCard[]>();
   for (const card of input.cards)
     for (const code of new Set(card.codes)) {

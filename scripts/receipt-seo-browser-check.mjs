@@ -10,13 +10,13 @@ const tools = createRequire(
 );
 const { build } = tools("esbuild"),
   { chromium } = tools("playwright");
-const draftId = "fast-purchase-draft:5cabcbeeffd1b884a074";
+const draftId = "fast-purchase-draft:00000000000000000001";
 const bundle = await build({
   stdin: {
     contents: `
 import React from 'react';import {createRoot} from 'react-dom/client';
 import {ReceiptSeoPanel} from './src/components/china-order-manager/ReceiptSeoPanel';
-createRoot(document.querySelector('main')).render(<ReceiptSeoPanel draftId="${draftId}"/>);
+createRoot(document.querySelector('main')).render(<ReceiptSeoPanel draftId="${draftId}" month="2026-11"/>);
 `,
     resolveDir: process.cwd(),
     loader: "tsx",
@@ -94,6 +94,9 @@ try {
     );
     return r.fulfill({ json: { ok: true, rows: rows() } });
   });
+  await page.route("**/api/china-order-manager/receipt-universe/remaining?*",r=>r.fulfill({json:{
+    draftId,month:"2026-11",range:"cycle",ids:[],active:false,revision:"fixture",auditId:"fixture-audit"
+  }}));
   await page.route("**/api/seo-run-jobs", (r) => {
     const d = r.request().postDataJSON();
     assert.equal(d.receiptDraftId, draftId);
@@ -166,7 +169,7 @@ try {
     });
   });
   await page.goto("http://127.0.0.1:" + server.address().port);
-  const newButton = page.getByRole("button", { name: "입고건 SEO 대량등록" });
+  const newButton = page.getByRole("button", { name: "확정 수정·새 SEO 등록 실행" });
   await page.getByText("입고확정 후 대상 B코드가 여기에 표시됩니다.").waitFor();
   assert.ok(await newButton.isDisabled());
   phase = "NEW";
@@ -189,7 +192,7 @@ try {
   await page.getByText(/원래 마켓전송 결과 확인 중/).waitFor();
   assert.equal(handoffs, 1);
   assert.equal(created, 1);
-  await page.getByRole("button", { name: "기존 등록 작업 이어가기" }).click();
+  await page.getByRole("button", { name: "확정 수정·새 SEO 등록 이어가기" }).click();
   await page.getByText(/원래 마켓전송 결과 확인 중/).waitFor();
   assert.equal(handoffs, 1);
   terminal = true;

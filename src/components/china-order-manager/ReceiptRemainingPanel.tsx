@@ -64,8 +64,8 @@ export function ReceiptRemainingPanel({draftId,month,refreshing,refreshAudit,com
   const locked=busy||sending||refreshing;
   const button="rounded border border-cyan-700 px-2 py-1 disabled:opacity-50";
   return <section className="space-y-2 rounded border border-cyan-700 p-2" aria-label="잔여 상품 마켓 대조">
-    <button type="button" className={button} disabled={locked} onClick={()=>void show("전체",0,true)}>
-      {busy?"잔여 계정 대조 중…":"잔여 상품 전 마켓 계정 대조 (송신 없음)"}</button>
+    <button type="button" className={button} disabled={locked} onClick={()=>void show("남은 항목",0,true,"ledger")}>
+      {busy?"잔여 계정 대조 중…":"남은 건 대조 · 송신 없음"}</button>
     <button type="button" className={button} disabled={locked} onClick={()=>void reconcileLedger()}>대기 원장 전체 대조·완료 기록 연결</button>
     <button type="button" className={button} disabled={locked} onClick={()=>void reconcileLedger(true)}>남은 판매자 자료·옵션 구매가 대조 (송신 없음)</button>
     <details><summary>새 판매자 자료 추가</summary>

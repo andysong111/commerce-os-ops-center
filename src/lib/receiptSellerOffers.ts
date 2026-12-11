@@ -48,7 +48,7 @@ export function sellerOfferChoice(current:StorefrontObservation|undefined,incomi
   return current;
 }
 export function sellerEvidenceSummary(entries:{kind:string;r:CorrectionRow}[]) {
-  const pending=entries.filter(e=>!["반영 일치","이번 차시 정상","제외"].includes(e.kind));
+  const pending=entries.filter(e=>!["반영 일치","이번 차시 정상","제외","복구 연동 확인","조회 불가 인계"].includes(e.kind));
   const sources=pending.filter(e=>e.r.base!==null);
   return {pending:pending.length,matched:entries.filter(e=>e.kind==="반영 일치").length,
     accepted:entries.filter(e=>e.kind==="이번 차시 정상").length,withPrice:sources.length,

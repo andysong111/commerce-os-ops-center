@@ -284,7 +284,7 @@ export function buildProductLaunchShoplingPayload(
           : "",
       orgPrice,
       salePrice,
-      listPrice: roundUpShoplingPriceKrw(salePrice * listPriceMultiplier),
+      listPrice: receiptCosts?.size ? salePrice * 2 : roundUpShoplingPriceKrw(salePrice * listPriceMultiplier),
       options: pricedOptions.map((option) => ({
         optionName: option.optionName,
         saleOption: option.saleOption,
