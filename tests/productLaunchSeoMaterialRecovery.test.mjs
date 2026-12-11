@@ -435,7 +435,7 @@ test("recovery API requires a matching preview hash and delegates an atomic bulk
     /nullableText\(row\.updated_at\) !== expectedStateUpdatedAt/,
   );
   assert.match(tracker, /미리보기 뒤 동시에 수정되었습니다/);
-  assert.match(seoRunRoute, /legacySeoRegistrationExclusion\(item\)/);
+  assert.match(seoRunRoute, /legacySeoRegistrationExclusion\(item,\s*!!scope\)/);
   assert.match(
     route,
     /recoveryItems\.map\(\(item\) => normalizeLegacyModel\(item\.modelNumber\)\)/,
