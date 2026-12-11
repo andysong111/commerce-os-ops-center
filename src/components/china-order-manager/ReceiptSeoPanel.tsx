@@ -4,6 +4,7 @@ import type { ReceiptSeoResult } from "@/lib/receiptSeoPortfolio";
 import {
   fetchReceiptSeo,
   prepareReceiptSeo,
+  retryReceiptPreparation,
   confirmReceiptWarehouse,
 } from "@/lib/receiptSeoClient";
 
@@ -72,14 +73,17 @@ export function ReceiptSeoPanel({ draftId, month }: { draftId: string; month:str
   const prepareRows = rows.filter(r=>r.preparation==="can_prepare");
   const prepCount = Math.min(250,new Set(prepareRows.map(r=>r.runId)).size);
   const warehouse = [...new Map(rows.filter(r=>r.warehouseReview).map(r=>[r.itemId,r])).values()];
+  const retries = [...new Map(rows.filter(r=>r.checkpointRetry).map(r=>[r.runId,r])).values()];
   async function prepareOrConfirm(row?:ReceiptSeoResult) {
-    if (running.current || hasReceiptCycleIntent(draftId)) return;
+    if (running.current || (!row?.checkpointRetry && hasReceiptCycleIntent(draftId))) return;
     running.current = true;
     setBusy(true);
     setMessage("");
     try {
       let result;
-      if (row?.warehouseReview) {
+      if (row?.checkpointRetry) {
+        result = await retryReceiptPreparation(draftId,row);
+      } else if (row?.warehouseReview) {
         await confirmReceiptWarehouse(draftId,row.itemId,row.warehouseReview.revision);
         result = row.model+" 창고 확인 저장 완료";
       } else {
@@ -125,6 +129,11 @@ export function ReceiptSeoPanel({ draftId, month }: { draftId: string; month:str
               ? ""
               : "입고확정 후 대상 B코드가 여기에 표시됩니다."}
       </p>
+      {retries.map(row=><div key={row.runId} className="mb-3">
+        <p>{row.model} · {row.checkpointRetry!.name} · SEO 자료 준비 중단</p>
+        <button type="button" disabled={busy} className="mt-1 rounded bg-cyan-300 px-3 py-2 font-bold text-slate-950 disabled:opacity-40"
+          onClick={()=>void prepareOrConfirm(row)}>체크포인트 재실행 (마켓 송신 없음)</button>
+      </div>)}
       {!!rows.length && (
         <details className="mb-3">
           <summary className="cursor-pointer">

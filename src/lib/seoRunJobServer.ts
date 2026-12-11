@@ -469,6 +469,7 @@ export async function patchOwnedSeoRunJobs(
   context: SeoRunJobContext,
   runIds: string[],
   patch: Record<string, unknown>,
+  receiptRetry?: {draftId:string; revision:string; costHash:string},
 ) {
   const ids = [...new Set(runIds.map(text).filter(Boolean))].slice(0, 200);
   if (!ids.length) return [];
@@ -477,6 +478,15 @@ export async function patchOwnedSeoRunJobs(
     owner_id: `eq.${context.identity.userId}`,
     run_id: `in.(${postgrestIn(ids)})`,
   });
+  if (receiptRetry) {
+    params.set("status","eq.failed");
+    params.set("registration_status","eq.idle");
+    params.set("archived_at","is.null");
+    params.set("updated_at","eq."+receiptRetry.revision);
+    params.set("input_payload->>receiptDraftId","eq."+receiptRetry.draftId);
+    params.set("input_payload->>receiptCostHash","eq."+receiptRetry.costHash);
+    params.set("input_payload->>autoQueueShoplingRegistration","eq.false");
+  }
   const rows = await requestStorage<SeoRunJobRow[]>(
     context.config,
     `${SEO_RUN_JOB_TABLE}?${params.toString()}`,
@@ -501,6 +511,7 @@ export async function archiveSeoRunJobs(
 export async function retrySeoRunJobs(
   context: SeoRunJobContext,
   runIds: string[],
+  receiptRetry?: {draftId:string; revision:string; costHash:string},
 ) {
   return patchOwnedSeoRunJobs(context, runIds, {
     status: "queued",
@@ -511,7 +522,7 @@ export async function retrySeoRunJobs(
     lease_until: null,
     completed_at: null,
     message: "저장된 체크포인트에서 서버 재실행 대기",
-  });
+  },receiptRetry);
 }
 
 export async function claimNextSeoRunJob(

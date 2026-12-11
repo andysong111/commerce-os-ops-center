@@ -5,16 +5,15 @@ import { PRODUCT_LAUNCH_CHANNELS } from "./productLaunchTrackerShopling.ts";
 import { marketOnlyLedgerSafety } from "./shoplingMarketAutoResumePolicy.ts";
 import { selectReceiptSeoOptionCosts, type ReceiptSeoReportInput, type ReceiptSeoResult } from "./receiptSeoPortfolio.ts";
 
-import { SEO_REGISTRATION_FALLBACK_BATCH_LIMIT } from "./seoListingScheduledRun.ts";
-
 export function receiptMarketBudget(market: { blocked: boolean; safeBatchCount: number; reasonCodes: string[] },
   product: { blocked: boolean; safeNewProductCount: number }, marketAt: string, productAt: string, cycle: boolean) {
   if (!market.blocked) return { marketLimit: market.safeBatchCount, marketObservedAt: marketAt };
-  // Without account observations share a single bounded allowance with every reservation
-  // since the verified product snapshot. A dashboard refresh cannot reset the allowance.
+  // The owner permits serial intake registration until account limits are supplied.
+  // Bound it by the verified product-code capacity. The dispatch guard deducts
+  // outstanding reservations and uses this same snapshot across browser refreshes.
   const missingAccounts = market.reasonCodes.length === 1 && market.reasonCodes[0] === "REQUIRED_MARKET_CAPACITY_MISSING";
   if (cycle && missingAccounts && !product.blocked && product.safeNewProductCount > 0) {
-    return { marketLimit: Math.min(SEO_REGISTRATION_FALLBACK_BATCH_LIMIT, product.safeNewProductCount), marketObservedAt: productAt };
+    return { marketLimit: product.safeNewProductCount, marketObservedAt: productAt };
   }
   return { marketLimit: 0, marketObservedAt: marketAt };
 }
@@ -199,10 +198,13 @@ export function buildReceiptCycle(input: ReceiptSeoReportInput, draftId: string)
     const newer = input.lines.some(l=>card.codes.includes(l.barcode) && l.draftId !== draftId &&
       l.receivedAt > Math.max(...lines.map(x=>x.receivedAt)));
     if (newer) {set("HOLD","최근 재입고 원가와 이 차시의 등록 가격 대조 필요");continue;}
-    if (job && (job.status === "failed" || job.status === "cancelled" || job.registration_status === "failed")) {
+    const failedPreparation = job?.status === "failed" && job.registration_status === "idle" &&
+      !job.registration_job_id && object(job.input_payload).autoQueueShoplingRegistration === false &&
+      typeof job.updated_at === "string" && !!job.updated_at;
+    if (job && !failedPreparation && (job.status === "failed" || job.status === "cancelled" || job.registration_status === "failed")) {
       set("HOLD","이번 회차의 실패 기록 확인 필요");continue;
     }
-    if (job && !(job.status === "ready" && job.registration_status === "idle")) {set("ACTIVE","이번 회차의 기존 작업 처리 중");continue;}
+    if (job && !failedPreparation && !(job.status === "ready" && job.registration_status === "idle")) {set("ACTIVE","이번 회차의 기존 작업 처리 중");continue;}
     if (card.materialError) {set("HOLD",card.materialError);continue;}
     try {
       const basis=selectReceiptSeoOptionCosts(lines.map(l=>l.barcode),card.goodsKeys,lines,draftId,card.explicitUnits);
@@ -214,6 +216,10 @@ export function buildReceiptCycle(input: ReceiptSeoReportInput, draftId: string)
     const otherOpen = input.jobs.some(j=>j.launch_item_id===id && j.run_id!==runId && !j.archived_at &&
       (["queued","running"].includes(String(j.status)) || ["queued","running","submitting"].includes(String(j.registration_status))));
     if (otherOpen) {set("HOLD","이 상품의 기존 등록 작업 결과 대기");continue;}
+    if (failedPreparation && job) {
+      for (const row of items) row.checkpointRetry = {revision:String(job.updated_at),name:card.name};
+      set("HOLD","SEO 자료 준비 중단 · 저장된 체크포인트에서 재실행 가능");continue;
+    }
     if (marketSlots <= 0 || productSlots <= 0) {
       for (const row of items) row.preparation = job ? "prepared" : "can_prepare";
       set("HOLD", job ? "SEO 자료 준비 완료 · 마켓 등록 자리 대기" : "입고 원가·등록 자료 확인 완료 · 마켓 등록 자리 대기");

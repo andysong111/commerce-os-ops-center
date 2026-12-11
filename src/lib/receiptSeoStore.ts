@@ -368,7 +368,7 @@ export async function readReceiptSeoReport(
   ] = await Promise.all([
     scoped(
       "seo_run_jobs",
-      "run_id,launch_item_id,run_created_at,input_payload,status,registration_status,registration_job_id,registration_payload,archived_at",
+      "run_id,launch_item_id,run_created_at,updated_at,input_payload,status,registration_status,registration_job_id,registration_payload,archived_at",
       "run_id",
     ),
     listings(

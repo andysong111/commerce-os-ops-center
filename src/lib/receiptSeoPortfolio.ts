@@ -100,6 +100,7 @@ export type ReceiptSeoResult = {
   markets: number;
   costHash?: string;
   preparation?: "can_prepare" | "prepared";
+  checkpointRetry?: { revision: string; name: string };
   warehouseReview?: { revision: string; options: string[] };
   groups?: { profile: string; goodsKey: string; sent: boolean; enrolled: boolean }[];
 };

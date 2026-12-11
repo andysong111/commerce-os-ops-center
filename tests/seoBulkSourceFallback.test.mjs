@@ -207,7 +207,7 @@ test("the production collector retains the real tracker fallback contents for li
   assert.doesNotMatch(result.source.supportingText, /문구 > 정리/);
 });
 
-function routeFixture(authorized = true, readReceiptSeoReport = noCall) {
+function routeFixture(authorized = true, readReceiptSeoReport = noCall, retrySeoRunJobs = noCall) {
   const rows = [];
   let reads = 0;
   const route = loadModule("src/app/api/seo-run-jobs/route.ts", {
@@ -244,7 +244,7 @@ function routeFixture(authorized = true, readReceiptSeoReport = noCall) {
       shoplingProducts: { wholesale1: { goodsKey: "121455" } },
     }]; } },
     "@/lib/seoTitleLedgerServer": { requireSeoTitleLedgerContext: async () => authorized ? { ok: true, value: { config: {}, identity: { userId: "owner-fixture" } } } : { ok: false, response: Response.json({ ok: false }, { status: 401 }) } },
-    "@/lib/seoRunJobServer": { listSeoRunJobs: async () => rows, insertSeoRunJobs: async (_context, inserted) => { rows.push(...inserted); return inserted; } },
+    "@/lib/seoRunJobServer": { retrySeoRunJobs, listSeoRunJobs: async () => rows, insertSeoRunJobs: async (_context, inserted) => { rows.push(...inserted); return inserted; } },
     "@/lib/seoRunShoplingWorkerPulse": { runCoalescedSeoRunShoplingWorkerPulse: noCall },
     "@/lib/seoRunWorkerPulse": {},
   }, { crypto: globalThis.crypto });
@@ -292,6 +292,27 @@ test("receipt enqueue uses the exact draft and server eligibility, and never aut
   const unauthorized=routeFixture(false);
   assert.equal((await unauthorized.route.POST(request())).status,401);
   assert.equal(unauthorized.reads,0);
+});
+
+test("receipt checkpoint retry conditionally requeues the observed failure once",async()=>{
+  const draftId="fast-purchase-draft:5cabcbeeffd1b884a074", runId="seo-run-receipt-cycle-fixture";
+  const revision="2026-12-11T11:13:02Z", costHash="cost-revision";
+  let accepted=0;
+  const fixture=routeFixture(true,async()=>({rows:[{draftId,runId,costHash,checkpointRetry:{revision}}]}),
+    async(ctx,ids,guard)=>{
+      assert.equal(ctx.identity.userId,"owner-fixture");
+      assert.deepEqual(Array.from(ids),[runId]);
+      assert.deepEqual(JSON.parse(JSON.stringify(guard)),{draftId,revision,costHash});
+      return accepted++ ? [] : [{run_id:runId}];
+    });
+  const retry=(origin,overrides={})=>fixture.route.POST(new Request("https://ops.invalid/api/seo-run-jobs",{method:"POST",headers:{origin},
+    body:JSON.stringify({action:"retry",receiptDraftId:draftId,runIds:[runId],revision,...overrides})}));
+  assert.equal((await retry("https://other.invalid")).status,403);
+  assert.equal((await retry("https://ops.invalid",{receiptDraftId:"other"})).status,409);
+  assert.equal((await retry("https://ops.invalid",{revision:"stale"})).status,409);
+  assert.equal((await retry("https://ops.invalid")).status,200);
+  assert.equal((await retry("https://ops.invalid")).status,409);
+  assert.equal(fixture.rows.length,0);
 });
 
 test("preparation at full market capacity requires the original scope, cost and origin",async()=>{
