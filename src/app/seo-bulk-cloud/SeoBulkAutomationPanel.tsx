@@ -5,6 +5,37 @@ import { useCallback, useEffect, useState } from "react";
 const API = "/api/seo-listing-lifecycle";
 const POLL_MS = 30_000;
 
+function ReceiptRoundListings() {
+  type Page = {size:number;total:number;page:number;members:{draft:string;profile:string;goodsKey:string;barcodes:string[];links:string[]}[]};
+  const [data,setData] = useState<Page>();
+  const [busy,setBusy] = useState(false);
+  const [error,setError] = useState("");
+  async function read(page:number) {
+    setBusy(true);setError("");
+    try {
+      const response=await fetch(API+"?view=receipt-rounds&page="+page,{cache:"no-store"});
+      const result=await response.json();
+      if(!response.ok || !result.ok || !Array.isArray(result.members)) throw Error("편입 이력을 불러올 수 없습니다.");
+      setData(result);
+    } catch(e) {setError(e instanceof Error?e.message:"편입 이력 조회 실패");}
+    finally {setBusy(false);}
+  }
+  return <details className="mt-3 text-sm" onToggle={e=>{if(e.currentTarget.open && !data && !busy)void read(0);}}>
+    <summary>입고 회차별 물갈이 상품</summary>
+    {busy && <p role="status">편입 기록 조회 중</p>}
+    {error && <p role="alert">{error} <button onClick={()=>void read(data?.page ?? 0)}>다시 조회</button></p>}
+    {data && <div className="mt-2 space-y-2">
+      <p>물갈이 편입 상품코드 {data.total}개</p>
+      {data.members.map(m=><details key={m.draft+m.goodsKey}><summary>{m.barcodes.join(", ")} · {m.profile} · {m.goodsKey}</summary>
+        <p>발주차시 {m.draft}</p><ul>{m.links.map(link=><li key={link}>{link}</li>)}</ul></details>)}
+      {data.total>data.size && <div className="flex gap-3">
+        <button disabled={busy || data.page===0} onClick={()=>void read(data.page-1)}>이전</button>
+        <button disabled={busy || (data.page+1)*data.size>=data.total} onClick={()=>void read(data.page+1)}>다음</button>
+      </div>}
+    </div>}
+  </details>;
+}
+
 type UnknownRecord = Record<string, unknown>;
 type MarketRow = {
   marketAccountKey: string;
@@ -639,6 +670,7 @@ export default function SeoBulkAutomationPanel() {
         </div>
       </div>
 
+      <ReceiptRoundListings />
       <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
         {[
           ["오늘 배달 가능", dashboard?.summary.dailyDispatchCount ?? 0],

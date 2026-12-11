@@ -406,6 +406,15 @@ async function applyResultToTrackerState(
     };
   }
   item.shoplingProducts = products;
+  const receiptRunId = String(asRecord(job.payload).receiptRunId ?? "");
+  if (input.status === "success" && receiptRunId && asRecord(job.payload).receiptDraftId) {
+    for (const field of ["pricePolicy", "mallSeoApply"] as const) {
+      const previous = asRecord(item[field]);
+      if (previous.receiptRunId !== receiptRunId && !["pending", "running"].includes(String(previous.status))) {
+        item[field] = { receiptRunId };
+      }
+    }
+  }
   await startCanonicalPricePolicy(item, input, completedAt);
   await startMallSeoApply(item, input, completedAt);
 

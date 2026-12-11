@@ -1,5 +1,6 @@
 import { createSupabaseAdminHeaders } from "@/lib/supabase/admin";
 import {
+  verifiedMallPricesFromResult,
   canonicalPricePolicyResultMessage,
   extractCanonicalPriceTargetsFromTrackerItem,
   isCanonicalPricePolicyResultSuccess,
@@ -128,6 +129,7 @@ async function advancePricePolicy(item: UnknownRecord, now: string) {
         policyVersion: SHOPLING_CANONICAL_PRICE_POLICY_VERSION,
         goodsKeyCount: targets.goodsKeys.length,
         completedAt: now,
+        verifiedMallRows: verifiedMallPricesFromResult(actual),
         message: "중앙 가격정책 적용과 검증을 완료했습니다.",
         updatedAt: now,
       };

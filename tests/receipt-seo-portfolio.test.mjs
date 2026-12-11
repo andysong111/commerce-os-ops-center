@@ -29,6 +29,7 @@ test("new receipt rotation uses confirmed B-code cost and pack size on all six S
   for (const channel of payload.channels) {
     const expected = internalPriceGroupTarget({latestCostKrw:1925,unitsPerOrder:2,productGroup:channel.label});
     assert.equal(channel.salePrice, expected);
+    assert.equal(channel.listPrice, expected*2);
     assert.equal(channel.options[0].finalSalePriceKrw, expected);
   }
   assert.equal(buildProductLaunchShoplingPayload(item, {}, "ordinary").channels[0].salePrice,500);
@@ -421,14 +422,14 @@ test("an uncertain or conflicting submit receipt cannot mark a listing complete"
   assert.equal(r.markets, 5);
 });
 
-test("earlier receipt drafts can be reviewed without scheduling a new listing", () => {
+test("a selected historical receipt has a new round identity and waits for verified current-draft costs", () => {
   const rows = plan({
     draftId,
     lines: [line("BCE6-1", { legacyPreview: true })],
   }).rows;
   assert.equal(rows[0].state, "HOLD");
-  assert.equal(rows[0].runId, "");
-  assert.match(rows[0].rotation, /이전 차시 조회/);
+  assert.match(rows[0].runId, /^seo-run-receipt-cycle-/);
+  assert.match(rows[0].reason, /입고 원가/);
 });
 
 test("all saved rotation rows remain visible past the default 1000-row limit and a failed page cannot authorize a partial list", async () => {

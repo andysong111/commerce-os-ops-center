@@ -44,6 +44,9 @@ on:
       - 'src/app/api/china-order-manager/manual-transmission/**'
       - 'tests/monthly-price-manual-order.test.mjs'
       - 'src/lib/receiptSeo*'
+      - 'src/lib/receiptCycle*'
+      - 'src/lib/receiptRemainingDisposition.ts'
+      - 'src/app/api/china-order-manager/funding-close/**'
       - 'src/lib/seoMarketBrowserBridge.ts'
       - 'src/lib/internalChinaReceipt.ts'
       - 'scripts/receipt-seo-browser-check.mjs'
@@ -101,7 +104,7 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - name: Mandatory monthly price regression tests
-        run: node --experimental-strip-types --test tests/shopling-card-queue.test.mjs tests/shoplingStockReadyBarrier.test.mjs tests/monthly-price*.test.mjs tests/receipt-seo-portfolio.test.mjs tests/receipt-on-sale.test.mjs tests/shoplingA21PriceOptionResend.test.mjs tests/internalChinaDirectTargetExecution.test.mjs
+        run: node --experimental-strip-types --test tests/shopling-card-queue.test.mjs tests/shoplingStockReadyBarrier.test.mjs tests/monthly-price*.test.mjs tests/receipt-seo*.test.mjs tests/receipt-on-sale.test.mjs tests/shoplingA21PriceOptionResend.test.mjs tests/internalChinaDirectTargetExecution.test.mjs
       - name: Type check
         run: npx tsc --noEmit
       - name: Restock SMS subscription, channel references and lost-response regression

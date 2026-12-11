@@ -47,7 +47,10 @@ try {
   browser=await chromium.launch({headless:true,...(process.env.RECEIPT_QA_CHROME?{executablePath:process.env.RECEIPT_QA_CHROME}:{})});
   const page=await browser.newPage();const errors=[];page.on("pageerror",e=>errors.push(e.message));
   await page.goto("http://127.0.0.1:"+server.address().port);
-  await page.getByRole("button",{name:"잔여 상품 전 마켓 계정 대조 (송신 없음)"}).click();
+  await page.getByRole("button",{name:"남은 건 대조 · 송신 없음"}).click();
+  await page.getByText("323개 상품 ·",{exact:false}).waitFor();
+  assert.equal(await page.getByText("사이드미러 스퀴즈 · 120601",{exact:false}).count(),0,"기존 제외 건은 처음 열린 잔여 목록에서 숨겨야 한다");
+  await page.getByRole("button",{name:"잔여 상품만 보기"}).click();
   await page.getByText("사이드미러 스퀴즈 · 120601", {exact:false}).waitFor();
   assert.equal(await page.getByRole("button",{name:"확정된 잔여 계정만 실제 송신"}).isDisabled(),true);
   await page.getByRole("button",{name:"제외 1",exact:true}).click();

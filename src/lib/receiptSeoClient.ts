@@ -19,7 +19,7 @@ type ReceiptIntent = {
   };
 };
 function key(draftId: string) {
-  return "commerceOs.receiptSeo.v1." + draftId;
+  return "commerceOs.receiptSeo.cycle.v2." + draftId;
 }
 function save(draftId: string, intent: ReceiptIntent) {
   window.localStorage.setItem(key(draftId), JSON.stringify(intent));
@@ -67,10 +67,21 @@ export async function fetchReceiptSeo(
     throw new Error("입고 SEO 조회 결과를 확인하세요.");
   return data.rows;
 }
+export async function enrollReceiptSeo(draftId:string) {
+  let after="", waiting=0;
+  for (;;) {
+    const page=await json("/api/china-order-manager/receipt-seo",{draftId,action:"enroll",after});
+    waiting+=page.waiting;
+    if(!page.remaining) return waiting;
+    if(!page.after || page.after<=after) throw Error("물갈이 연결 진행 기록 확인 필요");
+    after=page.after;
+  }
+}
 export async function advanceReceiptSeo(
   draftId: string,
   rows: ReceiptSeoResult[],
   start: boolean,
+  onTerminal?: (runIds: string[]) => void,
 ) {
   const advance = async () => {
     const stored = window.localStorage.getItem(key(draftId));
@@ -109,17 +120,21 @@ export async function advanceReceiptSeo(
         action: "receipt_handoff_status",
       });
       if (original?.terminal) {
-        if (original.state !== "completed") {
-          window.localStorage.removeItem(key(draftId));
-          return (
-            original.error ||
-            "기존 전송에 확인할 항목이 있습니다. 마켓별 접수 결과를 확인하세요."
-          );
+        const affected=rows.filter(r=>handoff.ids.includes(r.runId));
+        const awaitingLedger = !affected.length || affected.some(r=>["NEW","READY","ACTIVE"].includes(r.state));
+        onTerminal?.(handoff.ids);
+        // A terminal exception has an original submission. Preserve it for reconciliation;
+        // only other selected cards may be dispatched automatically.
+        const rest=intent.runIds.filter(id=>!handoff.ids.includes(id));
+        if(original.state!=="completed"){
+          if(rest.length)save(draftId,{runIds:rest,batchId:intent.batchId});
+          else window.localStorage.removeItem(key(draftId));
+          return original.error || "원래 마켓 접수의 실패 사유 확인 필요 · 나머지 상품을 이어갑니다.";
         }
-        const rest = intent.runIds.filter((id) => !handoff.ids.includes(id));
         if (rest.length)
           save(draftId, { runIds: rest, batchId: intent.batchId });
         else window.localStorage.removeItem(key(draftId));
+        if (awaitingLedger) return "원래 마켓 접수가 끝났습니다. 원장 반영 확인 대기 · 남은 상품을 이어갑니다.";
         return rest.length
           ? "마켓전송 완료 · 나머지 입고 상품 확인 중"
           : "선택한 입고 상품의 마켓전송 완료";
@@ -129,8 +144,8 @@ export async function advanceReceiptSeo(
       if (handoff.delivered) return "원래 마켓전송 결과 확인 중";
       if (!(await probeExtension()))
         return "Shopling 전송 확장 연결 대기 · 연결 후 기존 작업을 이어갑니다.";
-      if (!original && handoff.submitted && !start)
-        return "원래 등록 요청 결과를 확인 중입니다. 필요하면 기존 작업 이어가기를 누르세요.";
+      if (!original && handoff.submitted)
+        return "원래 등록 요청의 접수 결과를 확인 중입니다.";
       if (!original) {
         handoff.submitted = true;
         save(draftId, intent);
@@ -235,7 +250,7 @@ export async function advanceReceiptSeo(
     const batch = resume.length ? resume : ready;
     if (batch.length) {
       intent.handoff = {
-        ids: batch.map((r) => r.runId),
+        ids: [batch[0].runId],
         mode: resume.length ? "market_only" : "full_pipeline",
         token: createHandoffToken(),
       };

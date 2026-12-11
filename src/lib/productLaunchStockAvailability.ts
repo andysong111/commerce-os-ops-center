@@ -41,9 +41,10 @@ export type ProductLaunchStockAvailability = {
 export function classifyProductLaunchStockAvailability(
   itemInput: unknown,
   stockIndex: ProductLaunchStockStatusIndex,
+  receiptDeferredApproved = false,
 ): ProductLaunchStockAvailability {
   const item = record(itemInput);
-  const exclusion = legacySeoRegistrationExclusion(item);
+  const exclusion = legacySeoRegistrationExclusion(item,receiptDeferredApproved);
   const summarizedExclusion = record(item.seoExclusion);
   const archived = Boolean(text(item.archivedAt));
   const optionSources = readOptionSources(item);

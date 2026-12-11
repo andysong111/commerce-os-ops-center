@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import test from "node:test";
 import * as v2 from "../src/lib/keywordEngineElonLabV2.ts";
+import * as receiptSeoCardScope from "../src/lib/receiptSeoCardScope.ts";
 import * as materialReadiness from "../src/lib/productLaunchSeoMaterialReadiness.ts";
 import * as chain from "../src/lib/seoBulkSourceFallback.ts";
 import * as seoRequiredKeywords from "../src/lib/seoRequiredKeywords.ts";
@@ -210,7 +211,8 @@ function routeFixture(authorized = true, readReceiptSeoReport = noCall) {
   let reads = 0;
   const route = loadModule("src/app/api/seo-run-jobs/route.ts", {
     "next/server": { after: () => {} },
-    "@/lib/receiptSeoStore": { readReceiptSeoReport },
+    "@/lib/receiptSeoCardScope": receiptSeoCardScope,
+    "@/lib/receiptSeoStore": { readReceiptSeoReport, loadReceiptCardScope: async () => undefined },
     "@/lib/seoBulkShoplingSource": { seoBulkShoplingGoodsKeys: adapter().seoBulkShoplingGoodsKeys },
     "@/lib/productLaunchSeoMaterialReadiness": materialReadiness,
     "@/lib/legacySeoRegistrationPolicy": {

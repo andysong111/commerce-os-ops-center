@@ -30,10 +30,11 @@ export function legacySeoRegistrationExclusionFromPolicy(
 
 export function legacySeoRegistrationExclusion(
   itemInput: unknown,
+  receiptDeferredApproved = false,
 ): LegacySeoRegistrationExclusion {
   const item = record(itemInput);
   const catalog = seoCatalogExclusion(item.modelNumber ?? item.model_number);
-  if (catalog.excluded) {
+  if (catalog.excluded && !(receiptDeferredApproved && catalog.code === "USER_DEFERRED")) {
     return { excluded: true, reason: catalog.reason };
   }
   const explicit = legacySeoRegistrationExclusionFromPolicy(

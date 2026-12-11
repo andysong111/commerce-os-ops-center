@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  verifiedMallPricesFromResult,
   canonicalPricePolicyResultMessage,
   extractCanonicalPriceTargetsFromTrackerItem,
   isCanonicalPricePolicyResultSuccess,
@@ -212,6 +213,7 @@ export function ProductLaunchTrackerCanonicalPriceBridge() {
           requestId,
           goodsKeyCount: targets.goodsKeys.length,
           completedAt: new Date().toISOString(),
+          verifiedMallRows: verifiedMallPricesFromResult(priceResult),
           message: "중앙 가격정책 적용과 검증을 완료했습니다.",
         });
         await saveTrackerState(trackerState);

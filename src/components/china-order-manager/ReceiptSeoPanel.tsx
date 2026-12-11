@@ -2,12 +2,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReceiptSeoResult } from "@/lib/receiptSeoPortfolio";
 import {
-  advanceReceiptSeo,
   fetchReceiptSeo,
-  hasReceiptSeoIntent,
 } from "@/lib/receiptSeoClient";
 
-export function ReceiptSeoPanel({ draftId }: { draftId: string }) {
+import { advanceReceiptCycle, hasReceiptCycleIntent } from "@/lib/receiptCycleClient";
+
+export function ReceiptSeoPanel({ draftId, month }: { draftId: string; month:string }) {
   const [rows, setRows] = useState<ReceiptSeoResult[]>([]);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -23,9 +23,9 @@ export function ReceiptSeoPanel({ draftId }: { draftId: string }) {
         const current = await fetchReceiptSeo(draftId);
         if (!mounted.current) return;
         setRows(current);
-        if (start || hasReceiptSeoIntent(draftId)) {
-          const result = await advanceReceiptSeo(draftId, current, start);
-          if (mounted.current) setMessage(result);
+        if (start || hasReceiptCycleIntent(draftId)) {
+          await advanceReceiptCycle(draftId,month,current,start,()=>mounted.current,s=>{if(mounted.current)setMessage(s);});
+          if(mounted.current)setRows(await fetchReceiptSeo(draftId));
         } else setMessage("");
       } catch (e) {
         if (mounted.current)
@@ -36,11 +36,11 @@ export function ReceiptSeoPanel({ draftId }: { draftId: string }) {
         running.current = false;
         if (mounted.current) {
           setBusy(false);
-          setPending(hasReceiptSeoIntent(draftId));
+          setPending(hasReceiptCycleIntent(draftId));
         }
       }
     },
-    [draftId],
+    [draftId,month],
   );
   useEffect(() => {
     mounted.current = true;
@@ -86,7 +86,7 @@ export function ReceiptSeoPanel({ draftId }: { draftId: string }) {
       </h4>
       <p className="my-2">
         {rows.length
-          ? `물갈이 대상 B코드 ${rows.length}개 · 등록 가능 상품 ${ready}개 · 보류 B코드 ${rows.filter((r) => r.state === "HOLD").length}개`
+          ? `실입고 B코드 ${rows.length}개 · 이번 차시 그룹 ${rows.length*6}칸 중 물갈이 편입 ${rows.reduce((n,r)=>n+(r.groups?.filter(g=>g.enrolled).length??0),0)}칸 · 등록 가능 상품 ${ready}개 · 보류 B코드 ${rows.filter((r) => r.state === "HOLD").length}개`
           : busy
             ? "입고 원장 확인 중"
             : message
@@ -106,6 +106,7 @@ export function ReceiptSeoPanel({ draftId }: { draftId: string }) {
                 {r.reason}
                 <br />
                 {r.rotation}
+                {r.groups?.map(g=><div key={g.profile}>{g.profile} · {g.goodsKey} · {g.enrolled ? "물갈이 편입" : g.sent ? "마켓 번호 확인 중" : "송신 결과 대기"}</div>)}
               </li>
             ))}
           </ul>
@@ -114,11 +115,11 @@ export function ReceiptSeoPanel({ draftId }: { draftId: string }) {
       <div className="flex flex-wrap gap-2">
         <button
           type="button"
-          disabled={busy || (!ready && !pending)}
+          disabled={busy || !rows.length}
           className="rounded bg-cyan-300 px-3 py-2 font-bold text-slate-950 disabled:opacity-40"
           onClick={() => void refresh(true)}
         >
-          {pending ? "기존 등록 작업 이어가기" : "입고건 SEO 대량등록"}
+          {pending ? "확정 수정·새 SEO 등록 이어가기" : "확정 수정·새 SEO 등록 실행"}
         </button>
         <button
           type="button"

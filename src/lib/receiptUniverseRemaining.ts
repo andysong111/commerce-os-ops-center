@@ -10,8 +10,9 @@ import type { RemainingKind, RemainingScope } from "./receiptUniverseRemainingFi
 export { remainingFilters, type RemainingFilter, type RemainingScope } from "./receiptUniverseRemainingFilters.ts";
 
 export type ReceiptHistory = {
+  id?:string;
   input_snapshot: { rows: CorrectionRow[]; remainingReviewId?:string };
-  result_snapshot: { index: number; outcomes: { id: string; result: string; target?: number|null; observed?: StorefrontObservation; marketChecked?:boolean; beforeWrites?:boolean; receipts?:{rows:{id:string;outcome:string}[]}[] }[] };
+  result_snapshot: { index: number; outcomes: { id: string; result: string; target?: number|null; observed?: StorefrontObservation; marketChecked?:boolean; beforeWrites?:boolean; stages?:string[]; receipts?:{popup?:number; frame?:number; token?:string; rows:{id:string;outcome:string}[]}[] }[] };
   finished_at?: string | null;
   source_event_id?: string;
 };

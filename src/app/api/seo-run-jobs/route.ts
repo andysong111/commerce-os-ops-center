@@ -1,4 +1,5 @@
-import { readReceiptSeoReport } from "@/lib/receiptSeoStore";
+import { receiptScopedCard } from "@/lib/receiptSeoCardScope";
+import { loadReceiptCardScope, readReceiptSeoReport } from "@/lib/receiptSeoStore";
 import { seoBulkShoplingGoodsKeys } from "@/lib/seoBulkShoplingSource";
 import { productLaunchSeoMaterialReadiness } from "@/lib/productLaunchSeoMaterialReadiness";
 import { legacySeoRegistrationExclusion } from "@/lib/legacySeoRegistrationPolicy";
@@ -237,6 +238,7 @@ export async function POST(request: NextRequest) {
         { status: 400 },
       );
     }
+    const receiptBasis = new Map<string,{receiptOptionBcodes:string[];receiptCostHash:string}>();
     const receiptRuns = requested.filter(run => run.runId.startsWith("seo-run-receipt-"));
     if (receiptRuns.length || body.receiptDraftId !== undefined || requested.some(r => r.autoQueueShoplingRegistration)) {
       if (body.receiptDraftId !== undefined && (typeof body.receiptDraftId !== "string" || receiptRuns.length !== requested.length)) {
@@ -253,6 +255,10 @@ export async function POST(request: NextRequest) {
           return Response.json({ok:false, message:"입고·가격·판매중·마켓 근거가 변경됐습니다. 현재 대상을 확인하세요."}, {status:409});
         }
         // Recheck the market proof and capacity after generation, at the actual handoff.
+        if(body.receiptDraftId && run.runId.startsWith("seo-run-receipt-cycle-")){
+          if(!rows[0].costHash || rows.some(r=>r.costHash!==rows[0].costHash))return Response.json({ok:false,message:"입고 가격 승인 범위 변경"},{status:409});
+          receiptBasis.set(run.runId,{receiptOptionBcodes:rows.map(r=>r.barcode).sort(),receiptCostHash:rows[0].costHash});
+        }
         run.autoQueueShoplingRegistration = false;
       }
     }
@@ -306,18 +312,21 @@ export async function POST(request: NextRequest) {
     const missing: string[] = [];
     const excluded: string[] = [];
     for (const run of requested) {
-      const item = itemById.get(run.itemId);
-      if (!item) {
+      const originalItem = itemById.get(run.itemId);
+      if (!originalItem) {
         missing.push(run.itemId);
         continue;
       }
-      const registrationExclusion = legacySeoRegistrationExclusion(item);
+      const scope = typeof body.receiptDraftId==="string" && receiptBasis.has(run.runId)
+        ? await loadReceiptCardScope(context.identity.userId,body.receiptDraftId,run.itemId) : undefined;
+      const item = receiptScopedCard(originalItem,scope);
+      const registrationExclusion = legacySeoRegistrationExclusion(item,!!scope);
       if (registrationExclusion.excluded) {
         const model = text(item.modelNumber) || run.itemId;
         excluded.push(`${model}:${registrationExclusion.reason || "SEO 등록 제외"}`);
         continue;
       }
-      const stock = classifyProductLaunchStockAvailability(item, stockIndex);
+      const stock = classifyProductLaunchStockAvailability(item, stockIndex,!!scope);
       const stockBlockReason = productLaunchStockBlockReason(stock);
       if (stockBlockReason) {
         const model = text(item.modelNumber) || run.itemId;
@@ -346,7 +355,7 @@ export async function POST(request: NextRequest) {
         );
         continue;
       }
-      const url = sourceUrl(item);
+      const url = scope?.supplierUrl ?? sourceUrl(item);
       const category = text(item.shoplingCategory);
       const exclusions = [
         ...historicalMallTitles(item),
@@ -362,11 +371,12 @@ export async function POST(request: NextRequest) {
         source_url: url,
         run_created_at: run.runCreatedAt,
         input_payload: {
+          ...(typeof body.receiptDraftId === "string" && { receiptDraftId: body.receiptDraftId, ...receiptBasis.get(run.runId) }),
           launchItemId: run.itemId,
           modelNumber: text(item.modelNumber),
           productName: text(item.productName),
           sourceUrl: url,
-          shoplingGoodsKeys: seoBulkShoplingGoodsKeys(item),
+          shoplingGoodsKeys: scope?.sourceGoodsKeys ?? seoBulkShoplingGoodsKeys(item),
           optionText: optionText(item),
           supportingText: [category, text(item.productName), text(item.modelNumber)]
             .filter(Boolean)

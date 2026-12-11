@@ -10,13 +10,13 @@ const tools = createRequire(
 );
 const { build } = tools("esbuild"),
   { chromium } = tools("playwright");
-const draftId = "fast-purchase-draft:5cabcbeeffd1b884a074";
+const draftId = "fast-purchase-draft:00000000000000000001";
 const bundle = await build({
   stdin: {
     contents: `
 import React from 'react';import {createRoot} from 'react-dom/client';
 import {ReceiptSeoPanel} from './src/components/china-order-manager/ReceiptSeoPanel';
-createRoot(document.querySelector('main')).render(<ReceiptSeoPanel draftId="${draftId}"/>);
+createRoot(document.querySelector('main')).render(<ReceiptSeoPanel draftId="${draftId}" month="2026-11"/>);
 `,
     resolveDir: process.cwd(),
     loader: "tsx",
@@ -67,9 +67,11 @@ try {
     generations = 0,
     handoffs = 0,
     terminal = false,
+    partialFailure = false,
     acceptedToken = "";
-  const rows = () =>
-    phase === "empty"
+  const rows = () => partialFailure
+    ? [row("BCE6-1","RESUME","기존 상품번호 확인 중",{groups:[{sent:true,enrolled:false}]})]
+    : phase === "empty"
       ? []
       : [
           row("BCE6-1", phase, "같은 상품의 첫 옵션"),
@@ -94,6 +96,10 @@ try {
     );
     return r.fulfill({ json: { ok: true, rows: rows() } });
   });
+  await page.route("**/api/china-order-manager/receipt-universe/remaining?*",r=>r.fulfill({json:{
+    draftId,month:"2026-11",range:"cycle",ids:[],active:false,revision:"fixture",auditId:"fixture-audit"
+  }}));
+  await page.route("**/api/china-order-manager/receipt-seo", r=>r.fulfill({json:{ok:true,waiting:1,remaining:false}}));
   await page.route("**/api/seo-run-jobs", (r) => {
     const d = r.request().postDataJSON();
     assert.equal(d.receiptDraftId, draftId);
@@ -118,7 +124,7 @@ try {
                 orchestrationId: "original",
                 activeAgent: false,
                 terminal,
-                state: terminal ? "completed" : "market_ready",
+                state: terminal ? (partialFailure ? "completed_with_exceptions" : "completed") : "market_ready",
               }
             : null,
         },
@@ -166,7 +172,7 @@ try {
     });
   });
   await page.goto("http://127.0.0.1:" + server.address().port);
-  const newButton = page.getByRole("button", { name: "입고건 SEO 대량등록" });
+  const newButton = page.getByRole("button", { name: "확정 수정·새 SEO 등록 실행" });
   await page.getByText("입고확정 후 대상 B코드가 여기에 표시됩니다.").waitFor();
   assert.ok(await newButton.isDisabled());
   phase = "NEW";
@@ -189,7 +195,7 @@ try {
   await page.getByText(/원래 마켓전송 결과 확인 중/).waitFor();
   assert.equal(handoffs, 1);
   assert.equal(created, 1);
-  await page.getByRole("button", { name: "기존 등록 작업 이어가기" }).click();
+  await page.getByRole("button", { name: "확정 수정·새 SEO 등록 이어가기" }).click();
   await page.getByText(/원래 마켓전송 결과 확인 중/).waitFor();
   assert.equal(handoffs, 1);
   terminal = true;
@@ -199,6 +205,18 @@ try {
   assert.equal(generations, 1);
   assert.equal(created, 1);
   assert.equal(handoffs, 1);
+  partialFailure=true;
+  await page.evaluate(([id,run,token])=>{
+    const proof={draftId:id,month:"2026-11",ids:[],revision:"fixture",auditId:"fixture-audit"};
+    localStorage.setItem("commerceOs.receiptCycle.v1."+id,JSON.stringify({proof,runIds:[run],phase:"seo"}));
+    localStorage.setItem("commerceOs.receiptSeo.cycle.v2."+id,JSON.stringify({runIds:[run],batchId:"fixture",handoff:{ids:[run],mode:"market_only",token,submitted:true,delivered:true}}));
+  },[draftId,runId,acceptedToken]);
+  for(let i=0;i<2;i++){
+    await page.reload();
+    await page.getByText("등록된 마켓 상품번호와 물갈이 편입 결과 확인 중").waitFor();
+    assert.equal(created,1);
+    assert.equal(handoffs,1);
+  }
   console.log(
     "PASS receipt SEO actual UI: empty intake, two sibling options, held row, stable queue, reload recovery, exact original handoff, later card excluded",
   );
