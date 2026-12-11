@@ -27,10 +27,14 @@ export function checkReceiptCardScope(scope: ReceiptCardScope, owner: string, dr
       l.supplierOption===o.supplierOption && Boolean(o.label?.trim()) && /^\d{12}$/.test(o.optionBarcodeNo) &&
       projections.get(o.barcode)===o.optionBarcodeNo;
   })) throw Error("승인된 입고 옵션·수량·원가·숫자 바코드가 현재 원장과 다릅니다.");
-  if (approvalStatus !== "SUCCEEDED") {
-    const next = timing === "final_review" ? "다른 상품 처리 후 마지막에 등록 여부 확인" : "등록 승인 대기";
-    throw Error(`${scope.model} ${scope.productName} · 입고 옵션 ${scope.options.length}개 대조 완료 · ${next}`);
-  }
+  const reason = receiptCardReviewReason(scope,approvalStatus,timing);
+  if (reason) throw Error(reason);
+}
+
+export function receiptCardReviewReason(scope:ReceiptCardScope, status:string, timing:string) {
+  if (status === "SUCCEEDED") return undefined;
+  const next = timing === "final_review" ? "다른 상품 처리 후 마지막에 등록 여부 확인" : "등록 승인 대기";
+  return `${scope.model} ${scope.productName} · 입고 옵션 ${scope.options.length}개 대조 완료 · ${next}`;
 }
 
 export function receiptScopedCard(item: Row, scope?: ReceiptCardScope): Row {

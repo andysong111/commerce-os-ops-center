@@ -74,6 +74,7 @@ export type ReceiptSeoCard = {
   name: string;
   materialError: string;
   approvedForReceipt?: boolean;
+  warehouseReview?: { revision: string; options: string[] };
   excluded?: string;
   explicitUnits?: Record<string, number>;
   priorUpload: boolean;
@@ -98,6 +99,8 @@ export type ReceiptSeoResult = {
   rotation: string;
   markets: number;
   costHash?: string;
+  preparation?: "can_prepare" | "prepared";
+  warehouseReview?: { revision: string; options: string[] };
   groups?: { profile: string; goodsKey: string; sent: boolean; enrolled: boolean }[];
 };
 export type ReceiptSeoBudget = {

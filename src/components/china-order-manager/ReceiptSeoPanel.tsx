@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReceiptSeoResult } from "@/lib/receiptSeoPortfolio";
 import {
   fetchReceiptSeo,
+  prepareReceiptSeo,
+  confirmReceiptWarehouse,
 } from "@/lib/receiptSeoClient";
 
 import { advanceReceiptCycle, hasReceiptCycleIntent } from "@/lib/receiptCycleClient";
@@ -67,6 +69,36 @@ export function ReceiptSeoPanel({ draftId, month }: { draftId: string; month:str
       .filter((r) => ["NEW", "READY", "RESUME"].includes(r.state))
       .map((r) => r.itemId),
   ).size;
+  const prepareRows = rows.filter(r=>r.preparation==="can_prepare");
+  const prepCount = Math.min(250,new Set(prepareRows.map(r=>r.runId)).size);
+  const warehouse = [...new Map(rows.filter(r=>r.warehouseReview).map(r=>[r.itemId,r])).values()];
+  async function prepareOrConfirm(row?:ReceiptSeoResult) {
+    if (running.current || hasReceiptCycleIntent(draftId)) return;
+    running.current = true;
+    setBusy(true);
+    setMessage("");
+    try {
+      let result;
+      if (row?.warehouseReview) {
+        await confirmReceiptWarehouse(draftId,row.itemId,row.warehouseReview.revision);
+        result = row.model+" 창고 확인 저장 완료";
+      } else {
+        result = await prepareReceiptSeo(draftId,prepareRows);
+      }
+      if (mounted.current) setMessage(result);
+    } catch (error) {
+      if (mounted.current) setMessage(error instanceof Error ? error.message : "준비 결과 확인 필요");
+    } finally {
+      try {
+        const updated = await fetchReceiptSeo(draftId);
+        if (mounted.current) setRows(updated);
+      } catch {
+        if (mounted.current) setMessage(previous=>previous+" · 최신 상태를 보려면 결과 새로고침을 누르세요.");
+      }
+      running.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
   const labels = {
     HOLD: "보류",
     NEW: "등록 가능",
@@ -112,6 +144,17 @@ export function ReceiptSeoPanel({ draftId, month }: { draftId: string; month:str
           </ul>
         </details>
       )}
+      {prepCount > 0 && <div className="mb-3 space-y-1">
+        <p>등록 자리를 기다리는 {prepareRows.length}개 B코드의 SEO 상품명을 먼저 준비할 수 있습니다.</p>
+        <button type="button" disabled={busy || pending} className="rounded border border-cyan-500 px-3 py-2 disabled:opacity-40"
+          onClick={()=>void prepareOrConfirm()}>새 회차 SEO 자료 먼저 준비 ({prepCount}상품 · 마켓 송신 없음)</button>
+      </div>}
+      {warehouse.map(row=><details key={row.itemId} className="mb-3">
+        <summary>창고 실물 확인 대기 · {row.model}</summary>
+        <p>{row.reason}</p><p>{row.warehouseReview!.options.join(" · ")}</p>
+        <button type="button" disabled={busy || pending} className="rounded border border-slate-500 px-3 py-2 disabled:opacity-40"
+          onClick={()=>void prepareOrConfirm(row)}>실물·옵션 일치 확인 저장 (송신 없음)</button>
+      </details>)}
       <div className="flex flex-wrap gap-2">
         <button
           type="button"

@@ -1,4 +1,5 @@
 import { receiptScopedCard } from "@/lib/receiptSeoCardScope";
+import { isSameOriginOpsRequest } from "@/lib/opsLoginBypass";
 import { loadReceiptCardScope, readReceiptSeoReport } from "@/lib/receiptSeoStore";
 import { seoBulkShoplingGoodsKeys } from "@/lib/seoBulkShoplingSource";
 import { productLaunchSeoMaterialReadiness } from "@/lib/productLaunchSeoMaterialReadiness";
@@ -228,6 +229,12 @@ export async function POST(request: NextRequest) {
   if (action === "enqueue") {
     const fallbackBatchId = normalizeBatchId(body.batchId);
     const requested = normalizeRequestedRuns(body.runs, fallbackBatchId);
+    const preparation = body.receiptPreparation === undefined ? null : record(body.receiptPreparation);
+    if (preparation && !isSameOriginOpsRequest(request)) return new Response(null,{status:403});
+    if (preparation && (!body.receiptDraftId || requested.length !== Object.keys(preparation).length ||
+      requested.some(r=>r.autoQueueShoplingRegistration || !r.runId.startsWith("seo-run-receipt-cycle-")))) {
+      return Response.json({ok:false,message:"이번 차시의 SEO 자료 준비 대상을 다시 확인하세요."},{status:409});
+    }
     if (!requested.length) {
       return Response.json(
         {
@@ -251,7 +258,11 @@ export async function POST(request: NextRequest) {
       }
       for (const run of receiptRuns) {
         const rows = report.rows.filter(row => row.itemId === run.itemId && row.runId === run.runId);
-        if (!rows.length || rows.some(row => !["NEW","ACTIVE","READY"].includes(row.state))) {
+        const permitted = preparation
+          ? rows.every(row => row.costHash && row.costHash === preparation[run.runId] &&
+            (row.preparation === "can_prepare" || row.state === "NEW"))
+          : rows.every(row => ["NEW","ACTIVE","READY"].includes(row.state));
+        if (!rows.length || !permitted) {
           return Response.json({ok:false, message:"입고·가격·판매중·마켓 근거가 변경됐습니다. 현재 대상을 확인하세요."}, {status:409});
         }
         // Recheck the market proof and capacity after generation, at the actual handoff.
