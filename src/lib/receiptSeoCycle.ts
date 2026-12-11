@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { internalPriceGroupTarget } from "./internalChinaPriceGroupPolicy.ts";
+import { buildInternalMallPriceTargets, internalPriceGroupTarget } from "./internalChinaPriceGroupPolicy.ts";
+import { getMarketsForProductGroup } from "./productGroupMarketRegistry.ts";
 import { PRODUCT_LAUNCH_CHANNELS } from "./productLaunchTrackerShopling.ts";
 import { marketOnlyLedgerSafety } from "./shoplingMarketAutoResumePolicy.ts";
 import { selectReceiptSeoOptionCosts, type ReceiptSeoReportInput, type ReceiptSeoResult } from "./receiptSeoPortfolio.ts";
@@ -60,6 +61,29 @@ const array = (v: unknown): unknown[] => Array.isArray(v) ? v : [];
 const strings = (v: unknown) => array(v).map(String);
 const sent = (v: unknown) => v === "sent" || v === "already_registered";
 
+export function receiptSavedMarketPricesMatch(payload: Row, result: Row, policy: Row) {
+  if (!payload.receiptDraftId || !payload.receiptRunId || policy.receiptRunId !== payload.receiptRunId || policy.status !== "success" || !policy.requestId) return false;
+  const groups = verifiedCycleChannels(payload,result,String(payload.receiptDraftId));
+  const prices = array(policy.verifiedMallRows).map(object);
+  const barcodes = array(payload.receiptOptionCosts).map(c=>object(c).barcode);
+  return groups.length === PRODUCT_LAUNCH_CHANNELS.length && groups.every(group => {
+    if (!barcodes.length || group.codes.length !== barcodes.length) return false;
+    const channel = array(payload.channels).map(object).find(c=>c.label===group.profile)!;
+    const accounts = getMarketsForProductGroup(group.profile);
+    const options = array(channel.options).map(object).filter(o=>barcodes.includes(o.barcode));
+    return accounts.length>0 && accounts.every(account=>{
+      const saved = prices.filter(r=>r.goodsKey===group.goodsKey && r.mallKey===account.mallKey);
+      if(saved.length!==1 || !Number.isSafeInteger(saved[0].sale) || Number(saved[0].sale)<=0 ||
+        saved[0].consumer!==Number(saved[0].sale)*2) return false;
+      return options.every(o=>{
+        const target=buildInternalMallPriceTargets({productGroup:group.profile,groupTargetPrice:o.finalSalePriceKrw})
+          .find(m=>m.mallKey===account.mallKey);
+        return target && target.targetPrice===Number(saved[0].sale)+Number(o.additionalAmountKrw);
+      });
+    });
+  });
+}
+
 export function verifiedCycleChannels(payload: Row, result: Row, draftId: string): ReceiptUploadChannel[] {
   if (!draftId || payload.receiptDraftId !== draftId) return [];
   const costs = array(payload.receiptOptionCosts).map(object);
@@ -109,7 +133,8 @@ export function buildReceiptCycle(input: ReceiptSeoReportInput, draftId: string)
       rotation:"이번 입고 새 회차 · 물갈이 편입 대기", reason:card ? "" : cards.length ? "여러 출시 카드의 B코드가 겹칩니다." : "연결할 출시 카드가 없습니다." };
   });
   let marketSlots = input.marketSlots, productSlots = input.productSlots;
-  for (const id of [...covered].sort()) {
+  const approvedIds = new Set(input.cards.filter(card => card.approvedForReceipt).map(card => card.id));
+  for (const id of [...covered].sort((a,b) => Number(approvedIds.has(b)) - Number(approvedIds.has(a)) || a.localeCompare(b))) {
     const items = rows.filter(r => r.itemId === id);
     if (!items.length) continue;
     const card = input.cards.find(c => c.id === id)!;

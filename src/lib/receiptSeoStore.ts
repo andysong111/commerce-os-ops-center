@@ -273,6 +273,7 @@ export async function readReceiptSeoReport(
       model: text(item.modelNumber),
       name: text(item.productName),
       materialError: material.errors[0] || "",
+      approvedForReceipt: Boolean(approval && !approvalError),
       excluded: approvalError || exclusion.reason,
       priorUpload:
         [row.shopling_upload_status, row.market_registration_status].some(

@@ -143,6 +143,16 @@ export function extractCanonicalPriceTargetsFromTrackerItem(
   return buildTargets(rows);
 }
 
+export function verifiedMallPricesFromResult(value: unknown) {
+  const rows = record(record(value).summary).rows;
+  return Array.isArray(rows) ? rows.map(record).filter(row => row.required === true).map(row => ({
+    goodsKey: text(row.goods_key),
+    mallKey: text(row.mall_key),
+    sale: Number(row.verified_sale_price),
+    consumer: Number(row.verified_list_price),
+  })) : [];
+}
+
 export function isCanonicalPricePolicyResultSuccess(
   value: unknown,
   expected: number | readonly string[],

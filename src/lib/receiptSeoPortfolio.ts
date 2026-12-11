@@ -73,6 +73,7 @@ export type ReceiptSeoCard = {
   model: string;
   name: string;
   materialError: string;
+  approvedForReceipt?: boolean;
   excluded?: string;
   explicitUnits?: Record<string, number>;
   priorUpload: boolean;

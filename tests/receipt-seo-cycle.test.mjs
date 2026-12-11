@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { loadPurchaseCycleModule } from "./helpers/purchaseCycleHarness.mjs";
 import { checkReceiptCardScope, receiptScopedCard } from "../src/lib/receiptSeoCardScope.ts";
 import { legacySeoRegistrationExclusion } from "../src/lib/legacySeoRegistrationPolicy.ts";
 import { PRODUCT_LAUNCH_CHANNELS as channels } from "../src/lib/productLaunchTrackerShopling.ts";
-import { internalPriceGroupTarget } from "../src/lib/internalChinaPriceGroupPolicy.ts";
-import { buildReceiptCycle, receiptMarketBudget, enrolledReceiptBarcodeProofs, receiptCycleComplete, receiptCycleCostHash, receiptCycleRunId, verifiedCycleChannels } from "../src/lib/receiptSeoCycle.ts";
+import { buildInternalMallPriceTargets, internalPriceGroupTarget } from "../src/lib/internalChinaPriceGroupPolicy.ts";
+import { buildReceiptCycle, receiptSavedMarketPricesMatch, receiptMarketBudget, enrolledReceiptBarcodeProofs, receiptCycleComplete, receiptCycleCostHash, receiptCycleRunId, verifiedCycleChannels } from "../src/lib/receiptSeoCycle.ts";
 import { receiptExplicitUnits } from "../src/lib/receiptSeoPortfolio.ts";
 import { recoveredMarketProof, receiptHandoff } from "../src/lib/receiptRemainingDisposition.ts";
 import { batchFor, initialProgress } from "../src/lib/receiptCorrectionExecution.ts";
@@ -46,6 +47,14 @@ test("receipt draft scopes fresh rounds; completed November does not cover Decem
   assert.equal(check({registry:registry.slice(0,5)})[0].state,"HOLD");
   assert.equal(check({ledger:[...ledger.slice(0,5),{...ledger[5],status:"claimed",market_status:"submit_armed"}]})[0].state,"HOLD");
 });
+test("an explicitly approved receipt is first when the current registration allowance is one item",()=>{
+  const otherCode="BCC3-3";
+  const rows=check({jobs:[],marketSlots:1,lines:[line,{...line,barcode:otherCode}],
+    cards:[cardRow,{...cardRow,id:"z",codes:[otherCode],approvedForReceipt:true}]});
+  assert.equal(rows.find(r=>r.barcode===otherCode).state,"NEW");
+  assert.equal(rows.find(r=>r.barcode===barcode).state,"HOLD");
+});
+
 test("six original groups must contain each received option for this round at its own policy price",()=>{
   const changed=structuredClone(payload);
   changed.channels[2].options[0].finalSalePriceKrw+=10;
@@ -57,6 +66,55 @@ test("six original groups must contain each received option for this round at it
   assert.equal(enrolledReceiptBarcodeProofs(members.slice(1)).size,0);
   assert.equal(enrolledReceiptBarcodeProofs([...members,{...members[0],runId:"unrelated"}]).size,0);
 });
+test("market submission requires saved mall prices for these six keys and the received options",()=>{
+  const scoped={...payload,receiptRunId:run};
+  const verifiedMallRows=prices.flatMap((p,i)=>buildInternalMallPriceTargets({productGroup:p.label,groupTargetPrice:p.salePrice})
+    .map(m=>({goodsKey:goods[i],mallKey:m.mallKey,sale:m.targetPrice,consumer:m.targetPrice*2})));
+  const policy={status:"success",receiptRunId:run,requestId:"price-run",verifiedMallRows};
+  const matches=(p=policy)=>receiptSavedMarketPricesMatch(scoped,{rows:channelRows},p);
+  assert.ok(matches());
+  assert.equal(matches({...policy,receiptRunId:"previous-month"}),false);
+  const ably=verifiedMallRows.find(r=>r.mallKey==="SMALL_00112");
+  assert.equal(ably.sale,prices.find(p=>p.label==="소매1").salePrice+3000);
+  assert.equal(matches({...policy,verifiedMallRows:verifiedMallRows.filter(r=>r!==ably)}),false);
+  assert.equal(matches({...policy,verifiedMallRows:verifiedMallRows.map(r=>r===ably?{...r,sale:r.sale-3000,consumer:(r.sale-3000)*2}:r)}),false);
+  assert.equal(matches({...policy,verifiedMallRows:[...verifiedMallRows,ably]}),false);
+  assert.equal(matches({...policy,status:"pending"}),false);
+  assert.equal(matches({...policy,verifiedMallRows:verifiedMallRows.map(r=>({...r,goodsKey:"999999"}))}),false);
+});
+
+test("waiting for receipt prices preserves the marketplace queue until this original job is ready",async()=>{
+  const id="ad9bedc1-0603-4e18-bd40-47f8c9744ca4";
+  const scoped={...payload,receiptRunId:run};
+  const now=new Date().toISOString();
+  const tables={
+    shopling_market_auto_orchestrations:{id:"market",owner_id:owner,run_ids:[run],created_at:now,state:"waiting_upload"},
+    seo_run_jobs:[{run_id:run,registration_status:"success",registration_job_id:id}],
+    product_launch_upload_jobs:[{id,launch_item_id:card,payload:scoped,result:{rows:channelRows},completed_at:now}],
+    product_launch_items:[{item_id:card,policy:{status:"pending",receiptRunId:run}}]
+  };
+  const db={from(table){
+    assert.ok(Object.hasOwn(tables,table));
+    const query={select(){return this},eq(){return this},in(){return this},limit(){return this},maybeSingle(){return this},
+      then(resolve){resolve({data:tables[table]})}};
+    return query;
+  }};
+  const turns=[];
+  const server=loadPurchaseCycleModule("src/lib/shoplingMarketAutoOrchestrationServer.ts",{
+    "./receiptSeoCycle":{receiptSavedMarketPricesMatch},"./shoplingCardQueueStore":{updateCardQueue(input){turns.push(input.action);return {state:"queued",position:1}}},
+    "@/lib/supabase/admin":{createSupabaseAdminClient:()=>db},"@/lib/seoRunJobServer":{},
+    "@/lib/shoplingMarketAutoResumePolicy":{normalizeMarketAutoRunIds:values=>values},"@/lib/seoShoplingProductDbCapacity":{},
+    "@/lib/shoplingMarketAutoReconnectPolicy":{},"@/lib/seoProhibitedKeywordPolicy":{}
+  });
+  for(let poll=0;poll<2;poll++) assert.equal((await server.pollMarketAutoAgent("token","agent")).reason,"receipt_mall_price_readback");
+  assert.deepEqual(turns,[]);
+  tables.product_launch_items[0].policy={status:"success",receiptRunId:run,requestId:"original",
+    verifiedMallRows:prices.flatMap((price,i)=>buildInternalMallPriceTargets({productGroup:price.label,groupTargetPrice:price.salePrice})
+      .map(m=>({goodsKey:goods[i],mallKey:m.mallKey,sale:m.targetPrice,consumer:m.targetPrice*2})))};
+  assert.equal((await server.pollMarketAutoAgent("token","agent")).queuePosition,1);
+  assert.deepEqual(turns,["take"]);
+});
+
 test("receipt account fallback uses one bounded allowance per verified Shopling readback",()=>{
   const market={blocked:true,safeBatchCount:0,reasonCodes:["REQUIRED_MARKET_CAPACITY_MISSING"]};
   const product={blocked:false,safeNewProductCount:650};

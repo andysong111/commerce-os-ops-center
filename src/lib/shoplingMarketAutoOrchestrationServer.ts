@@ -1,3 +1,4 @@
+import { receiptSavedMarketPricesMatch } from "./receiptSeoCycle";
 import { updateCardQueue } from "./shoplingCardQueueStore";
 import type { ReceiptSeoBudget } from "./receiptSeoPortfolio";
 import { createHash, randomBytes } from "node:crypto";
@@ -990,6 +991,30 @@ function marketCardTurn(orchestrationId: string, action: "take" | "leave") {
   return updateCardQueue({ id, key: id, secret: id, label: "SEO 마켓 전송", kind: "market", action });
 }
 
+async function receiptPriceReadbackState(db: AdminClient, ownerId: string, jobIds: string[], runIds: string[], createdAt: string) {
+  const uploads = await db.from(UPLOAD_TABLE).select("id,launch_item_id,payload,result,completed_at")
+    .eq("owner_id", ownerId).in("id", jobIds);
+  if (uploads.error) throw Error(uploads.error.message);
+  const jobs = array(uploads.data).map(record);
+  if (jobs.length !== jobIds.length) return "hold";
+  const items = await db.from("product_launch_items").select("item_id,policy:item_payload->pricePolicy")
+    .eq("owner_id", ownerId).in("item_id", jobs.map(job => text(job.launch_item_id)));
+  if (items.error) throw Error(items.error.message);
+  const policies = new Map(array(items.data).map(record).map(item => [text(item.item_id), record(item.policy)]));
+  let pending = false;
+  for (const job of jobs) {
+    const payload = record(job.payload);
+    const policy = policies.get(text(job.launch_item_id)) ?? {};
+    if (!runIds.includes(text(payload.receiptRunId))) return "hold";
+    if (receiptSavedMarketPricesMatch(payload, record(job.result), policy)) continue;
+    const completedAt = Date.parse(text(job.completed_at || createdAt));
+    if (policy.status === "failed" || policy.status === "success" || !Number.isFinite(completedAt) ||
+        Date.now() - completedAt > 30 * 60_000) return "hold";
+    pending = true;
+  }
+  return pending ? "pending" : "verified";
+}
+
 export async function pollMarketAutoAgent(token: string, agentId: string) {
   const found = await readByToken(token);
   if (!found.row) throw new Error("market_auto_token_not_found");
@@ -1040,6 +1065,17 @@ export async function pollMarketAutoAgent(token: string, agentId: string) {
     };
   }
 
+  if (!row.market_started_at && successfulJobIds.length && runIds.some(id => id.startsWith("seo-run-receipt-cycle-"))) {
+    const prices = await receiptPriceReadbackState(found.supabase, ownerId, successfulJobIds, runIds, text(row.created_at));
+    if (prices === "hold") {
+      await patchOrchestration(found.supabase, orchestrationId, {
+        state: "exception", completed_at: new Date().toISOString(),
+        error_message: "이번 회차의 원래 가격 저장 결과에서 입고 옵션별 마켓 정책가를 확인해야 합니다.",
+      });
+      return { terminal: true, ready: false, state: "exception", orchestrationId, reason: "receipt_mall_price_readback" };
+    }
+    if (prices === "pending") return { terminal: false, ready: false, state: "uploading", orchestrationId, reason: "receipt_mall_price_readback" };
+  }
   const turn = await marketCardTurn(orchestrationId, "take");
   if (turn.state !== "active") {
     return { ready: false, terminal: false, busy: true, state, orchestrationId, queuePosition: turn.position };
