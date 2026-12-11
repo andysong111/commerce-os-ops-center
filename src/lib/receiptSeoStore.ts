@@ -168,9 +168,9 @@ export async function loadReceiptSeoOptionCosts(codes: string[], previousKeys: s
 }
 
 async function readCardScopes(db: Db, owner: string, draftId: string, lines: ReceiptSeoLine[]) {
-  const rows = await pages(() => db.from("commerce_operation_runs").select("id,source_event_id,input_snapshot")
+  const rows = await pages(() => db.from("commerce_operation_runs").select("id,status,source_event_id,input_snapshot,result_snapshot")
     .eq("operation_type","RECEIPT_SEO_CARD_APPROVAL").eq("source","ops-center-receipt-seo")
-    .eq("correlation_id","receipt-seo-approval:"+owner+":"+draftId).eq("status","SUCCEEDED"),"id");
+    .eq("correlation_id","receipt-seo-approval:"+owner+":"+draftId).in("status",["SUCCEEDED","AWAITING_APPROVAL"]),"id");
   const scopes = new Map<string,ReceiptCardScope & {reviewError?:string}>();
   for (const row of rows) {
     const scope = row.input_snapshot as ReceiptCardScope;
@@ -179,7 +179,8 @@ async function readCardScopes(db: Db, owner: string, draftId: string, lines: Rec
       throw Error("입고 회차별 출시 승인 기록을 확인하세요.");
     const projection = await byIds(scope.options.map(o=>o.optionBarcodeNo), ids => db.from("option_bcode_projection_ledger").select("option_barcode_no,b_code").in("option_barcode_no",ids),"option_barcode_no");
     try {
-      checkReceiptCardScope(scope,owner,draftId,lines,new Map(projection.map(r=>[text(r.b_code),text(r.option_barcode_no)])));
+      checkReceiptCardScope(scope,owner,draftId,lines,new Map(projection.map(r=>[text(r.b_code),text(r.option_barcode_no)])),
+        text(row.status), text(receiptSeoRecord(row.result_snapshot).registrationTiming));
       scopes.set(scope.itemId,scope);
     } catch(error) {
       scopes.set(scope.itemId,{...scope,reviewError:error instanceof Error ? error.message : "회차 승인 근거 확인 필요"});
