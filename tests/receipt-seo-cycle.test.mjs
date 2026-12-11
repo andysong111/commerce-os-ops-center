@@ -32,6 +32,28 @@ const input={owner,lines:[line],cards:[cardRow],isolatedIds:new Set(),lifecycle:
   verifiedUploads:new Map([["original",{goodsKeys:goods,itemId:card,channels:groups}]]),enrolled:new Map([[run,goods]]),marketSlots:10,productSlots:10};
 const check=(changes={})=>buildReceiptCycle({...input,...changes},draft).rows;
 
+test("physical review is a user-scoped save and cannot enqueue or enroll a product",async()=>{
+  const saved=[];
+  const ctx={identity:{userId:owner}};
+  const api=loadPurchaseCycleModule("src/app/api/china-order-manager/receipt-seo/route.ts",{
+    "@/lib/receiptSeoEnrollment":{},
+    "@/lib/opsLoginBypass":{isSameOriginOpsRequest:req=>req.headers.get("origin")==="https://ops.test"},
+    "@/lib/seoTitleLedgerServer":{requireSeoTitleLedgerContext:()=>({ok:true,value:ctx})},
+    "@/lib/monthlyPriceCore":{purchaseRunDraftId:id=>id},
+    "@/lib/receiptSeoStore":{confirmWarehouseOptions:async(context,id,item,revision)=>{
+      if(revision!=="current")throw Error("stale");
+      saved.push([context.identity.userId,id,item,revision]);
+    }}
+  });
+  const confirm=(origin,revision)=>api.POST(new Request("https://ops.test/api",{method:"POST",headers:{origin},
+    body:JSON.stringify({action:"confirmWarehouseOptions",itemId:card,draftId:draft,revision})}));
+  assert.equal((await confirm("https://other.test","current")).status,403);
+  assert.equal((await confirm("https://ops.test","old")).status,409);
+  assert.deepEqual(saved,[]);
+  assert.equal((await confirm("https://ops.test","current")).status,200);
+  assert.deepEqual(saved,[[owner,draft,card,"current"]]);
+});
+
 test("receipt draft scopes fresh rounds; completed November does not cover December or a new barcode",()=>{
   assert.equal(groups.length,6);
   assert.ok(receiptCycleComplete(check(),[barcode],draft));
@@ -53,6 +75,32 @@ test("an explicitly approved receipt is first when the current registration allo
     cards:[cardRow,{...cardRow,id:"z",codes:[otherCode],approvedForReceipt:true}]});
   assert.equal(rows.find(r=>r.barcode===otherCode).state,"NEW");
   assert.equal(rows.find(r=>r.barcode===barcode).state,"HOLD");
+});
+
+test("full market queue only allows preparing fresh material and never includes the deferred warehouse item",async()=>{
+  const [row]=check({jobs:[],marketSlots:0});
+  assert.equal(row.state,"HOLD");
+  assert.equal(row.preparation,"can_prepare");
+  const review={revision:"v1",options:["black 100개","khaki 100개"]};
+  const [deferred]=check({jobs:[],marketSlots:0,cards:[{...cardRow,excluded:"창고 대기",warehouseReview:review}]});
+  assert.equal(deferred.preparation,undefined);
+  assert.deepEqual(deferred.warehouseReview,review);
+  assert.equal(check({jobs:[],cards:[{...cardRow,materialError:"카테고리 없음"}],marketSlots:0})[0].preparation,undefined);
+  const preparedJob={...job,registration_status:"idle",input_payload:{receiptDraftId:draft,receiptCostHash:row.costHash}};
+  assert.equal(check({jobs:[preparedJob],marketSlots:0})[0].preparation,"prepared");
+  assert.equal(check({jobs:[preparedJob],marketSlots:1})[0].state,"READY");
+  const requests=[];
+  const client=loadPurchaseCycleModule("src/lib/receiptSeoClient.ts",{"./seoMarketBrowserBridge":{}},{
+    crypto:{randomUUID:()=>"test-batch"},fetch:async(url,opts)=>{
+      requests.push([url,JSON.parse(opts.body)]);return Response.json({ok:true,jobs:[{run_id:row.runId}]});
+    }});
+  await client.prepareReceiptSeo(draft,[row,row,deferred,{...row,draftId:"another",runId:"other"}]);
+  assert.equal(requests.length,1);
+  assert.equal(requests[0][0],"/api/seo-run-jobs");
+  assert.deepEqual(requests[0][1].runs,[{id:card,runId:row.runId,autoQueueShoplingRegistration:false}]);
+  assert.equal(requests[0][1].receiptPreparation[row.runId],row.costHash);
+  await assert.rejects(client.prepareReceiptSeo(draft,[deferred]),/준비할 상품이 없습니다/);
+  assert.equal(requests.length,1);
 });
 
 test("six original groups must contain each received option for this round at its own policy price",()=>{

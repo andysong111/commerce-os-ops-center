@@ -67,6 +67,22 @@ export async function fetchReceiptSeo(
     throw new Error("입고 SEO 조회 결과를 확인하세요.");
   return data.rows;
 }
+export async function prepareReceiptSeo(draftId:string, rows:ReceiptSeoResult[]) {
+  const batch = [...new Map(rows.filter(r=>r.draftId===draftId && r.preparation==="can_prepare" && r.costHash)
+    .map(r=>[r.runId,r])).values()].slice(0,250);
+  if (!batch.length) throw Error("SEO 자료를 준비할 상품이 없습니다.");
+  const result = await json("/api/seo-run-jobs",{action:"enqueue",receiptDraftId:draftId,
+    receiptPreparation:Object.fromEntries(batch.map(r=>[r.runId,r.costHash])),
+    runs:batch.map(r=>({id:r.itemId,runId:r.runId,autoQueueShoplingRegistration:false})),
+    batchId:"seo-bulk-receipt-"+crypto.randomUUID()});
+  const accepted = new Set((result.jobs ?? []).map((j:{run_id:string})=>j.run_id));
+  const count = batch.filter(r=>accepted.has(r.runId)).length;
+  const skipped = [...(result.missing ?? []),...(result.excluded ?? [])].join(" · ");
+  return "SEO 자료 준비 접수 "+count+"/"+batch.length+"상품"+(skipped ? " · "+skipped : "");
+}
+export async function confirmReceiptWarehouse(draftId:string,itemId:string,revision:string) {
+  await json("/api/china-order-manager/receipt-seo",{action:"confirmWarehouseOptions",draftId,itemId,revision});
+}
 export async function enrollReceiptSeo(draftId:string) {
   let after="", waiting=0;
   for (;;) {

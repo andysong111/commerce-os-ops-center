@@ -144,6 +144,9 @@ export function buildReceiptCycle(input: ReceiptSeoReportInput, draftId: string)
     const set = (state: ReceiptSeoResult["state"], reason: string) => items.forEach(r => Object.assign(r,{state,reason}));
     const ambiguous = lines.some(line=>matchingCards(line).length !== 1);
     if (ambiguous || input.isolatedIds.has(id) || card.excluded) {
+      if (!ambiguous && !input.isolatedIds.has(id) && card.warehouseReview && !job) {
+        for (const row of items) row.warehouseReview = card.warehouseReview;
+      }
       set("HOLD",card.excluded || (ambiguous ? "출시 카드의 입고 옵션 연결 확인 필요" : "격리된 출시 카드 확인 필요")); continue;
     }
     if (job && (job.archived_at || object(job.input_payload).receiptDraftId !== draftId)) {
@@ -211,7 +214,11 @@ export function buildReceiptCycle(input: ReceiptSeoReportInput, draftId: string)
     const otherOpen = input.jobs.some(j=>j.launch_item_id===id && j.run_id!==runId && !j.archived_at &&
       (["queued","running"].includes(String(j.status)) || ["queued","running","submitting"].includes(String(j.registration_status))));
     if (otherOpen) {set("HOLD","이 상품의 기존 등록 작업 결과 대기");continue;}
-    if (marketSlots<=0 || productSlots<=0) {set("HOLD","마켓·샵플링 등록 가능 수량 확인 대기");continue;}
+    if (marketSlots <= 0 || productSlots <= 0) {
+      for (const row of items) row.preparation = job ? "prepared" : "can_prepare";
+      set("HOLD", job ? "SEO 자료 준비 완료 · 마켓 등록 자리 대기" : "입고 원가·등록 자료 확인 완료 · 마켓 등록 자리 대기");
+      continue;
+    }
     marketSlots--;productSlots--;set(job ? "READY" : "NEW",job ? "이번 입고 SEO 준비 완료" : "이번 입고 새 SEO 회차 등록 가능");
   }
   return {rows:rows.sort((a,b)=>a.barcode.localeCompare(b.barcode)),coveredItemIds:[...covered]};

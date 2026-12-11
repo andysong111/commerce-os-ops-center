@@ -2,7 +2,7 @@ import { recordReceiptRoundMembership } from "@/lib/receiptSeoEnrollment";
 import { isSameOriginOpsRequest } from "@/lib/opsLoginBypass";
 import { requireSeoTitleLedgerContext } from "@/lib/seoTitleLedgerServer";
 import { purchaseRunDraftId } from "@/lib/monthlyPriceCore";
-import { readReceiptSeoReport } from "@/lib/receiptSeoStore";
+import { confirmWarehouseOptions, readReceiptSeoReport } from "@/lib/receiptSeoStore";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 90;
@@ -12,6 +12,10 @@ export async function POST(request:Request) {
   if(!auth.ok)return auth.response;
   try {
     const body=await request.json();
+    if(body.action==="confirmWarehouseOptions" && typeof body.itemId==="string" && typeof body.revision==="string") {
+      await confirmWarehouseOptions(auth.value,purchaseRunDraftId(body.draftId),body.itemId,body.revision);
+      return Response.json({ok:true});
+    }
     if(body.action!=="enroll" || (body.after && !/^\d+$/.test(body.after))) throw Error("물갈이 연결 요청을 확인하세요.");
     const draftId=purchaseRunDraftId(body.draftId);
     const report=await readReceiptSeoReport(auth.value,draftId);

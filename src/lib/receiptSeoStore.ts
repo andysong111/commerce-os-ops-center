@@ -1,4 +1,4 @@
-import { checkReceiptCardScope, receiptScopedCard, type ReceiptCardScope } from "./receiptSeoCardScope";
+import { checkReceiptCardScope, receiptCardReviewReason, receiptScopedCard, type ReceiptCardScope } from "./receiptSeoCardScope";
 import { receiptMarketBudget, verifiedCycleChannels } from "./receiptSeoCycle";
 import { readReceiptRoundMembership } from "./receiptSeoEnrollment";
 import { verifiedMarketOnlyUploadJob } from "./shoplingMarketAutoResumePolicy";
@@ -9,6 +9,8 @@ import {
 import { createSupabaseAdminClient } from "./supabase/admin";
 import { readProductLaunchNormalizedItems } from "./productLaunchTrackerNormalizedStore";
 import { productLaunchSeoMaterialReadiness } from "./productLaunchSeoMaterialReadiness";
+import { buildProductLaunchStockStatusIndex, classifyProductLaunchStockAvailability, loadProductLaunchShoplingStockSnapshot, productLaunchStockBlockReason } from "./productLaunchStockAvailability";
+import { normalizeSeoRequiredKeywords } from "./seoRequiredKeywords";
 import { legacySeoRegistrationExclusion } from "./legacySeoRegistrationPolicy";
 import { receiptOnSaleState, receiptOnSaleTargets } from "./receiptOnSaleCore";
 import { readReceiptJournal } from "./receiptOnSaleStore";
@@ -35,6 +37,7 @@ import {
 import type { SeoRunJobContext } from "./seoRunJobServer";
 
 type Row = Record<string, unknown>;
+type CardScopeStatus = ReceiptCardScope & {reviewError?:string; warehouseReview?:ReceiptSeoCard["warehouseReview"]};
 type Db = NonNullable<Awaited<ReturnType<typeof createSupabaseAdminClient>>>;
 const text = (v: unknown) => String(v ?? "").trim();
 const codes = (v: unknown) => (Array.isArray(v) ? v.map(text) : []);
@@ -168,10 +171,10 @@ export async function loadReceiptSeoOptionCosts(codes: string[], previousKeys: s
 }
 
 async function readCardScopes(db: Db, owner: string, draftId: string, lines: ReceiptSeoLine[]) {
-  const rows = await pages(() => db.from("commerce_operation_runs").select("id,status,source_event_id,input_snapshot,result_snapshot")
+  const rows = await pages(() => db.from("commerce_operation_runs").select("id,status,source_event_id,input_snapshot,result_snapshot,updated_at")
     .eq("operation_type","RECEIPT_SEO_CARD_APPROVAL").eq("source","ops-center-receipt-seo")
     .eq("correlation_id","receipt-seo-approval:"+owner+":"+draftId).in("status",["SUCCEEDED","AWAITING_APPROVAL"]),"id");
-  const scopes = new Map<string,ReceiptCardScope & {reviewError?:string}>();
+  const scopes = new Map<string,CardScopeStatus>();
   for (const row of rows) {
     const scope = row.input_snapshot as ReceiptCardScope;
     if (!scope?.options?.length || scopes.has(scope.itemId) ||
@@ -179,9 +182,13 @@ async function readCardScopes(db: Db, owner: string, draftId: string, lines: Rec
       throw Error("입고 회차별 출시 승인 기록을 확인하세요.");
     const projection = await byIds(scope.options.map(o=>o.optionBarcodeNo), ids => db.from("option_bcode_projection_ledger").select("option_barcode_no,b_code").in("option_barcode_no",ids),"option_barcode_no");
     try {
-      checkReceiptCardScope(scope,owner,draftId,lines,new Map(projection.map(r=>[text(r.b_code),text(r.option_barcode_no)])),
-        text(row.status), text(receiptSeoRecord(row.result_snapshot).registrationTiming));
-      scopes.set(scope.itemId,scope);
+      const barcodes = new Map(projection.map(r=>[text(r.b_code),text(r.option_barcode_no)]));
+      checkReceiptCardScope(scope,owner,draftId,lines,barcodes);
+      const timing = text(receiptSeoRecord(row.result_snapshot).registrationTiming);
+      const warehouseReview = row.status === "AWAITING_APPROVAL" && timing === "final_review"
+        ? {revision:text(row.updated_at),options:scope.options.map(o=>o.label+" "+o.quantity+"개")} : undefined;
+      const reviewError = receiptCardReviewReason(scope,text(row.status),timing);
+      scopes.set(scope.itemId,{...scope,reviewError,warehouseReview});
     } catch(error) {
       scopes.set(scope.itemId,{...scope,reviewError:error instanceof Error ? error.message : "회차 승인 근거 확인 필요"});
     }
@@ -199,6 +206,37 @@ export async function loadReceiptCardScope(owner:string,draftId:string,itemId:st
   if(!scope)throw Error("승인 원장의 차시·출처를 확인하세요.");
   if(scope.reviewError)throw Error(scope.reviewError);
   return scope;
+}
+
+export async function confirmWarehouseOptions(context:SeoRunJobContext, draftId:string, itemId:string, revision:string) {
+  const db = await createSupabaseAdminClient();
+  if (!db || !itemId || !revision) throw Error("확인할 차시와 출시 카드를 선택하세요.");
+  const owner = context.identity.userId;
+  const source = "receipt-seo-approval:"+owner+":"+draftId+":"+itemId;
+  const approval = () => db.from("commerce_operation_runs").select("id,status,result_snapshot,updated_at")
+    .eq("source_event_id",source).eq("source","ops-center-receipt-seo").eq("operation_type","RECEIPT_SEO_CARD_APPROVAL")
+    .eq("correlation_id","receipt-seo-approval:"+owner+":"+draftId).maybeSingle();
+  const existing = await approval();
+  if (existing.error || !existing.data) throw Error("원래 창고 확인 요청을 찾을 수 없습니다.");
+  const original = receiptSeoRecord(existing.data);
+  const result = receiptSeoRecord(original.result_snapshot);
+  if (original.status === "SUCCEEDED" && result.warehouseReviewRevision === revision) return;
+  const {rows} = await readReceiptSeoReport(context,draftId);
+  const target = rows.filter(row=>row.itemId===itemId);
+  if (!target.length || target.some(row=>row.warehouseReview?.revision !== revision) ||
+      original.status !== "AWAITING_APPROVAL" || original.updated_at !== revision || result.registrationTiming !== "final_review") {
+    throw Error("입고 옵션이나 확인 요청이 변경됐습니다. 화면을 새로고침하세요.");
+  }
+  const now = new Date().toISOString();
+  const saved = await db.from("commerce_operation_runs").update({status:"SUCCEEDED",updated_at:now,finished_at:now,
+    result_snapshot:{...result,registrationTiming:"warehouse_confirmed",warehouseReviewRevision:revision,
+      warehouseConfirmedAt:now,warehouseConfirmedBy:owner}})
+    .eq("id",text(original.id)).eq("source_event_id",source).eq("status","AWAITING_APPROVAL").eq("updated_at",revision);
+  if (saved.error) throw Error("창고 확인 결과를 저장하지 못했습니다.");
+  const checked = await approval();
+  const readback = receiptSeoRecord(checked.data);
+  if (checked.error || readback.status !== "SUCCEEDED" || receiptSeoRecord(readback.result_snapshot).warehouseReviewRevision !== revision)
+    throw Error("창고 확인 저장 결과를 다시 조회하세요.");
 }
 
 export async function readReceiptSeoReport(
@@ -228,7 +266,7 @@ export async function readReceiptSeoReport(
       ).is("archived_at", null),
     "item_id",
   );
-  const approvals = draftId ? await readCardScopes(db,owner,draftId,lines) : new Map<string,ReceiptCardScope & {reviewError?:string}>();
+  const approvals = draftId ? await readCardScopes(db,owner,draftId,lines) : new Map<string,CardScopeStatus>();
   const scope = (r: Row) => approvals.get(text(r.item_id))?.options.map(o=>o.barcode) ?? [text(r.barcode), ...codes(r.option_barcodes)];
   const selectedCards = summaries.filter((r) =>
     scope(r).some((b) => targetCodes.has(b)),
@@ -255,6 +293,8 @@ export async function readReceiptSeoReport(
     items.push(...batch.map(receiptSeoRecord));
   }
   const byId = new Map(items.map((r) => [text(r.id), r]));
+  const stock = draftId ? await loadProductLaunchShoplingStockSnapshot()
+    .then(buildProductLaunchStockStatusIndex,()=>null) : null;
   const cards: ReceiptSeoCard[] = matches.map((row) => {
     const id = text(row.item_id),
       approval = approvals.get(id),
@@ -263,6 +303,15 @@ export async function readReceiptSeoReport(
       approvalError = approval?.reviewError || (cardMismatch ? "회차 승인과 현재 출시 카드의 상품 정보가 다릅니다." : ""),
       item = receiptScopedCard(original,approvalError ? undefined : approval);
     const material = productLaunchSeoMaterialReadiness(item);
+    let materialError = material.errors[0] || "";
+    if (draftId && !materialError) {
+      materialError = stock ? productLaunchStockBlockReason(classifyProductLaunchStockAvailability(item,stock,!!approval && !approvalError))
+        : "판매상태 원장 확인 대기";
+      if (!materialError) {
+        try { normalizeSeoRequiredKeywords({titleKeywords:item.requiredTitleKeywords,searchKeywords:item.requiredSearchKeywords}); }
+        catch(error) { materialError = error instanceof Error ? error.message : "상품 필수 키워드 확인 필요"; }
+      }
+    }
     const exclusion = legacySeoRegistrationExclusion(item,!!approval);
     const goodsKeys = Object.values(receiptSeoRecord(item.shoplingProducts))
       .map((r) => text(receiptSeoRecord(r).goodsKey))
@@ -273,9 +322,10 @@ export async function readReceiptSeoReport(
       explicitUnits: receiptExplicitUnits(item),
       model: text(item.modelNumber),
       name: text(item.productName),
-      materialError: material.errors[0] || "",
+      materialError,
       approvedForReceipt: Boolean(approval && !approvalError),
       excluded: approvalError || exclusion.reason,
+      warehouseReview: cardMismatch ? undefined : approval?.warehouseReview,
       priorUpload:
         [row.shopling_upload_status, row.market_registration_status].some(
           (s) => !!s && s !== "미시작",

@@ -136,6 +136,7 @@ jobs:
       - name: Test lifecycle policy and capacity safety
         run: >-
           node --experimental-strip-types --test
+          tests/receipt-seo-cycle.test.mjs
           tests/receipt-seo-portfolio.test.mjs
           tests/seoListingLifecycleShadowRefreshContract.test.mjs
           tests/seoListingLifecyclePolicy.test.mjs
