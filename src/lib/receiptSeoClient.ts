@@ -81,6 +81,7 @@ export async function advanceReceiptSeo(
   draftId: string,
   rows: ReceiptSeoResult[],
   start: boolean,
+  onTerminal?: (runIds: string[]) => void,
 ) {
   const advance = async () => {
     const stored = window.localStorage.getItem(key(draftId));
@@ -120,9 +121,8 @@ export async function advanceReceiptSeo(
       });
       if (original?.terminal) {
         const affected=rows.filter(r=>handoff.ids.includes(r.runId));
-        if (!affected.length || affected.some(r=>["NEW","READY","ACTIVE"].includes(r.state))) {
-          return "원래 마켓송신이 끝났습니다. 해당 회차의 원장 반영을 확인 중입니다.";
-        }
+        const awaitingLedger = !affected.length || affected.some(r=>["NEW","READY","ACTIVE"].includes(r.state));
+        onTerminal?.(handoff.ids);
         // A terminal exception has an original submission. Preserve it for reconciliation;
         // only other selected cards may be dispatched automatically.
         const rest=intent.runIds.filter(id=>!handoff.ids.includes(id));
@@ -134,6 +134,7 @@ export async function advanceReceiptSeo(
         if (rest.length)
           save(draftId, { runIds: rest, batchId: intent.batchId });
         else window.localStorage.removeItem(key(draftId));
+        if (awaitingLedger) return "원래 마켓 접수가 끝났습니다. 원장 반영 확인 대기 · 남은 상품을 이어갑니다.";
         return rest.length
           ? "마켓전송 완료 · 나머지 입고 상품 확인 중"
           : "선택한 입고 상품의 마켓전송 완료";

@@ -4,7 +4,7 @@ import { checkReceiptCardScope, receiptScopedCard } from "../src/lib/receiptSeoC
 import { legacySeoRegistrationExclusion } from "../src/lib/legacySeoRegistrationPolicy.ts";
 import { PRODUCT_LAUNCH_CHANNELS as channels } from "../src/lib/productLaunchTrackerShopling.ts";
 import { internalPriceGroupTarget } from "../src/lib/internalChinaPriceGroupPolicy.ts";
-import { buildReceiptCycle, enrolledReceiptBarcodeProofs, receiptCycleComplete, receiptCycleCostHash, receiptCycleRunId, verifiedCycleChannels } from "../src/lib/receiptSeoCycle.ts";
+import { buildReceiptCycle, receiptMarketBudget, enrolledReceiptBarcodeProofs, receiptCycleComplete, receiptCycleCostHash, receiptCycleRunId, verifiedCycleChannels } from "../src/lib/receiptSeoCycle.ts";
 import { receiptExplicitUnits } from "../src/lib/receiptSeoPortfolio.ts";
 import { recoveredMarketProof, receiptHandoff } from "../src/lib/receiptRemainingDisposition.ts";
 import { batchFor, initialProgress } from "../src/lib/receiptCorrectionExecution.ts";
@@ -57,6 +57,19 @@ test("six original groups must contain each received option for this round at it
   assert.equal(enrolledReceiptBarcodeProofs(members.slice(1)).size,0);
   assert.equal(enrolledReceiptBarcodeProofs([...members,{...members[0],runId:"unrelated"}]).size,0);
 });
+test("receipt account fallback uses one bounded allowance per verified Shopling readback",()=>{
+  const market={blocked:true,safeBatchCount:0,reasonCodes:["REQUIRED_MARKET_CAPACITY_MISSING"]};
+  const product={blocked:false,safeNewProductCount:650};
+  const budget=(m=market,p=product,at="now",cycle=true)=>receiptMarketBudget(m,p,at,"original",cycle);
+  assert.deepEqual(budget(),{marketLimit:3,marketObservedAt:"original"});
+  assert.deepEqual(budget(market,product,"later"),budget());
+  assert.equal(budget(market,{...product,safeNewProductCount:1}).marketLimit,1);
+  assert.equal(budget(market,{...product,blocked:true}).marketLimit,0);
+  assert.equal(budget({...market,reasonCodes:["ACTIVE_COUNT_EXCEEDS_MAXIMUM"]}).marketLimit,0);
+  assert.equal(budget({...market,blocked:false,safeBatchCount:0}).marketLimit,0);
+  assert.equal(budget(market,product,"now",false).marketLimit,0);
+});
+
 test("newly sourced options can use explicit pack evidence; missing evidence or conflicting units stay on hold",()=>{
   const explicit=receiptExplicitUnits({orderOptions:[{barcode,saleOption:"단품"}]});
   const l={...line,registrationCost:{unitCostKrw:129,listings:[]}};

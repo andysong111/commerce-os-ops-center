@@ -67,9 +67,11 @@ try {
     generations = 0,
     handoffs = 0,
     terminal = false,
+    partialFailure = false,
     acceptedToken = "";
-  const rows = () =>
-    phase === "empty"
+  const rows = () => partialFailure
+    ? [row("BCE6-1","RESUME","기존 상품번호 확인 중",{groups:[{sent:true,enrolled:false}]})]
+    : phase === "empty"
       ? []
       : [
           row("BCE6-1", phase, "같은 상품의 첫 옵션"),
@@ -97,6 +99,7 @@ try {
   await page.route("**/api/china-order-manager/receipt-universe/remaining?*",r=>r.fulfill({json:{
     draftId,month:"2026-11",range:"cycle",ids:[],active:false,revision:"fixture",auditId:"fixture-audit"
   }}));
+  await page.route("**/api/china-order-manager/receipt-seo", r=>r.fulfill({json:{ok:true,waiting:1,remaining:false}}));
   await page.route("**/api/seo-run-jobs", (r) => {
     const d = r.request().postDataJSON();
     assert.equal(d.receiptDraftId, draftId);
@@ -121,7 +124,7 @@ try {
                 orchestrationId: "original",
                 activeAgent: false,
                 terminal,
-                state: terminal ? "completed" : "market_ready",
+                state: terminal ? (partialFailure ? "completed_with_exceptions" : "completed") : "market_ready",
               }
             : null,
         },
@@ -202,6 +205,18 @@ try {
   assert.equal(generations, 1);
   assert.equal(created, 1);
   assert.equal(handoffs, 1);
+  partialFailure=true;
+  await page.evaluate(([id,run,token])=>{
+    const proof={draftId:id,month:"2026-11",ids:[],revision:"fixture",auditId:"fixture-audit"};
+    localStorage.setItem("commerceOs.receiptCycle.v1."+id,JSON.stringify({proof,runIds:[run],phase:"seo"}));
+    localStorage.setItem("commerceOs.receiptSeo.cycle.v2."+id,JSON.stringify({runIds:[run],batchId:"fixture",handoff:{ids:[run],mode:"market_only",token,submitted:true,delivered:true}}));
+  },[draftId,runId,acceptedToken]);
+  for(let i=0;i<2;i++){
+    await page.reload();
+    await page.getByText("등록된 마켓 상품번호와 물갈이 편입 결과 확인 중").waitFor();
+    assert.equal(created,1);
+    assert.equal(handoffs,1);
+  }
   console.log(
     "PASS receipt SEO actual UI: empty intake, two sibling options, held row, stable queue, reload recovery, exact original handoff, later card excluded",
   );

@@ -3,7 +3,7 @@ import { advanceReceiptSeo, enrollReceiptSeo, fetchReceiptSeo, hasReceiptSeoInte
 import type { ReceiptSeoResult } from "./receiptSeoPortfolio";
 
 type Review = PreviewProof & { active:boolean; activeAudit?:string; auditId:string };
-type Intent = {proof:PreviewProof & {auditId:string};runIds:string[];phase:"correction"|"seo";enrollmentPendingSince?:number};
+type Intent = {proof:PreviewProof & {auditId:string};runIds:string[];phase:"correction"|"seo";terminalRunIds?:string[];enrollmentPendingSince?:number};
 const key=(id:string)=>"commerceOs.receiptCycle.v1."+id;
 export const hasReceiptCycleIntent=(id:string)=>!!localStorage.getItem(key(id));
 export async function receiptCycleReview(draftId:string,month:string):Promise<Review> {
@@ -49,15 +49,19 @@ export async function advanceReceiptCycle(draftId:string,month:string,rows:Recei
       current=(await fetchReceiptSeo(draftId)).filter(r=>intent.runIds.includes(r.runId));
       if(waiting)notice("등록된 마켓 상품번호 확인 대기 "+waiting+"그룹");
     }
-    const actionable=current.some(r=>["NEW","READY","RESUME","ACTIVE"].includes(r.state));
+    const dispatchable = current.filter(r => !intent.terminalRunIds?.includes(r.runId));
+    const actionable=dispatchable.some(r=>["NEW","READY","RESUME","ACTIVE"].includes(r.state));
     const continuing=hasReceiptSeoIntent(draftId);
-    if(active() && (actionable || continuing))notice(await advanceReceiptSeo(draftId,current,true));
+    if(active() && (actionable || continuing))notice(await advanceReceiptSeo(draftId,dispatchable,true,ids=>{
+      intent.terminalRunIds=[...new Set([...(intent.terminalRunIds??[]),...ids])];
+      localStorage.setItem(key(draftId),JSON.stringify(intent));
+    }));
     if (!active() || hasReceiptSeoIntent(draftId)) return;
     const refreshed = (await fetchReceiptSeo(draftId)).filter(r=>intent.runIds.includes(r.runId));
     if (refreshed.some(r=>r.groups?.some(g=>g.sent && !g.enrolled))) {
       intent.enrollmentPendingSince ??= Date.now();
       localStorage.setItem(key(draftId),JSON.stringify(intent));
-      if(Date.now()-intent.enrollmentPendingSince>=10*60*1000 && !refreshed.some(r=>["NEW","READY","ACTIVE","RESUME"].includes(r.state))) {
+      if(Date.now()-intent.enrollmentPendingSince>=10*60*1000 && !refreshed.some(r=>!intent.terminalRunIds?.includes(r.runId) && ["NEW","READY","ACTIVE","RESUME"].includes(r.state))) {
         localStorage.removeItem(key(draftId));
         notice("마켓 상품번호 확인 대기로 기록했습니다. 다음 실행에서 기존 접수부터 확인합니다.");
         return;
@@ -65,7 +69,7 @@ export async function advanceReceiptCycle(draftId:string,month:string,rows:Recei
       notice("등록된 마켓 상품번호와 물갈이 편입 결과 확인 중");
       return;
     }
-    if(active() && !refreshed.some(r=>r.state==="ACTIVE")){
+    if(active() && !refreshed.some(r=>r.state==="ACTIVE" && !intent.terminalRunIds?.includes(r.runId))){
       localStorage.removeItem(key(draftId));
       if(!actionable && !continuing)notice("실행 가능한 작업을 마쳤습니다. 차시별 보류·물갈이 결과를 확인하세요.");
     }

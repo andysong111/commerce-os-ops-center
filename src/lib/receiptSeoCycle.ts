@@ -4,6 +4,20 @@ import { PRODUCT_LAUNCH_CHANNELS } from "./productLaunchTrackerShopling.ts";
 import { marketOnlyLedgerSafety } from "./shoplingMarketAutoResumePolicy.ts";
 import { selectReceiptSeoOptionCosts, type ReceiptSeoReportInput, type ReceiptSeoResult } from "./receiptSeoPortfolio.ts";
 
+import { SEO_REGISTRATION_FALLBACK_BATCH_LIMIT } from "./seoListingScheduledRun.ts";
+
+export function receiptMarketBudget(market: { blocked: boolean; safeBatchCount: number; reasonCodes: string[] },
+  product: { blocked: boolean; safeNewProductCount: number }, marketAt: string, productAt: string, cycle: boolean) {
+  if (!market.blocked) return { marketLimit: market.safeBatchCount, marketObservedAt: marketAt };
+  // Without account observations share a single bounded allowance with every reservation
+  // since the verified product snapshot. A dashboard refresh cannot reset the allowance.
+  const missingAccounts = market.reasonCodes.length === 1 && market.reasonCodes[0] === "REQUIRED_MARKET_CAPACITY_MISSING";
+  if (cycle && missingAccounts && !product.blocked && product.safeNewProductCount > 0) {
+    return { marketLimit: Math.min(SEO_REGISTRATION_FALLBACK_BATCH_LIMIT, product.safeNewProductCount), marketObservedAt: productAt };
+  }
+  return { marketLimit: 0, marketObservedAt: marketAt };
+}
+
 export function receiptCycleCostHash(costs:Iterable<{barcode:string;draftId:string;receiptId:string;unitCostKrw:number;unitsPerOrder:number}>) {
   const rows=[...costs].sort((a,b)=>a.barcode.localeCompare(b.barcode)).map(c=>[c.barcode,c.draftId,c.receiptId,c.unitCostKrw,c.unitsPerOrder]);
   return createHash("sha256").update(JSON.stringify(["receipt-seo-cost-v1",rows])).digest("hex");

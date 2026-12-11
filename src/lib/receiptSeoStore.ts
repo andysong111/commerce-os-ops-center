@@ -1,5 +1,5 @@
 import { checkReceiptCardScope, receiptScopedCard, type ReceiptCardScope } from "./receiptSeoCardScope";
-import { verifiedCycleChannels } from "./receiptSeoCycle";
+import { receiptMarketBudget, verifiedCycleChannels } from "./receiptSeoCycle";
 import { readReceiptRoundMembership } from "./receiptSeoEnrollment";
 import { verifiedMarketOnlyUploadJob } from "./shoplingMarketAutoResumePolicy";
 import {
@@ -412,8 +412,7 @@ export async function readReceiptSeoReport(
       .sort()[0] || now.toISOString();
   const productAt = text(dbRows[0]?.observed_at) || now.toISOString();
   const dispatchBudget = {
-    marketLimit: market.blocked ? 0 : market.safeBatchCount,
-    marketObservedAt: marketAt,
+    ...receiptMarketBudget(market, productDb, marketAt, productAt, !!draftId),
     productLimit: productDb.blocked ? 0 : productDb.safeNewProductCount,
     productObservedAt: productAt,
   };
@@ -465,7 +464,7 @@ export async function readReceiptSeoReport(
     enrolled: draftId && uploadIds.length ? await readReceiptRoundMembership(db,owner,draftId) : undefined,
     isolatedIds: new Set(isolations.map((r) => text(r.launch_item_id))),
     marketSlots: matchesPolicy
-      ? dispatchBudget.marketLimit - reserved(marketAt, false)
+      ? dispatchBudget.marketLimit - reserved(dispatchBudget.marketObservedAt, false)
       : 0,
     productSlots: matchesPolicy
       ? dispatchBudget.productLimit - reserved(productAt, true)
