@@ -170,6 +170,8 @@ test("receipt-only approval binds each physical color, its canonical barcode and
   const lines=options.map(o=>({...o,model:scope.model,draftId:draft,receiptId:"physical",costVerified:true,registrationCost:{unitCostKrw:o.unitCostKrw,listings:[]}}));
   const projection=new Map(options.map(o=>[o.barcode,o.optionBarcodeNo]));
   checkReceiptCardScope(scope,owner,draft,lines,projection);
+  assert.throws(()=>checkReceiptCardScope(scope,owner,draft,lines,projection,"AWAITING_APPROVAL","final_review"), /AAA189 sample · 입고 옵션 2개 대조 완료 · 다른 상품 처리 후 마지막에 등록 여부 확인/);
+  assert.throws(()=>checkReceiptCardScope(scope,owner,draft,lines,projection,"AWAITING_APPROVAL"), /등록 승인 대기/);
   assert.throws(()=>checkReceiptCardScope(scope,owner,"next-month",lines,projection));
   assert.throws(()=>checkReceiptCardScope(scope,"other",draft,lines,projection));
   assert.throws(()=>checkReceiptCardScope(scope,owner,draft,[lines[0]],projection));

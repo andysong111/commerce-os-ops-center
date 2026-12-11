@@ -9,7 +9,7 @@ export type ReceiptCardScope = {
 };
 const unique = (v: string[]) => new Set(v).size === v.length;
 const secureUrl = (s: string) => typeof s === "string" && /^https:\/\/[^\s"'<>]+$/.test(s);
-export function checkReceiptCardScope(scope: ReceiptCardScope, owner: string, draftId: string, lines: ReceiptSeoLine[], projections: Map<string,string>) {
+export function checkReceiptCardScope(scope: ReceiptCardScope, owner: string, draftId: string, lines: ReceiptSeoLine[], projections: Map<string,string>, approvalStatus = "SUCCEEDED", timing = "") {
   if (scope.schema !== 1 || scope.owner !== owner || scope.draftId !== draftId || !scope.itemId || !scope.model || !scope.receiptId ||
       !Array.isArray(scope.options) || !scope.options.length || !unique(scope.options.map(o=>o.barcode)) ||
       !unique(scope.options.map(o=>o.optionBarcodeNo)) || !unique(scope.options.map(o=>o.label)) ||
@@ -27,6 +27,10 @@ export function checkReceiptCardScope(scope: ReceiptCardScope, owner: string, dr
       l.supplierOption===o.supplierOption && Boolean(o.label?.trim()) && /^\d{12}$/.test(o.optionBarcodeNo) &&
       projections.get(o.barcode)===o.optionBarcodeNo;
   })) throw Error("승인된 입고 옵션·수량·원가·숫자 바코드가 현재 원장과 다릅니다.");
+  if (approvalStatus !== "SUCCEEDED") {
+    const next = timing === "final_review" ? "다른 상품 처리 후 마지막에 등록 여부 확인" : "등록 승인 대기";
+    throw Error(`${scope.model} ${scope.productName} · 입고 옵션 ${scope.options.length}개 대조 완료 · ${next}`);
+  }
 }
 
 export function receiptScopedCard(item: Row, scope?: ReceiptCardScope): Row {
