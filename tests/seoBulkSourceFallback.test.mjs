@@ -315,6 +315,40 @@ test("receipt checkpoint retry conditionally requeues the observed failure once"
   assert.equal(fixture.rows.length,0);
 });
 
+test("batch checkpoint retry validates each snapshot once, skips changed runs, and isolates uncertain writes",async()=>{
+  const draftId="receipt-11", ids=["aaa031","aaa021","completed","changed","other","unknown","last"];
+  const row=id=>({draftId,runId:id,costHash:"cost-"+id,checkpointRetry:{revision:"rev-"+id}});
+  const report=ids.map(id=>({...row(id),...(id==="other" && {draftId:"another"}),
+    ...(id==="completed" && {checkpointRetry:undefined}),...(id==="changed" && {checkpointRetry:{revision:"later"}})}));
+  const stored=new Set(), calls=[];
+  let reads=0;
+  const fixture=routeFixture(true,async()=>{reads++;return {rows:report};},async(ctx,[id],guard)=>{
+    calls.push(id);
+    assert.equal(guard.revision,"rev-"+id);
+    assert.equal(guard.costHash,"cost-"+id);
+    assert.equal(guard.draftId,draftId);
+    if(id==="unknown") throw Error("lost receipt");
+    if(stored.has(id)) return [];
+    stored.add(id);
+    return [{run_id:id}];
+  });
+  const revisions=Object.fromEntries(ids.map(id=>[id,"rev-"+id]));
+  const post=(overrides={},origin="https://ops.invalid")=>fixture.route.POST(new Request("https://ops.invalid/api/seo-run-jobs",{
+    method:"POST",headers:{origin},body:JSON.stringify({action:"retry_receipt_checkpoints",receiptDraftId:draftId,runIds:ids,revisions,...overrides})
+  }));
+  assert.equal((await post({},"https://other.invalid")).status,403);
+  for(const input of [{receiptDraftId:""},{revisions:{}},{runIds:[ids[0],ids[0]]}]) assert.equal((await post(input)).status,400);
+  assert.equal(reads,0);
+  const first=await (await post()).json();
+  assert.deepEqual(first.jobs.map(j=>j.run_id),["aaa031","aaa021","last"]);
+  assert.deepEqual(first.uncertain,["unknown"]);
+  assert.deepEqual(calls,["aaa031","aaa021","unknown","last"]);
+  assert.equal(reads,1);
+  assert.deepEqual((await (await post()).json()).jobs,[]);
+  assert.equal(stored.size,3);
+  assert.equal(fixture.rows.length,0);
+});
+
 test("preparation at full market capacity requires the original scope, cost and origin",async()=>{
   const draftId="fast-purchase-draft:5cabcbeeffd1b884a074", runId="seo-run-receipt-cycle-fixture20261128";
   for(const [origin,hash,auto,expected] of [

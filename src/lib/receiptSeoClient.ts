@@ -86,6 +86,37 @@ export async function retryReceiptPreparation(draftId:string,row:ReceiptSeoResul
   if (!data.jobs?.some((j:{run_id:string})=>j.run_id===row.runId)) throw Error("재실행 접수 기록을 확인하세요.");
   return row.model+" SEO 자료 준비 재접수 완료";
 }
+export function receiptCheckpointRows(draftId: string, rows: ReceiptSeoResult[]) {
+  return [...new Map(rows.filter(row => row.draftId === draftId && row.checkpointRetry)
+    .map(row => [row.runId, row])).values()];
+}
+
+export async function retryReceiptCheckpoints(draftId: string, rows: ReceiptSeoResult[]) {
+  const targets = receiptCheckpointRows(draftId, rows);
+  let accepted = 0;
+  const uncertain: string[] = [];
+  for (let offset = 0; offset < targets.length; offset += 20) {
+    const batch = targets.slice(offset, offset + 20);
+    try {
+      const data = await json("/api/seo-run-jobs", {
+        action: "retry_receipt_checkpoints", receiptDraftId: draftId,
+        runIds: batch.map(row => row.runId),
+        revisions: Object.fromEntries(batch.map(row => [row.runId, row.checkpointRetry!.revision])),
+      });
+      const received = new Set(data.jobs.map((job: {run_id: string}) => job.run_id));
+      const unknown = batch.filter(row => data.uncertain.includes(row.runId));
+      accepted += batch.filter(row => received.has(row.runId)).length;
+      uncertain.push(...unknown.map(row => row.model));
+    } catch {
+      uncertain.push(...batch.map(row => row.model));
+    }
+  }
+  const changed = targets.length - accepted - uncertain.length;
+  return `체크포인트 재실행 접수 ${accepted}/${targets.length}상품` +
+    (changed ? ` · 상태 변경으로 건너뜀 ${changed}상품` : "") +
+    (uncertain.length ? ` · 접수 확인 필요 ${uncertain.join(", ")}` : "");
+}
+
 export async function confirmReceiptWarehouse(draftId:string,itemId:string,revision:string) {
   await json("/api/china-order-manager/receipt-seo",{action:"confirmWarehouseOptions",draftId,itemId,revision});
 }

@@ -69,7 +69,13 @@ try {
     terminal = false,
     partialFailure = false,
     acceptedToken = "";
-  const rows = () => partialFailure
+  const stopped = (model, barcode) => row(barcode, "HOLD", "SEO 자료 준비 중단", {
+    model, itemId: model, runId: "seo-run-receipt-" + model,
+    checkpointRetry: { name: model, revision: "rev-" + model }
+  });
+  let retryRequests = 0;
+  const rows = () => phase === "stopped" ? [stopped("AAA031", "BCD1-1"), stopped("AAA031", "BCD1-2"), stopped("AAA021", "BCD2-1")]
+    : partialFailure
     ? [row("BCE6-1","RESUME","기존 상품번호 확인 중",{groups:[{sent:true,enrolled:false}]})]
     : phase === "empty"
       ? []
@@ -103,6 +109,13 @@ try {
   await page.route("**/api/seo-run-jobs", (r) => {
     const d = r.request().postDataJSON();
     assert.equal(d.receiptDraftId, draftId);
+    if (d.action === "retry_receipt_checkpoints") {
+      assert.deepEqual(d.revisions, {"seo-run-receipt-AAA031":"rev-AAA031","seo-run-receipt-AAA021":"rev-AAA021"});
+      assert.deepEqual(d.runIds, Object.keys(d.revisions));
+      retryRequests++;
+      phase = "empty";
+      return r.fulfill({json:{ok:true,jobs:d.runIds.map(run_id=>({run_id})),uncertain:[]}});
+    }
     assert.equal(d.runs.length, 1);
     assert.equal(d.runs[0].id, itemId);
     assert.equal(d.runs[0].runId, runId);
@@ -175,6 +188,16 @@ try {
   const newButton = page.getByRole("button", { name: "확정 수정·새 SEO 등록 실행" });
   await page.getByText("입고확정 후 대상 B코드가 여기에 표시됩니다.").waitFor();
   assert.ok(await newButton.isDisabled());
+  phase = "stopped";
+  await page.getByRole("button", {name:"결과 새로고침"}).click();
+  const retryAll = page.getByRole("button", {name:/체크포인트 전체 재실행/});
+  await retryAll.waitFor();
+  assert.equal(await page.getByRole("button", {name:/체크포인트/}).count(),1);
+  assert.match(await retryAll.innerText(),/2상품/);
+  await retryAll.click();
+  await page.getByText("체크포인트 재실행 접수 2/2상품").waitFor();
+  assert.equal(await retryAll.count(),0);
+  assert.deepEqual([retryRequests,generations,created,handoffs],[1,0,0,0]);
   phase = "NEW";
   await page.getByRole("button", { name: "결과 새로고침" }).click();
   await page.getByText(/등록 가능 상품 1개/).waitFor();
@@ -218,7 +241,7 @@ try {
     assert.equal(handoffs,1);
   }
   console.log(
-    "PASS receipt SEO actual UI: empty intake, two sibling options, held row, stable queue, reload recovery, exact original handoff, later card excluded",
+    "PASS receipt SEO actual UI: one bulk checkpoint retry for two failed products and no market submit, empty intake, two sibling options, held row, stable queue, reload recovery, exact original handoff, later card excluded",
   );
 } finally {
   await browser?.close();

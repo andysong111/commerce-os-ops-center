@@ -196,6 +196,25 @@ test("only an unchanged failed preparation offers a checkpoint retry from the re
   assert.equal(requests.length,1);
 });
 
+test("one operator action retries all distinct failed receipt runs across batches even after a lost response",async()=>{
+  const rows=Array.from({length:21},(_,i)=>({draftId:draft,runId:"run-"+i,model:"model-"+i,checkpointRetry:{revision:"rev-"+i}}));
+  const requests=[];
+  const client=loadPurchaseCycleModule("src/lib/receiptSeoClient.ts",{"./seoMarketBrowserBridge":{}},{
+    fetch:async(url,options)=>{
+      const body=JSON.parse(options.body);
+      assert.equal(url,"/api/seo-run-jobs");
+      requests.push(body);
+      if(requests.length===1) throw Error("lost response");
+      return Response.json({ok:true,jobs:[{run_id:"run-20"}],uncertain:[]});
+    }});
+  const result=await client.retryReceiptCheckpoints(draft,[...rows, rows[0],
+    {...rows[0],draftId:"other",runId:"other"},{...rows[0],checkpointRetry:undefined,runId:"active"}]);
+  assert.match(result,/재실행 접수 1\/21상품/);
+  assert.match(result,/접수 확인 필요 model-0/);
+  assert.deepEqual(requests.flatMap(request=>request.runIds),rows.map(row=>row.runId));
+  assert.deepEqual(requests.map(request=>request.runIds.length),[20,1]);
+});
+
 test("newly sourced options can use explicit pack evidence; missing evidence or conflicting units stay on hold",()=>{
   const explicit=receiptExplicitUnits({orderOptions:[{barcode,saleOption:"단품"}]});
   const l={...line,registrationCost:{unitCostKrw:129,listings:[]}};
