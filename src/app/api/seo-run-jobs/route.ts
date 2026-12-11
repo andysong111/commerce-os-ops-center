@@ -435,24 +435,41 @@ export async function POST(request: NextRequest) {
     });
   }
 
-  if (action === "retry") {
+  const batchRetry = action === "retry_receipt_checkpoints";
+  if (action === "retry" || batchRetry) {
     const ids = runIds(body.runIds);
-    let receiptRetry;
-    if (body.receiptDraftId !== undefined) {
+    if (batchRetry || body.receiptDraftId !== undefined) {
       if (!isSameOriginOpsRequest(request)) return new Response(null,{status:403});
-      const draftId = text(body.receiptDraftId);
-      if (!draftId || ids.length !== 1 || !text(body.revision)) {
+      const draftId = typeof body.receiptDraftId === "string" ? body.receiptDraftId.trim() : "";
+      const revisions = batchRetry ? record(body.revisions) : { [ids[0]]: body.revision };
+      if (!draftId || !ids.length || ids.length !== array(body.runIds).length ||
+          ids.length > (batchRetry ? 20 : 1) || Object.keys(revisions).length !== ids.length ||
+          ids.some(id => typeof revisions[id] !== "string" || !revisions[id])) {
         return Response.json({ok:false,message:"재실행할 차시와 상품을 확인하세요."},{status:400});
       }
-      const report = await readReceiptSeoReport(context,draftId);
-      const row = report.rows.find(r=>r.runId===ids[0] && r.draftId===draftId && r.checkpointRetry?.revision===body.revision);
-      if (!row?.costHash || !row.checkpointRetry) {
-        return Response.json({ok:false,message:"기존 작업 상태가 바뀌었습니다. 새로고침한 결과를 확인하세요."},{status:409});
+      const report = await readReceiptSeoReport(context, draftId);
+      const eligible = new Map(report.rows.filter(row => row.draftId === draftId && row.costHash && row.checkpointRetry)
+        .map(row => [row.runId, row]));
+      const jobs = [];
+      const uncertain: string[] = [];
+      for (const id of ids) {
+        const row = eligible.get(id);
+        if (!row?.checkpointRetry || row.checkpointRetry.revision !== revisions[id]) continue;
+        try {
+          const updated = await retrySeoRunJobs(context, [id], {
+            draftId, revision: row.checkpointRetry.revision, costHash: row.costHash!,
+          });
+          jobs.push(...updated);
+        } catch (error) {
+          if (!batchRetry) throw error;
+          uncertain.push(id);
+        }
       }
-      receiptRetry = {draftId,revision:row.checkpointRetry.revision,costHash:row.costHash};
+      if (!jobs.length && !batchRetry) return Response.json({ok:false,message:"기존 작업 상태가 바뀌었습니다. 새로고침한 결과를 확인하세요."},{status:409});
+      if (jobs.length) scheduleSeoRunWorker(`retry:${context.identity.userId.slice(0, 8)}:${crypto.randomUUID()}`, jobs.length, "[seo-run-retry]");
+      return Response.json({ok:true, jobs:batchRetry ? jobs.map(job => ({run_id:job.run_id})) : jobs, uncertain});
     }
-    const jobs = await retrySeoRunJobs(context, ids, receiptRetry);
-    if (!jobs.length && receiptRetry) return Response.json({ok:false,message:"기존 작업이 이미 변경되었습니다. 최신 결과를 확인하세요."},{status:409});
+    const jobs = await retrySeoRunJobs(context, ids);
     scheduleSeoRunWorker(
       `retry:${context.identity.userId.slice(0, 8)}:${crypto.randomUUID()}`,
       Math.max(1, ids.length),

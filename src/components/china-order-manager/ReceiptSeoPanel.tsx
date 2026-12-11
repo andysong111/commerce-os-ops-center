@@ -4,7 +4,8 @@ import type { ReceiptSeoResult } from "@/lib/receiptSeoPortfolio";
 import {
   fetchReceiptSeo,
   prepareReceiptSeo,
-  retryReceiptPreparation,
+  receiptCheckpointRows,
+  retryReceiptCheckpoints,
   confirmReceiptWarehouse,
 } from "@/lib/receiptSeoClient";
 
@@ -73,16 +74,16 @@ export function ReceiptSeoPanel({ draftId, month }: { draftId: string; month:str
   const prepareRows = rows.filter(r=>r.preparation==="can_prepare");
   const prepCount = Math.min(250,new Set(prepareRows.map(r=>r.runId)).size);
   const warehouse = [...new Map(rows.filter(r=>r.warehouseReview).map(r=>[r.itemId,r])).values()];
-  const retries = [...new Map(rows.filter(r=>r.checkpointRetry).map(r=>[r.runId,r])).values()];
-  async function prepareOrConfirm(row?:ReceiptSeoResult) {
-    if (running.current || (!row?.checkpointRetry && hasReceiptCycleIntent(draftId))) return;
+  const retries = receiptCheckpointRows(draftId, rows);
+  async function prepareOrConfirm(action: "prepare" | "retry" | "confirm", row?:ReceiptSeoResult) {
+    if (running.current || (action !== "retry" && hasReceiptCycleIntent(draftId))) return;
     running.current = true;
     setBusy(true);
     setMessage("");
     try {
       let result;
-      if (row?.checkpointRetry) {
-        result = await retryReceiptPreparation(draftId,row);
+      if (action === "retry") {
+        result = await retryReceiptCheckpoints(draftId, retries);
       } else if (row?.warehouseReview) {
         await confirmReceiptWarehouse(draftId,row.itemId,row.warehouseReview.revision);
         result = row.model+" 창고 확인 저장 완료";
@@ -129,11 +130,11 @@ export function ReceiptSeoPanel({ draftId, month }: { draftId: string; month:str
               ? ""
               : "입고확정 후 대상 B코드가 여기에 표시됩니다."}
       </p>
-      {retries.map(row=><div key={row.runId} className="mb-3">
-        <p>{row.model} · {row.checkpointRetry!.name} · SEO 자료 준비 중단</p>
+      {retries.length > 0 && <div className="mb-3">
+        <p>SEO 자료 준비 중단 · {retries.map(row => row.model + " " + row.checkpointRetry!.name).join(", ")}</p>
         <button type="button" disabled={busy} className="mt-1 rounded bg-cyan-300 px-3 py-2 font-bold text-slate-950 disabled:opacity-40"
-          onClick={()=>void prepareOrConfirm(row)}>체크포인트 재실행 (마켓 송신 없음)</button>
-      </div>)}
+          onClick={()=>void prepareOrConfirm("retry")}>중단된 체크포인트 전체 재실행 ({retries.length}상품 · 마켓 송신 없음)</button>
+      </div>}
       {!!rows.length && (
         <details className="mb-3">
           <summary className="cursor-pointer">
@@ -156,13 +157,13 @@ export function ReceiptSeoPanel({ draftId, month }: { draftId: string; month:str
       {prepCount > 0 && <div className="mb-3 space-y-1">
         <p>등록 자리를 기다리는 {prepareRows.length}개 B코드의 SEO 상품명을 먼저 준비할 수 있습니다.</p>
         <button type="button" disabled={busy || pending} className="rounded border border-cyan-500 px-3 py-2 disabled:opacity-40"
-          onClick={()=>void prepareOrConfirm()}>새 회차 SEO 자료 먼저 준비 ({prepCount}상품 · 마켓 송신 없음)</button>
+          onClick={()=>void prepareOrConfirm("prepare")}>새 회차 SEO 자료 먼저 준비 ({prepCount}상품 · 마켓 송신 없음)</button>
       </div>}
       {warehouse.map(row=><details key={row.itemId} className="mb-3">
         <summary>창고 실물 확인 대기 · {row.model}</summary>
         <p>{row.reason}</p><p>{row.warehouseReview!.options.join(" · ")}</p>
         <button type="button" disabled={busy || pending} className="rounded border border-slate-500 px-3 py-2 disabled:opacity-40"
-          onClick={()=>void prepareOrConfirm(row)}>실물·옵션 일치 확인 저장 (송신 없음)</button>
+          onClick={()=>void prepareOrConfirm("confirm", row)}>실물·옵션 일치 확인 저장 (송신 없음)</button>
       </details>)}
       <div className="flex flex-wrap gap-2">
         <button
