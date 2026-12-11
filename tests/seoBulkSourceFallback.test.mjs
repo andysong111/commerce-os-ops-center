@@ -4,6 +4,7 @@ import { runInNewContext } from "node:vm";
 import test from "node:test";
 import * as v2 from "../src/lib/keywordEngineElonLabV2.ts";
 import * as receiptSeoCardScope from "../src/lib/receiptSeoCardScope.ts";
+import { isSameOriginOpsRequest } from "../src/lib/opsLoginBypass.ts";
 import * as materialReadiness from "../src/lib/productLaunchSeoMaterialReadiness.ts";
 import * as chain from "../src/lib/seoBulkSourceFallback.ts";
 import * as seoRequiredKeywords from "../src/lib/seoRequiredKeywords.ts";
@@ -211,6 +212,7 @@ function routeFixture(authorized = true, readReceiptSeoReport = noCall) {
   let reads = 0;
   const route = loadModule("src/app/api/seo-run-jobs/route.ts", {
     "next/server": { after: () => {} },
+    "@/lib/opsLoginBypass": { isSameOriginOpsRequest },
     "@/lib/receiptSeoCardScope": receiptSeoCardScope,
     "@/lib/receiptSeoStore": { readReceiptSeoReport, loadReceiptCardScope: async () => undefined },
     "@/lib/seoBulkShoplingSource": { seoBulkShoplingGoodsKeys: adapter().seoBulkShoplingGoodsKeys },
@@ -290,6 +292,23 @@ test("receipt enqueue uses the exact draft and server eligibility, and never aut
   const unauthorized=routeFixture(false);
   assert.equal((await unauthorized.route.POST(request())).status,401);
   assert.equal(unauthorized.reads,0);
+});
+
+test("preparation at full market capacity requires the original scope, cost and origin",async()=>{
+  const draftId="fast-purchase-draft:5cabcbeeffd1b884a074", runId="seo-run-receipt-cycle-fixture20261128";
+  for(const [origin,hash,auto,expected] of [
+    ["https://other.invalid","verified",false,403], ["https://ops.invalid","stale",false,409],
+    ["https://ops.invalid","verified",true,409], ["https://ops.invalid","verified",false,200]
+  ]) {
+    const fixture=routeFixture(true,async()=>({coveredItemIds:[input.launchItemId],
+      rows:[{itemId:input.launchItemId,runId,state:"HOLD",preparation:"can_prepare",costHash:"verified",barcode:"BZZ1-1"}]}));
+    const response=await fixture.route.POST(new Request("https://ops.invalid/api/seo-run-jobs",{method:"POST",headers:{origin},
+      body:JSON.stringify({receiptDraftId:draftId,receiptPreparation:{[runId]:hash},
+        runs:[{id:input.launchItemId,runId,autoQueueShoplingRegistration:auto}]})}));
+    assert.equal(response.status,expected);
+    assert.equal(fixture.rows.length,expected===200?1:0);
+    if(expected===200) assert.equal(fixture.rows[0].input_payload.autoQueueShoplingRegistration,false);
+  }
 });
 
 test("actual tracker handoff creates a new run for linkless products without issuing registration", async () => {
