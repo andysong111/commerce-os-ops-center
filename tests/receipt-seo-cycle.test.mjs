@@ -32,6 +32,38 @@ const input={owner,lines:[line],cards:[cardRow],isolatedIds:new Set(),lifecycle:
   verifiedUploads:new Map([["original",{goodsKeys:goods,itemId:card,channels:groups}]]),enrolled:new Map([[run,goods]]),marketSlots:10,productSlots:10};
 const check=(changes={})=>buildReceiptCycle({...input,...changes},draft).rows;
 
+test("stage seven requires a click and a completed receipt before it can start registration",async()=>{
+  const storage=new Map(), requests=[], dispatches=[];
+  let complete=false;
+  const row={draftId:draft,runId:"gray",state:"READY"};
+  const foreign={...row,draftId:"other",runId:"old"};
+  const client=loadPurchaseCycleModule("src/lib/receiptCycleClient.ts",{
+    "./receiptCorrectionRunner":{},
+    "./receiptSeoClient":{
+      fetchReceiptSeo:async()=>[row,foreign],hasReceiptSeoIntent:()=>false,
+      advanceReceiptSeo:async(_id,rows)=>{dispatches.push(rows.map(r=>r.runId).join(","));return "ok";}
+    }
+  },{
+    navigator:{locks:{request:(_key,_opts,callback)=>callback({})}},
+    localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
+    fetch:async target=>{requests.push(target);return Response.json({done:complete,scope:"inbound",codes:["BCA5-1"]});}
+  });
+  const advance=start=>client.advanceReceiptCycle(draft,"2026-11",[row,foreign],start,()=>true,()=>{});
+  await advance(false);
+  assert.equal(requests.length,0);
+  await assert.rejects(()=>advance(true),/6단계/);
+  assert.equal(storage.size,0);
+  assert.deepEqual(dispatches,[]);
+  complete=true;
+  await advance(true);
+  assert.deepEqual(dispatches,["gray"]);
+  assert.ok(requests.every(url=>url.includes("manual-transmission?draftId=november&month=2026-11")));
+  storage.set("commerceOs.receiptCycle.v1."+draft,JSON.stringify({phase:"correction",proof:{draftId:draft,month:"2026-11",ids:[]},runIds:["gray"]}));
+  await advance(false);
+  assert.deepEqual(dispatches,["gray"]);
+  assert.equal(storage.size,0);
+});
+
 test("physical review is a user-scoped save and cannot enqueue or enroll a product",async()=>{
   const saved=[];
   const ctx={identity:{userId:owner}};
