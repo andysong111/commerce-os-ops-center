@@ -6,6 +6,8 @@ import {
   needsShoplingSelfCodeRotation,
   rotateShoplingSelfCodeForRetry,
 } from "@/lib/productLaunchShoplingRetry";
+import { withSavedLaunchDispatch } from "./launchDispatchEvidence";
+import { requireDispatchParts } from "@/lib/optionFulfillment";
 import { loadFixedRegistrationCosts } from "@/lib/fixedRegistrationCosts";
 import { buildProductLaunchShoplingPayload } from "@/lib/productLaunchTrackerShopling";
 import {
@@ -392,7 +394,7 @@ async function startRegistrationRun(
     const seoFinal = normalizeSeoFinal(run.result_payload);
     if (!seoFinal) throw new Error(`${run.model_number}: FINAL RESULT 10개/29개가 완성되지 않았습니다.`);
 
-    let item = { ...items[itemIndex] };
+    let item = await withSavedLaunchDispatch({ ...items[itemIndex] },run.owner_id);
     const previousSnapshot = record(currentPayload.previous);
     const hasSnapshot = Object.keys(previousSnapshot).length > 0;
     const previousHistory = array(item.shoplingRegistrationHistory).map(record);
@@ -582,6 +584,7 @@ async function startRegistrationRun(
     const basePayload = buildProductLaunchShoplingPayload(
       applyProductLaunchStockAvailability(prepared, stockAvailability), state.policy, requestId, receiptCosts, fixedCosts,
     );
+    requireDispatchParts(basePayload);
     if(draftId && basePayload.channels.some(channel=>[...receiptCosts!.keys()].some(b=>
         channel.options.filter(o=>o.barcode===b && o.stockStatus==="ON_SALE").length!==1)))throw Error("입고 옵션의 판매 가능 상태와 신규등록 자료를 확인하세요.");
     await persistPreparedItem(

@@ -18,6 +18,7 @@ export type ShoplingProductKeySearchType = "상품코드" | "자사코드";
 export type ShoplingReadOptions = {
   verifyProductList?: boolean;
   analytics?: boolean;
+  fulfillment?: boolean;
   productSearchType?: ShoplingProductSearchType;
   productKeySearchType?: ShoplingProductKeySearchType;
   productIds?: string[];
@@ -114,6 +115,7 @@ const CLAIM_FIELDS = [
 ].join(",");
 
 const ANALYTICS_ORDER_FIELDS = "ord_no,prod_id,opt_id,mall_ptn_opt_cd,mall_opt_cd,t_prod_nm,t_opt_valu,mall_unit_price,mall_ord_cnt,ord_tp,i_dt";
+const FULFILLMENT_ORDER_FIELDS = "ord_no,prod_id,opt_id,mall_key,mall_login_id,mall_prod_key,ord_tp,ord_status,i_dt,mall_pay_dt,mall_ord_dt,mall_ord_cnt,mall_unit_price,mall_supply_price,t_opt_valu,mall_opt_valu,mall_ptn_opt_cd,mall_opt_cd,dlvy_no,dlvy_send_dt";
 const ANALYTICS_CLAIM_FIELDS = "claim_key,ord_no,prod_id,mall_claim_tp,ord_status,claim_status,i_dt";
 
 function required(value: string | undefined, name: string) {
@@ -230,7 +232,7 @@ export function buildShoplingReadRequestXml(
       ...auth,
       `<start_dt>${start}</start_dt>`,
       `<end_dt>${end}</end_dt>`,
-      `<ord_fields>${cdata(options.analytics ? ANALYTICS_ORDER_FIELDS : ORDER_FIELDS)}</ord_fields>`,
+      `<ord_fields>${cdata(options.fulfillment ? FULFILLMENT_ORDER_FIELDS : options.analytics ? ANALYTICS_ORDER_FIELDS : ORDER_FIELDS)}</ord_fields>`,
       "</apiOrdGather></reqst>",
     ]);
   }
@@ -402,6 +404,10 @@ export function parseShoplingReadResponse(
         `SHOPLING_ORDERS_RESPONSE_ERROR${message ? `:${message}` : ""}`,
       );
     }
+    if (expectedAccount && (scalar(container.login_id) !== expectedAccount.loginId ||
+        scalar(container.company_id) !== expectedAccount.companyId || scalar(container.err_msg) || scalar(container.error))) {
+      throw new Error("SHOPLING_ORDER_LIST_IDENTITY_OR_RESPONSE");
+    }
     return countedRows(container, "ordListRst", verifyCount);
   }
   const container = asObject(rspns?.apiClaimGatherRst);
@@ -493,7 +499,7 @@ export class ShoplingReadClient {
         `SHOPLING_${resource.toUpperCase()}_HTTP_${response.status}`,
       );
     }
-    return parseShoplingReadResponse(resource, body, options.analytics, options.verifyProductList ? this.config : undefined);
+    return parseShoplingReadResponse(resource, body, options.analytics || options.fulfillment, options.verifyProductList || options.fulfillment ? this.config : undefined);
   }
 
   async readRanges(

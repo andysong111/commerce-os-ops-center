@@ -6,6 +6,8 @@ import {
   rotateShoplingSelfCodeForRetry,
 } from "@/lib/productLaunchShoplingRetry";
 import { recoverProductLaunchOrderOptionsFromSuccessfulUpload } from "@/lib/productLaunchShoplingHistoricalOptionRecovery";
+import { withSavedLaunchDispatch } from "@/lib/launchDispatchEvidence";
+import { requireDispatchParts } from "@/lib/optionFulfillment";
 import { loadFixedRegistrationCosts } from "@/lib/fixedRegistrationCosts";
 import { buildProductLaunchShoplingPayload } from "@/lib/productLaunchTrackerShopling";
 import {
@@ -124,6 +126,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    item = await withSavedLaunchDispatch(item,identity.value.userId);
     const stockIndex = buildProductLaunchStockStatusIndex(
       await loadProductLaunchShoplingStockSnapshot({ maxAgeMs: 0 }),
     );
@@ -187,6 +190,7 @@ export async function POST(request: NextRequest) {
       state.policy,
       requestId, undefined, fixedCosts,
     );
+    requireDispatchParts(basePayload);
     const recoveredPayload = historicalOptionRecovery
       ? {
           ...basePayload,

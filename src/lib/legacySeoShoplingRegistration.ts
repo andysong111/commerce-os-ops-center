@@ -4,6 +4,8 @@ import { createSupabaseAdminHeaders } from "@/lib/supabase/admin";
 import { reconcileProductLaunchNormalizedAfterLegacyItems } from "@/lib/productLaunchTrackerNormalizedLegacyReconcile";
 import { readProductLaunchNormalizedItem } from "@/lib/productLaunchTrackerNormalizedStore";
 import { recoverProductLaunchOrderOptionsFromSuccessfulUpload } from "@/lib/productLaunchShoplingHistoricalOptionRecovery";
+import { withSavedLaunchDispatch } from "./launchDispatchEvidence";
+import { requireDispatchParts } from "@/lib/optionFulfillment";
 import { loadFixedRegistrationCosts } from "@/lib/fixedRegistrationCosts";
 import { buildLegacySeoShoplingPayload } from "@/lib/legacySeoShoplingPayload";
 import { legacySeoShoplingSyncConfirmed } from "@/lib/legacySeoShoplingSyncState";
@@ -253,6 +255,7 @@ export async function startLegacySeoShoplingRegistration(
       );
     }
 
+    item = await withSavedLaunchDispatch(item,context.identity.userId);
     item = normalizeProductLaunchOptionNames(item);
     item.updatedAt = now;
     item.updatedBy = "이전상품 상품등록SEO 클라우드";
@@ -270,6 +273,7 @@ export async function startLegacySeoShoplingRegistration(
     const requestId = `legacy-seo-${Date.now()}-${jobId.slice(0, 8)}`;
     const fixedCosts = await loadFixedRegistrationCosts(item, existingGoods);
     const basePayload = buildLegacySeoShoplingPayload(item, state.policy, requestId, fixedCosts);
+    requireDispatchParts(basePayload);
     const payload = historicalOptionRecovery
       ? { ...basePayload, optionRecovery: historicalOptionRecovery.evidence }
       : basePayload;

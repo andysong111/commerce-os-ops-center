@@ -85,6 +85,7 @@ function normal(s: string) {
   return s.normalize("NFKC").replace(/[\s/]/g, "").toLowerCase();
 }
 export function correctionRow(input: {
+  warehouseUnits?: ReadonlyMap<string,number>;
   link: StorefrontLink;
   hits: CatalogHit[];
   multi: boolean;
@@ -228,12 +229,15 @@ export function correctionRow(input: {
       candidate?.options.filter(
         (o) => o.optionId === h.optionId && o.barcode === h.barcode,
       ) ?? [];
-    const units =
+    const approvedUnits = input.warehouseUnits?.get(h.optionId);
+    const existingUnits =
       opted.length === 1 &&
       Number.isSafeInteger(opted[0].unitsPerOrder) &&
       opted[0].unitsPerOrder > 0
         ? opted[0].unitsPerOrder
         : null;
+    const units = approvedUnits !== undefined && existingUnits !== null && approvedUnits!==existingUnits ? null : approvedUnits ?? existingUnits;
+    if (approvedUnits!==undefined && units===null) reasons.add("기존 가격 계산 수량과 확인된 출고 수량 불일치");
     const planned =
       confirmedPlan &&
       baseOptions.find(
@@ -269,6 +273,8 @@ export function correctionRow(input: {
       targetSurcharge: motif ? 0 : planned?.targetAmount ?? null,
     });
   }
+  if (reasons.has("기존 가격 계산 수량과 확인된 출고 수량 불일치"))
+    return {...r,target:null,price:"확인 필요",reason:"기존 가격 계산 수량과 확인된 출고 수량 불일치"};
   if (ambiguous) {
     for (const d of r.details) {
       d.current = null;
