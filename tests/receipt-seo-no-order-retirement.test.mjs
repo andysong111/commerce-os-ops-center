@@ -1,0 +1,51 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+const require=createRequire(import.meta.url);
+const {review,collectionRecords}=require('../local-agent/order-retirement/review.cjs');
+const {retireOne}=require('../local-agent/order-retirement/executor.cjs');
+const row={id:'101',key:'123',mall:'SMALL_00001',account:'seller',code:'P1'};
+const target={id:row.id,key:row.key,mall:'옥션',mallKey:row.mall,account:row.account,mallCode:row.code};
+const order={mall_key:row.mall,mall_login_id:row.account,mall_prod_key:row.code,prod_id:row.key,mall_ord_dt:'20261113000100'};
+const now=Date.parse('2026-12-12T13:05:00+09:00');
+const status=(text='26.12.12 13:00:00 / [정상] / owner')=>collectionRecords([{market:'옥션',account:row.account,receipt:text}]);
+const classify=(overrides={})=>review({scope:[row],orders:[],links:[row],recoveries:[],collections:status(),names:{[row.mall]:'옥션'},now,...overrides}).rows[0].kind;
+test('주문일 경계, 샵플링 코드 재배정, 취소 접수, 계정 격리',()=>{
+  assert.equal(classify(),'ready');
+  assert.equal(classify({orders:[{...order,prod_id:'345',ord_status:'취소접수'}]}),'keep');
+  assert.equal(classify({orders:[{...order,mall_ord_dt:'20261112235959',i_dt:'20261113'}]}),'ready');
+  assert.equal(classify({orders:[{...order,mall_login_id:'other'}]}),'ready');
+  assert.equal(classify({orders:[{...order,mall_ord_dt:''}]}),'keep');
+  assert.equal(classify({orders:[{...order,mall_prod_key:'another'}]}),'hold');
+  assert.equal(classify({orders:[{...order,mall_login_id:''}]}),'hold');
+});
+test('이전 마켓 상품번호에 주문이 있거나 마켓 수집·연동 증거가 불완전하면 제외',()=>{
+  const old={...target,id:'99',mallCode:'OLD'};
+  assert.equal(classify({recoveries:[{target:old,newLink:target}],orders:[{...order,mall_prod_key:'OLD'}]}),'keep');
+  assert.equal(classify({collections:status('26.12.11 13:00:00 / [정상] / owner')}),'refresh');
+  assert.equal(classify({collections:status('26.12.12 13:00:00 / [실패] / owner')}),'hold');
+  assert.equal(classify({links:[row,{...row,id:'102'}]}),'hold');
+  assert.equal(classify({links:[]}),'hold');
+});
+function fake({refused=[],lost}={}) {
+  const calls=[],session={tabs:{}};
+  return {calls,session,driver:{lookup:async()=>({identities:[target]}),statusPrep:async(s)=>{session.tabs[s]=s+'popup';},
+    send:async s=>{calls.push(s);},evidence:async s=>{
+      if(lost?.stage===s){delete lost.stage;throw Error('원래 결과창 대기');}
+      const ok=!refused.includes(s);
+      return {...target,stage:s,outcome:ok?'success':'failure',ok,message:ok?'성공':'거절 사유',popup:session.tabs[s],result:'result',frame:'frame'};
+    }}};
+}
+const go=(r,f,eligible=async()=>true)=>retireOne(row,r,f.driver,async()=>{},eligible,f.session);
+test('품절 거절도 기록하고 삭제 거절일 때만 판매중지하며 재등록하지 않음',async()=>{
+  const r={},f=fake({refused:['stockout','remove']});await go(r,f);
+  assert.deepEqual(f.calls,['stockout','remove','stop']);assert.equal(r.stockoutReceipt.ok,false);
+  assert.equal(r.result,'삭제 거절 · 판매중지 완료');
+  await go(r,f);assert.equal(f.calls.length,3);
+});
+test('삭제 응답 유실 후 원래 팝업 결과만 확인하고 주문 유입 시 새 송신 차단',async()=>{
+  const r={},f=fake({lost:{stage:'remove'}});await assert.rejects(go(r,f));
+  assert.equal(r.pending,'remove');await go(r,f);assert.deepEqual(f.calls,['stockout','remove']);
+  const f2=fake();await assert.rejects(go({},f2,async()=>false));assert.deepEqual(f2.calls,[]);
+  const f3=fake();let times=0;await assert.rejects(go({},f3,async()=>++times===1));assert.deepEqual(f3.calls,['stockout']);
+});

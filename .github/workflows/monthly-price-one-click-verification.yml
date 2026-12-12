@@ -21,6 +21,7 @@ on:
       - 'src/lib/receiptApprovedDispatch.ts'
       - 'src/components/china-order-manager/receiptPickingFolder.ts'
       - 'src/lib/receiptOrderPriority*.ts'
+      - 'local-agent/order-retirement/**'
       - 'src/components/china-order-manager/ReceiptOrderPriorityPanel.tsx'
       - 'src/lib/receiptUniverse*'
       - 'src/lib/receiptException*'
