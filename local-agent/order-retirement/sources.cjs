@@ -1,6 +1,7 @@
 'use strict';
 const path=require('node:path'),fs=require('node:fs');
 const {review,period}=require('./review.cjs');
+const {attachPriceEvidence}=require('./price-evidence.cjs');
 const {collectionStatus}=require('./collection-event.cjs');
 const {ShoplingReadClient,shoplingReadConfigFromEnv,splitShoplingDateRange}=require('./compiled/shopling/shoplingReadClient.js');
 const {readReceiptMarkets}=require('./compiled/receiptUniverseMarkets.js');
@@ -54,16 +55,8 @@ async function readReport(scope,replacements=[],cutoff='') {
     recoveries.push({target:{...base,id:h.oldId,mallCode:previous?.target?.mallCode||old?.code||''},
       newLink:{...base,id:h.newId,mallCode:h.code}});
   }
-  return review({scope,links,orders,recoveries,collections,names:shoplingCatalogMarkets,now,cutoff});
+  const report=review({scope,links,orders,recoveries,collections,names:shoplingCatalogMarkets,now,cutoff});
+  const products=await new ShoplingReadClient(config).readProductsByIds(keys);
+  return attachPriceEvidence(report,orders,products,links);
 }
-async function makeDriver(rec,save,session) {
-  const adapter=require(path.join(driverDir,'recovery-browser.cjs'));
-  if(typeof adapter.requireDeleteRejection!=='function' || adapter.openDriver.length<5)
-    throw Error('A21 판매중지와 업무센터 연결을 지원하는 로컬 실행기로 업데이트하세요.');
-  const c=await workCenterBrowser();
-  try {
-    const driver=await adapter.openDriver(driverDir,rec,save,session,c);
-    return {...driver,disconnect:()=>c.disconnect()};
-  } catch(e) {c.disconnect();throw e;}
-}
-module.exports={readReport,makeDriver};
+module.exports={readReport};
