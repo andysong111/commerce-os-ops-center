@@ -1,7 +1,9 @@
 $ErrorActionPreference = 'Stop'
 $agentDir = Join-Path $env:LOCALAPPDATA 'CommerceOS/OrderRetirement'
 $driverDir = Join-Path $env:LOCALAPPDATA 'CommerceOS/NovemberWorksheet100'
-if (!(Test-Path -LiteralPath (Join-Path $driverDir 'recovery-browser.cjs'))) { throw 'A21 local sender is not installed' }
+foreach ($required in @('runner.cjs', 'chrome.cjs', 'recovery-bcodes.json')) {
+  if (!(Test-Path -LiteralPath (Join-Path $driverDir $required))) { throw "Order review dependency missing: $required" }
+}
 $nodeExecutable = (Get-Command node.exe).Source
 & $nodeExecutable (Join-Path $PSScriptRoot 'build.cjs') $agentDir
 if ($LASTEXITCODE -ne 0) { throw 'Local build failed' }
@@ -20,6 +22,6 @@ $shortcut.TargetPath = Join-Path $env:WINDIR 'System32/wscript.exe'
 $shortcut.Arguments = '"' + $launcher + '"'
 $shortcut.WorkingDirectory = $agentDir
 $shortcut.Save()
-if (!(Get-NetTCPConnection -State Listen -LocalPort 18653 -ErrorAction SilentlyContinue)) {
+if (!(Get-NetTCPConnection -State Listen -LocalPort 18654 -ErrorAction SilentlyContinue)) {
     Start-Process -FilePath $nodeExecutable -ArgumentList ('"' + $agentScript + '"') -WorkingDirectory $agentDir -WindowStyle Hidden
 }
