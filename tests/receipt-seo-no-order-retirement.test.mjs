@@ -4,7 +4,7 @@ import {createRequire} from 'node:module';
 const require=createRequire(import.meta.url);
 const {review,collectionRecords}=require('../local-agent/order-retirement/review.cjs');
 const {retireOne}=require('../local-agent/order-retirement/executor.cjs');
-const {collectionEvent}=require('../local-agent/order-retirement/collection-event.cjs');
+const {collectionEvent,collectionStatus}=require('../local-agent/order-retirement/collection-event.cjs');
 const row={id:'101',key:'123',mall:'SMALL_00001',account:'seller',code:'P1'};
 const target={id:row.id,key:row.key,mall:'옥션',mallKey:row.mall,account:row.account,mallCode:row.code};
 const order={mall_key:row.mall,mall_login_id:row.account,mall_prod_key:row.code,prod_id:row.key,mall_ord_dt:'20261113000100'};
@@ -62,4 +62,19 @@ test('삭제 응답 유실 후 원래 팝업 결과만 확인하고 주문 유�
   assert.equal(r.pending,'remove');await go(r,f);assert.deepEqual(f.calls,['stockout','remove']);
   const f2=fake();await assert.rejects(go({},f2,async()=>false));assert.deepEqual(f2.calls,[]);
   const f3=fake();let times=0;await assert.rejects(go({},f3,async()=>++times===1));assert.deepEqual(f3.calls,['stockout']);
+});
+
+test('주문수집 후 이미 열려 있던 이전 화면 대신 새 화면의 계정 결과를 대조',async()=>{
+  const url='https://kt.shopling.co.kr/order/ord_gather.phtml', closed=[];
+  const c={targets:new Map([['old',{type:'page',url,targetId:'old'}]]),
+    open:async(u,bg)=>{assert.equal(u,url);assert.equal(bg,true);return 'fresh';},
+    eval:async id=>{assert.equal(id,'fresh');return [{market:'옥션',account:'seller',receipt:'26.12.12 13:00:00 / [정상]'}];},
+    close:async id=>{closed.push(id);}};
+  const wait=async fn=>fn();
+  assert.deepEqual(await collectionStatus(c,wait),status());
+  assert.deepEqual(closed,['fresh']);
+  c.targets.set('login',{type:'page',url:'https://kt.shopling.co.kr/login.phtml'});
+  c.eval=async()=>({login:true});
+  await assert.rejects(collectionStatus(c,wait),/로그인/);
+  assert.deepEqual(closed,['fresh','fresh']);
 });

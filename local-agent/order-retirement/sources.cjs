@@ -1,6 +1,7 @@
 'use strict';
 const path=require('node:path'),fs=require('node:fs');
-const {review,period,collectionRecords}=require('./review.cjs');
+const {review,period}=require('./review.cjs');
+const {collectionStatus}=require('./collection-event.cjs');
 const {ShoplingReadClient,shoplingReadConfigFromEnv,splitShoplingDateRange}=require('./compiled/shopling/shoplingReadClient.js');
 const {readReceiptMarkets}=require('./compiled/receiptUniverseMarkets.js');
 const {shoplingCatalogMarkets}=require('./compiled/receiptUniverseMallCatalog.js');
@@ -20,25 +21,6 @@ async function workCenterBrowser() {
     return c;
   } catch(e){c.disconnect();throw e;}
 }
-async function collectionStatus(c) {
-  const url='https://kt.shopling.co.kr/order/ord_gather.phtml';
-  const previous=[...c.targets.values()].find(t=>t.type==='page' && t.url?.split('?')[0]===url);
-  const tab=previous?.targetId||await c.open(url,true);
-  let loginRequired=false;
-  try {
-    const getRows=()=> {
-      if(document.readyState!=='complete')return null;
-      if(location.pathname==='/login.phtml')return {login:true};
-      if(location.origin!=='https://kt.shopling.co.kr'||location.pathname!=='/order/ord_gather.phtml')return null;
-      if(!document.body.innerText.includes('주문수집시 발주처리여부'))return null;
-      return [...document.querySelectorAll('tr')].filter(r=>/^\d+$/.test(r.cells[0]?.innerText.trim()) && r.cells.length>=8 && r.querySelector('input[type=checkbox]')).map(r=>({
-        market:r.cells[2].innerText.trim(),account:(r.cells[3].title||r.cells[3].innerText).trim(),receipt:r.cells[5].innerText.trim()
-      }));
-    };
-    const rows=await browserModule().wait(async()=>{const a=await c.eval(tab,'('+getRows.toString()+')()').catch(()=>null);if(a?.login){loginRequired=true;throw Error('업무센터 샵플링 로그인 후 다시 대조하세요.');}return a?.length?a:null;},20000,'전용 Chrome에서 샵플링 주문수집 화면에 로그인하세요.');
-    return collectionRecords(rows);
-  } finally {if(!previous && !loginRequired)await c.close(tab);}
-}
 function recoveryRows() {
   const previous=JSON.parse(fs.readFileSync(path.join(driverDir,'recovery-bcodes.json'),'utf8').replace(/^\uFEFF/,''));
   if(!previous.items || typeof previous.items!=='object')throw Error('기존 삭제·복구 기록 확인 필요');
@@ -48,7 +30,7 @@ async function readReport(scope,replacements=[]) {
   const config=shoplingReadConfigFromEnv(process.env);
   const c=await workCenterBrowser();
   let collections;
-  try {collections=await collectionStatus(c);} finally {c.disconnect();}
+  try {collections=await collectionStatus(c,browserModule().wait);} finally {c.disconnect();}
   const keys=[...new Set(scope.map(r=>r.key))],links=[];
   for(let i=0;i<keys.length;i+=3) links.push(...await readReceiptMarkets(config,keys.slice(i,i+3)));
   const now=Date.now(),window=period(now);
