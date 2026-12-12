@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseDispatchParts, optionDispatchParts, requireDispatchParts } from "../src/lib/optionFulfillment.ts";
+import { approvedDispatchUnits } from "../src/lib/receiptApprovedDispatch.ts";
 import { pickFingerprint, listingIdentity } from "../src/lib/receiptPriorityArchive.ts";
 import { rankOrderEvidence, snapshotReferences } from "../src/lib/receiptOrderPriority.ts";
 import { buildProductLaunchShoplingPayload } from "../src/lib/productLaunchTrackerShopling.ts";
@@ -13,6 +14,14 @@ test("출고 구성은 물류 B코드별 양의 정수이며 옵션바코드·�
   assert.deepEqual(optionDispatchParts({setComposition:[{bCode:"BAA1-2",quantity:2},{bCode:"BAA1-1",quantity:1}]},"BAA1-2"),[{barcode:"BAA1-2",quantity:2},{barcode:"BAA1-1",quantity:1}]);
   assert.throws(()=>optionDispatchParts({dispatchParts:[{barcode:"BAA1-2",quantity:1}],setComposition:[{bCode:"BAA1-2",quantity:2}]},"BAA1-2"));
   assert.throws(()=>requireDispatchParts({channels:[{options:[{saleOption:"핑크"}]}]}));
+});
+
+test("AAA092 브라운·라이트브라운은 전체 옵션번호·위치·색상이 맞을 때만 확정 수량을 재사용한다",()=>{
+  const proof={goods:"116337",options:[{opt:"27080775",label:"브라운",parts:[{barcode:"BBA3-1",quantity:1}]},{opt:"27080777",label:"라이트브라운",parts:[{barcode:"BBA2-3",quantity:1}]}]};
+  const hits=proof.options.map(o=>({goodsKey:proof.goods,proof:"option",barcode:o.parts[0].barcode,optionId:o.opt,optionName:"색상: "+o.label}));
+  assert.equal(approvedDispatchUnits(hits,proof).size,2);
+  assert.equal(approvedDispatchUnits([hits[0],{...hits[1],barcode:"BBA3-1"}],proof).size,0);
+  assert.equal(approvedDispatchUnits(hits.slice(1),proof).size,0);
 });
 
 test("신규 업로드의 여섯 그룹에 동일한 단품·1+1 출고 근거가 남는다",()=>{

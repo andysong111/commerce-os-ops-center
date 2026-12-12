@@ -1,4 +1,5 @@
 "use client";
+import { choosePickingFolder, recentPickingFiles } from "./receiptPickingFolder";
 import { useState } from "react";
 import { snapshotReferences, type PickReference } from "@/lib/receiptOrderPriority";
 import type { orderPriorityReport } from "@/lib/receiptOrderPriorityStore";
@@ -9,11 +10,13 @@ export function ReceiptOrderPriorityPanel({draftId,month,locked,showReady}:{
 }) {
   const [report,setReport]=useState<Report>(), [page,setPage]=useState(0);
   const [busy,setBusy]=useState(false),[error,setError]=useState(""),[files,setFiles]=useState<File[]>([]);
+  const [folderReady,setFolderReady]=useState(false);
   async function compare() {
     setBusy(true);setError("");setReport(undefined);
     try {
       const refs=new Map<string,PickReference>();
-      for(const file of files) {
+      const local=files.length ? files : await recentPickingFiles();
+      for(const file of local) {
         if(file.size>8_000_000) throw Error("8MB 이하의 업무센터 피킹표 JSON을 선택하세요.");
         for(const ref of snapshotReferences(JSON.parse(await file.text()))) refs.set(JSON.stringify([ref.key,ref.barcode]),ref);
       }
@@ -27,7 +30,9 @@ export function ReceiptOrderPriorityPanel({draftId,month,locked,showReady}:{
   }
   return <section className="space-y-2 border-t border-slate-700 pt-2" aria-label="주문·출고와 손실 위험">
     <button className="rounded border border-cyan-700 px-2 py-1 disabled:opacity-50" type="button" disabled={locked||busy} onClick={()=>void compare()}>{busy?"주문·출고 대조 중…":"최근 주문·손실 위험 우선 대조 (송신 없음)"}</button>
-    <details><summary>로컬 피킹표 함께 대조</summary><label>업무센터 picking/snapshots의 JSON 파일 <input type="file" accept=".json" multiple disabled={busy} onChange={e=>setFiles(Array.from(e.target.files??[]))}/></label></details>
+    <details><summary>로컬 피킹표 함께 대조</summary>
+      <button type="button" disabled={busy} onClick={()=>choosePickingFolder().then(()=>{setFolderReady(true);setError("");}).catch(e=>{if(e?.name!=="AbortError") setError(e instanceof Error?e.message:"폴더 연결 실패");})}>{folderReady?"피킹 폴더 변경":"피킹 폴더 연결 (다음 차시에도 사용)"}</button>
+      <label>업무센터 picking/snapshots의 JSON 파일 <input type="file" accept=".json" multiple disabled={busy} onChange={e=>setFiles(Array.from(e.target.files??[]))}/></label></details>
     {error&&<p role="alert">{error}</p>}
     {report&&<><p role="status">{report.start} ~ {report.end} · 미해결 {report.rows.length}건 · 주문 있는 판매글 {report.recent}건 · 가격 주의 {report.risk}건 · 확정 변경 {report.ready}건</p>
       {report.ready>0&&<button className="rounded border border-cyan-700 px-2 py-1" disabled={locked} onClick={showReady}>확정 변경 목록 보기</button>}

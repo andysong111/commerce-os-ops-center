@@ -1,3 +1,5 @@
+import { approvedDispatchUnits, type DispatchProof } from "./receiptApprovedDispatch";
+import { readSeoPages } from "./seoStoragePages";
 import { readSellerEvidence, readCycleAcceptances } from "./receiptSellerEvidenceStore";
 import { appliesToNextReceipt, inSellerAuditWindow, sameSellerLink, sellerOfferChoice, sellerOfferSignature } from "./receiptSellerOffers";
 import { monthlyDb, loadMonthlyPriceStatus } from "./monthlyPriceStore";
@@ -151,6 +153,14 @@ export async function readReceiptCorrectionScope(
     )
       different.add(key);
   }
+  const approvals=await readSeoPages(()=>db.from("commerce_operation_runs").select("input_snapshot,finished_at")
+    .eq("operation_type","RECEIPT_DISPATCH_OPTIONS").eq("status","SUCCEEDED"),"source_event_id");
+  approvals.sort((a,b)=>String(b.finished_at).localeCompare(String(a.finished_at)));
+  const byGoods=new Map<string,DispatchProof>();
+  for (const record of approvals) {
+    const proof=record.input_snapshot as DispatchProof;
+    if(proof?.goods && Array.isArray(proof.options) && !byGoods.has(proof.goods)) byGoods.set(proof.goods,proof);
+  }
   const samePriceSource = existing.run?.source_hash === source.sourceHash;
   const observedTimes = new Map([...observations].map(([id,o])=>[id,o.checkedAt]));
   const receivedTimes=new Map(targets.map(t=>[t.barcode,t.receivedAt]));
@@ -170,6 +180,7 @@ export async function readReceiptCorrectionScope(
       multi: multi.has(link.key),
       inconsistent: different.has(link.key),
       observed: evidence,
+      warehouseUnits: approvedDispatchUnits(hits,byGoods.get(link.key)),
       useSellerNames: !!saved && evidence?.state==="observed",
       accountPolicy: approval?.nextGroup,
       deferred: evidence?.reason || coverage.deferred(link),

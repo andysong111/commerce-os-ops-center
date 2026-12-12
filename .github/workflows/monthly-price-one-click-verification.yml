@@ -18,6 +18,8 @@ on:
       - 'src/lib/optionFulfillment.ts'
       - 'src/lib/launchDispatchEvidence.ts'
       - 'src/lib/receiptPriorityArchive.ts'
+      - 'src/lib/receiptApprovedDispatch.ts'
+      - 'src/components/china-order-manager/receiptPickingFolder.ts'
       - 'src/lib/receiptOrderPriority*.ts'
       - 'src/components/china-order-manager/ReceiptOrderPriorityPanel.tsx'
       - 'src/lib/receiptUniverse*'
