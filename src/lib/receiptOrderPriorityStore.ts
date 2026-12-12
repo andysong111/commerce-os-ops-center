@@ -26,7 +26,7 @@ export async function orderPriorityReport(draftId:string,month:string,picks:Pick
   const client=new ShoplingReadClient(shoplingReadConfigFromEnv(process.env));
   const orders=entries.length ? await client.readRanges("orders",splitShoplingDateRange(start,end,5),{fulfillment:true}) : [];
   const picked=[...(current?.picks??[]).map(p=>({...p,model:""})),...picks.map(p=>({...p,key:pickFingerprint(p.key)}))];
-  const ranked=rankOrderEvidence(entries,orders,picked,pickFingerprint).map(r=>({...r,risk:r.risk || (priceWatch.has(r.id)?"이전 옵션가 정책가 미만":"")}));
+  const ranked=rankOrderEvidence(entries,orders,picked,pickFingerprint,priceWatch);
   const priorityKeys=[...new Set(ranked.filter(r=>r.orders || r.risk).map(r=>r.goods))];
   const saved=await readSeoIdPages(priorityKeys, keys=>db.from("product_launch_options")
     .select("item_id,sale_option,sync:option_payload->shoplingOptionSync,parts:option_payload->dispatchParts")

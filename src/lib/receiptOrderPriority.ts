@@ -19,7 +19,7 @@ export function snapshotReferences(snapshot: {orderLines?: Raw[]}) {
   });
 }
 
-export function rankOrderEvidence(entries: {r: CorrectionRow; kind: RemainingKind}[], orders: Raw[], picks: PickReference[] = [], encode:(key:string)=>string = key=>key) {
+export function rankOrderEvidence(entries: {r: CorrectionRow; kind: RemainingKind}[], orders: Raw[], picks: PickReference[] = [], encode:(key:string)=>string = key=>key, priceWatch:ReadonlySet<string> = new Set()) {
   const byListing = new Map<string, Map<string, Raw>>();
   for (const order of orders) {
     if (clean(order.ord_tp) && clean(order.ord_tp)!=="주문" || /취소|반품|교환/.test(clean(order.ord_status))) continue;
@@ -63,7 +63,7 @@ export function rankOrderEvidence(entries: {r: CorrectionRow; kind: RemainingKin
     });
     return {id:r.link.id,goods:r.link.key,code:r.link.code,name:r.name,market:r.market,account:r.link.account,kind,
       orders:lines.length,shipped,pickLines,barcodes:[...barcodes].sort(),ambiguous,
-      risk:risks.includes("조회가 원가 미만") ? "조회가 원가 미만" : risks[0] || "",
+      risk:risks.includes("조회가 원가 미만") ? "조회가 원가 미만" : risks[0] || (priceWatch.has(r.link.id) ? "이전 옵션가 정책가 미만" : ""),
       codes:r.codes,options:[...new Set(lines.map(o=>clean(o.t_opt_valu)||clean(o.mall_opt_valu)).filter(Boolean))]};
   }).sort((a,b)=>Number(b.risk==="조회가 원가 미만")-Number(a.risk==="조회가 원가 미만") ||
     b.orders-a.orders || Number(!!b.risk)-Number(!!a.risk) || a.id.localeCompare(b.id));

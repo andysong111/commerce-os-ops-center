@@ -45,5 +45,8 @@ test("주문·송장·피킹표는 계정과 상품이 같을 때만 집계하�
   assert.equal(rankOrderEvidence([row],[{...order,opt_id:"4"}],picks)[0].pickLines,0);
   assert.equal(rankOrderEvidence([row],[{...order,ord_status:"취소접수"}],picks)[0].orders,0);
   assert.equal(rankOrderEvidence([row],[order],picks.map(p=>({...p,key:pickFingerprint(p.key)})),pickFingerprint)[0].pickLines,1);
+  const regular={...row,r:{...row.r,details:[]}};
+  const historical={...regular,r:{...regular.r,link:{...regular.r.link,id:"99",code:"historical"}}};
+  assert.equal(rankOrderEvidence([regular,historical],[],[],s=>s,new Set(["99"]))[0].id,"99");
   assert.equal(listingIdentity(row.r.link),'["1","116337","m","seller","x"]');
 });
