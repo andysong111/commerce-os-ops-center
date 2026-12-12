@@ -1,0 +1,25 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { createServer } from "node:http";
+import path from "node:path";
+const require=createRequire(path.resolve(process.env.MONTHLY_PRICE_BROWSER_TOOLS || "/tmp/monthly-price-browser","package.json"));
+const {build}=require("esbuild"),{chromium}=require("playwright");
+const bundle=await build({stdin:{contents:`import React from "react";import{createRoot}from"react-dom/client";import{ReceiptOrderPriorityPanel}from"./src/components/china-order-manager/ReceiptOrderPriorityPanel";createRoot(document.querySelector("main")).render(<ReceiptOrderPriorityPanel draftId="fixture" month="2026-11" locked={false} showReady={()=>{}}/>);`,resolveDir:process.cwd(),loader:"tsx"},bundle:true,write:false,platform:"browser",jsx:"automatic",alias:{"@":path.resolve("src")}});
+const server=createServer((req,res)=>{res.setHeader("content-type",req.url==="/ui.js"?"application/javascript":"text/html; charset=utf-8");res.end(req.url==="/ui.js"?bundle.outputFiles[0].text:'<main></main><script src="/ui.js"></script>');});
+await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+let browser;
+try{
+  browser=await chromium.launch({headless:true,...(process.env.MONTHLY_PRICE_BROWSER_EXECUTABLE?{executablePath:process.env.MONTHLY_PRICE_BROWSER_EXECUTABLE}:{})});
+  const page=await browser.newPage();const requests=[];
+  await page.route("**/api/**",async route=>{
+    requests.push(route.request().postDataJSON().action);
+    const result={start:"2026-11-13",end:"2026-12-12",recent:1,risk:0,ready:0,rows:[{id:"1",goods:"116337",name:"토끼브로치",model:"AAA092",item:"a",photo:"",market:"오너클랜",code:"a",account:"test",orders:26,shipped:26,pickLines:16,barcodes:["BBA2-3"],kind:"정책 확인",options:["라이트브라운"],confirmed:["라이트브라운 BBA2-3 × 1"]}]};
+    await route.fulfill({json:result});
+  });
+  await page.goto("http://127.0.0.1:"+server.address().port);
+  await page.getByRole("button",{name:"최근 주문·손실 위험 우선 대조 (송신 없음)"}).click();
+  await page.getByText("저장된 구성 · 라이트브라운 BBA2-3 × 1").waitFor();
+  assert.equal(await page.getByRole("button",{name:/실제 송신/}).count(),0);
+  assert.deepEqual(requests,["orderPriority"]);
+  console.log("Receipt priority button verified in Chromium");
+}finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}

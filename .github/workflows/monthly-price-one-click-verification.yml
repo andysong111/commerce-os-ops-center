@@ -15,6 +15,11 @@ on:
       - 'src/lib/receiptOnSale*'
       - 'src/lib/receiptManual*'
       - 'src/lib/receiptSerial*'
+      - 'src/lib/optionFulfillment.ts'
+      - 'src/lib/launchDispatchEvidence.ts'
+      - 'src/lib/receiptPriorityArchive.ts'
+      - 'src/lib/receiptOrderPriority*.ts'
+      - 'src/components/china-order-manager/ReceiptOrderPriorityPanel.tsx'
       - 'src/lib/receiptUniverse*'
       - 'src/lib/receiptException*'
       - 'src/lib/receiptSeller*'
@@ -50,6 +55,7 @@ on:
       - 'src/lib/seoMarketBrowserBridge.ts'
       - 'src/lib/internalChinaReceipt.ts'
       - 'scripts/receipt-seo-browser-check.mjs'
+      - 'scripts/receipt-order-priority-browser.mjs'
       - 'tests/receipt-seo*'
       - 'src/app/restock-alerts/**'
       - 'src/app/api/restock-alerts/**'
@@ -148,6 +154,7 @@ jobs:
           node scripts/monthly-price-dome-split-browser-check.mjs
           node scripts/monthly-price-supplier-editor-browser-check.mjs
           node scripts/receipt-seo-browser-check.mjs
+          node scripts/receipt-order-priority-browser.mjs
           node scripts/restock-alerts-browser-check.mjs
       - name: Checkpoint source and validation evidence
         if: always()

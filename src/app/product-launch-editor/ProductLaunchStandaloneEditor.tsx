@@ -2,6 +2,7 @@
 
 import { checkNewPurchaseLinks, SupplierPurchaseNotice } from "@/components/SupplierPurchaseNotice";
 import Link from "next/link";
+import { formatDispatchParts, parseDispatchParts } from "@/lib/optionFulfillment";
 import { requestLaunchEditorJson } from "@/lib/productLaunchEditorRequest";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -229,6 +230,7 @@ function verifySaved(expectedForm: FormState, expectedOptions: OrderOption[], ac
     if (left.chinaOption !== right.chinaOption) throw new Error(`옵션 ${index + 1} 중국옵션 저장 확인 실패`);
     if (left.barcode !== right.barcode) throw new Error(`옵션 ${index + 1} B코드 저장 확인 실패`);
     if (left.baseSalePriceKrw !== right.baseSalePriceKrw) throw new Error(`옵션 ${index + 1} 기준판매가 저장 확인 실패`);
+    if (formatDispatchParts(left.dispatchParts) !== formatDispatchParts(right.dispatchParts)) throw Error(`옵션 ${index + 1} 출고 구성 저장 확인 실패`);
     if (left.unitCostKrw !== right.unitCostKrw) throw new Error(`옵션 ${index + 1} 원가 저장 확인 실패`);
     if (left.optionBarcodeNo && left.optionBarcodeNo !== right.optionBarcodeNo) {
       throw new Error(`옵션 ${index + 1} 옵션바코드NO 저장 확인 실패`);
@@ -535,11 +537,23 @@ export default function ProductLaunchStandaloneEditor({ itemId }: { itemId: stri
     setSaving(true);
     setError("");
     setSuccess("");
-    const expectedOptions = options.map((option, index) => normalizeOption(option, index));
+    let expectedOptions: OrderOption[];
     const bCodeChange = bCodeChanges[0];
     const existingAsset = record(item.detailPageAsset);
     let chinaLinks;
     try {
+      expectedOptions = options.map((option, index) => {
+        const row = normalizeOption(option, index);
+        if (typeof row.dispatchInput === "string") {
+          const parts = parseDispatchParts(row.dispatchInput);
+          if (formatDispatchParts(row.dispatchParts) !== formatDispatchParts(parts)) delete row.dispatchSource;
+          row.dispatchParts = parts;
+          if (parts.length === 1 && parts[0].barcode === row.barcode) row.unitsPerOrder = parts[0].quantity;
+          else delete row.unitsPerOrder;
+          delete row.dispatchInput;
+        }
+        return row;
+      });
       chinaLinks = chinaLinkUsagePatch(item, form.chinaLinkUsage);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "중국 상품링크를 확인하세요.");
@@ -728,6 +742,7 @@ export default function ProductLaunchStandaloneEditor({ itemId }: { itemId: stri
                 <th className="px-3 py-2 text-left">옵션값</th>
                 <th className="px-3 py-2 text-left">중국옵션</th>
                 <th className="px-3 py-2 text-left">B코드</th>
+                <th className="px-3 py-2 text-left">주문 1개당 출고 B코드 × 수량</th>
                 <th className="px-3 py-2 text-left">옵션바코드NO</th>
                 <th className="px-3 py-2 text-left">기준판매가</th>
                 <th className="px-3 py-2 text-left">원가</th>
@@ -741,6 +756,7 @@ export default function ProductLaunchStandaloneEditor({ itemId }: { itemId: stri
                   <td className="p-2"><input value={option.saleOption} onChange={(event) => updateOption(index, { saleOption: event.target.value })} className="w-full rounded-lg border border-slate-200 px-2 py-2" /></td>
                   <td className="p-2"><input value={option.chinaOption} onChange={(event) => updateOption(index, { chinaOption: event.target.value })} className="w-full rounded-lg border border-slate-200 px-2 py-2" /></td>
                   <td className="p-2"><input value={option.barcode} onChange={(event) => updateOption(index, { barcode: normalizeBarcode(event.target.value) })} className="w-full rounded-lg border border-slate-200 px-2 py-2 font-mono" /></td>
+                  <td className="p-2"><input aria-label={option.saleOption + " 출고 구성"} value={String(option.dispatchInput ?? formatDispatchParts(option.dispatchParts))} placeholder="예: BAA1-1 × 2 + BAA1-2 × 1" onChange={event => updateOption(index, { dispatchInput: event.target.value })} className="min-w-52 rounded-lg border border-slate-200 px-2 py-2" /></td>
                   <td className="p-2"><input value={option.optionBarcodeNo || "저장 시 자동발급"} readOnly className="w-full rounded-lg border border-slate-200 bg-slate-100 px-2 py-2 font-mono text-slate-500" /></td>
                   <td className="p-2"><input type="number" min={0} step={1} value={option.baseSalePriceKrw || ""} onChange={(event) => updateOption(index, { baseSalePriceKrw: nonNegativeInteger(event.target.value) })} className="w-full rounded-lg border border-blue-300 bg-blue-50 px-2 py-2 text-right font-black" /></td>
                   <td className="p-2"><input type="number" min={0} step={1} value={option.unitCostKrw || ""} onChange={(event) => updateUnitCost(index, event.target.value)} className="w-full rounded-lg border border-emerald-300 bg-emerald-50 px-2 py-2 text-right font-black" /></td>

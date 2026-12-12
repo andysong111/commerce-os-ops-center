@@ -1,3 +1,4 @@
+import { formatDispatchParts, parseDispatchParts } from "./optionFulfillment";
 import { readFixedSellingCosts } from "./fixedSellingCostStore";
 import { loadProductPlanningSnapshot } from "./productDecisionLiveRefresh";
 import type { RegistrationUnitCost } from "./productLaunchTrackerShopling";
@@ -6,11 +7,17 @@ export async function loadFixedRegistrationCosts(item: Record<string, unknown>, 
   receipts?: ReadonlyMap<string, RegistrationUnitCost>) {
   const options: Record<string, unknown>[] = Array.isArray(item.orderOptions) ? item.orderOptions : [];
   const codeOf = (option: Record<string, unknown>) => String((options.length === 1 && item.barcode) || option.barcode || "").trim().toUpperCase();
-  const rules = await readFixedSellingCosts(options.map(codeOf).filter(Boolean));
+  const ownCodes = new Set(options.map(codeOf).filter(Boolean));
+  const parts = options.flatMap(option => option.dispatchParts == null ? [] : parseDispatchParts(formatDispatchParts(option.dispatchParts)));
+  const rules = await readFixedSellingCosts([...ownCodes, ...parts.map(part => part.barcode)]);
   const costs = new Map<string, RegistrationUnitCost>();
   let planning: Awaited<ReturnType<typeof loadProductPlanningSnapshot>> | undefined;
   for (const rule of rules) {
     const code = rule.barcode;
+    if (!ownCodes.has(code)) {
+      costs.set(code, {unitCostKrw:rule.unit_cost_krw,unitsPerOrder:1});
+      continue;
+    }
     let units = receipts?.get(code)?.unitsPerOrder;
     if (!units) {
       const explicit = options.filter(o => codeOf(o) === code && o.unitsPerOrder != null).map(o => Number(o.unitsPerOrder));

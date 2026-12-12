@@ -1,4 +1,5 @@
 import { normalizeProductLaunchOptionNames } from "./productLaunchOptionNames.ts";
+import { optionDispatchParts, type DispatchPart } from "./optionFulfillment.ts";
 import {
   PRODUCT_LAUNCH_PRICE_ROUND_UP_UNIT_KRW,
   roundUpProductLaunchPriceKrw,
@@ -101,6 +102,7 @@ export type ProductLaunchShoplingPayload = {
       saleOption: string;
       barcode: string;
       optionBarcodeNo: string;
+      dispatchParts?: DispatchPart[];
       additionalAmountKrw: number;
       finalSalePriceKrw: number;
       stockStatus: "ON_SALE" | "SOLD_OUT";
@@ -157,12 +159,33 @@ export function buildProductLaunchShoplingPayload(
     const option = asRecord(value);
     const barcode = rawOptions.length === 1 ? singleOptionBarcode : normalizeCode(option.barcode);
     const basis = fixedCosts?.get(barcode) ?? receiptCosts?.get(barcode);
+    const dispatchParts = optionDispatchParts(option, barcode, basis?.unitsPerOrder);
+    const differentContents = dispatchParts && (dispatchParts.length > 1 || dispatchParts[0].barcode !== barcode);
+    let bundleCost = 0;
+    if (differentContents) {
+      for (const part of dispatchParts) {
+        const partCost = fixedCosts?.get(part.barcode) ?? receiptCosts?.get(part.barcode);
+        if (!partCost || !Number.isSafeInteger(partCost.unitCostKrw) || partCost.unitCostKrw <= 0)
+          throw Error(part.barcode + " 혼합세트 구성품의 확정 개당 원가가 필요합니다.");
+        bundleCost += partCost.unitCostKrw * part.quantity;
+      }
+      if (stockPolicyEnforced && text(option.stockStatus) === "ON_SALE") {
+        const stockRows = Array.isArray(stockAvailability.options) ? stockAvailability.options.map(asRecord) : [];
+        for (const part of dispatchParts) {
+          const component = stockRows.find(row => row.barcode === part.barcode);
+          if (component?.status !== "ON_SALE" || typeof component.quantity !== "number" || component.quantity < part.quantity)
+            throw Error(part.barcode + " 세트 출고에 필요한 가용 수량을 확인하세요.");
+        }
+      }
+      if (!Number.isSafeInteger(bundleCost)) throw Error("세트 원가 합계를 확인하세요.");
+    }
     return {
+      dispatchParts, bundleCost,
       optionName: text(option.optionName) || "옵션",
       saleOption: text(option.saleOption),
       barcode,
       optionBarcodeNo: text(option.optionBarcodeNo).toUpperCase(),
-      baseSalePriceKrw: basis ? basis.unitCostKrw * basis.unitsPerOrder * 2 : nonNegativeInteger(option.baseSalePriceKrw),
+      baseSalePriceKrw: bundleCost ? bundleCost * 2 : basis ? basis.unitCostKrw * basis.unitsPerOrder * 2 : nonNegativeInteger(option.baseSalePriceKrw),
       unitCostKrw: nonNegativeInteger(option.unitCostKrw),
       stockStatus: text(option.stockStatus).toUpperCase(),
       index,
@@ -262,7 +285,9 @@ export function buildProductLaunchShoplingPayload(
     );
     const pricedOptions = options.map(option => {
       const basis = fixedCosts?.get(option.barcode) ?? receiptCosts?.get(option.barcode);
-      const finalSalePriceKrw = basis ? internalPriceGroupTarget({
+      const finalSalePriceKrw = option.bundleCost ? internalPriceGroupTarget({
+        latestCostKrw: option.bundleCost, unitsPerOrder: 1, productGroup: channel.label,
+      }) : basis ? internalPriceGroupTarget({
         latestCostKrw: basis.unitCostKrw, unitsPerOrder: basis.unitsPerOrder, productGroup: channel.label,
       }) : roundUpShoplingPriceKrw(option.baseSalePriceKrw * multiplier);
       return { ...option, finalSalePriceKrw };
@@ -290,6 +315,7 @@ export function buildProductLaunchShoplingPayload(
         saleOption: option.saleOption,
         barcode: option.barcode,
         optionBarcodeNo: option.optionBarcodeNo,
+        dispatchParts: option.dispatchParts,
         finalSalePriceKrw: option.finalSalePriceKrw,
         additionalAmountKrw: Math.max(0, option.finalSalePriceKrw - salePrice),
         stockStatus:

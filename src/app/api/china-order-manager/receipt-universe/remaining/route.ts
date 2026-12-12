@@ -1,3 +1,5 @@
+import { orderPriorityReport } from "@/lib/receiptOrderPriorityStore";
+import type { PickReference } from "@/lib/receiptOrderPriority";
 import { receiptOwnerError } from "@/lib/receiptUniverseAuth";
 import { purchaseRunDraftId, monthlyMonth } from "@/lib/monthlyPriceCore";
 import { remainingFilters } from "@/lib/receiptUniverseRemaining";
@@ -32,6 +34,11 @@ export async function POST(request:Request) {
   if(denied) return denied;
   try {
     const body=await request.json();
+    if(body.action==="orderPriority") {
+      const picks: PickReference[] = body.picks ?? [];
+      if (!Array.isArray(picks) || picks.length>16000 || picks.some(p=>!p || typeof p.key!=="string" || !/^\["\d{1,30}","\d{1,20}","\d{1,20}"\]$/.test(p.key) || !/^B[A-Z]{2}\d+-\d+$/.test(p.barcode))) throw Error("피킹표 형식을 확인하세요.");
+      return Response.json(await orderPriorityReport(purchaseRunDraftId(body.draftId),monthlyMonth(body.month),picks),{headers:{"Cache-Control":"private, no-store"}});
+    }
     if(body.action==="sellerEvidence") {
       if(body.csv!==undefined && (typeof body.csv!=="string" || body.csv.length>2000000)) throw Error("판매자 자료 CSV 크기를 확인하세요.");
       const result=await reconcileSellerEvidence(purchaseRunDraftId(body.draftId),monthlyMonth(body.month),body.csv);

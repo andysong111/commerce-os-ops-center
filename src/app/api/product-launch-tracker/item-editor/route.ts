@@ -1,3 +1,4 @@
+import { parseDispatchParts, formatDispatchParts } from "@/lib/optionFulfillment";
 import { assertChangedLaunchLinks } from "@/lib/supplierPurchaseGuard";
 import { policyErrorResponse } from "@/lib/supplierPurchaseRegistry";
 import { after, NextRequest } from "next/server";
@@ -187,6 +188,9 @@ export async function PATCH(request: NextRequest) {
       : null;
     if (!isRecord(next)) throw new Error("저장할 상품 데이터를 만들지 못했습니다.");
 
+    for (const option of itemOptions(next)) {
+      if (option.dispatchParts != null) parseDispatchParts(formatDispatchParts(option.dispatchParts));
+    }
     await assertChangedLaunchLinks([current], [next]);
     const afterSummary = summarizeProductLaunchTrackerItem(next);
     const bCodeChange = detectExistingBCodeChange(asRecord(current), next);

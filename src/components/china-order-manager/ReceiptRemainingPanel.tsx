@@ -3,6 +3,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { remainingFilters, type RemainingFilter, type RemainingScope } from "@/lib/receiptUniverseRemainingFilters";
 import type { remainingReport } from "@/lib/receiptUniverseRemainingStore";
 import { ReceiptCorrectionExecutionPanel } from "./ReceiptCorrectionExecutionPanel";
+import { ReceiptOrderPriorityPanel } from "./ReceiptOrderPriorityPanel";
 import { ReceiptExceptionPanel } from "./ReceiptExceptionPanel";
 
 type Report = Awaited<ReturnType<typeof remainingReport>>;
@@ -68,6 +69,7 @@ export function ReceiptRemainingPanel({draftId,month,refreshing,refreshAudit,com
       {busy?"잔여 계정 대조 중…":"남은 건 대조 · 송신 없음"}</button>
     <button type="button" className={button} disabled={locked} onClick={()=>void reconcileLedger()}>대기 원장 전체 대조·완료 기록 연결</button>
     <button type="button" className={button} disabled={locked} onClick={()=>void reconcileLedger(true)}>남은 판매자 자료·옵션 구매가 대조 (송신 없음)</button>
+    <ReceiptOrderPriorityPanel key={stored} draftId={draftId} month={month} locked={locked} showReady={()=>void show("확정 변경",0,false,"ledger")}/>
     <details><summary>새 판매자 자료 추가</summary>
       <label>구매페이지 재조회 또는 계정별 가격·판매중 대조 CSV <input type="file" accept=".csv,text/csv" disabled={locked} onChange={e=>setSellerFile(e.target.files?.[0])}/></label>
       <p>파일을 선택한 뒤 대조 버튼을 누르세요. 저장된 자료는 다음 대조에도 사용합니다.</p>
