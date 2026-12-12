@@ -40,7 +40,7 @@ async function runBatch(job,deps) {
     const key=identity(row), rec=deps.journal[key] ||= {};
     if(rec.result) continue;
     const session=rec.session ||= {};
-    session.ticket ||= {id:randomUUID(),secret:randomUUID(),kind:'receipt',key:'no-order-'+row.id,label:'30일 무주문 판매글 '+row.key};
+    session.ticket ||= {id:randomUUID(),secret:randomUUID(),kind:'receipt',key:'no-order-'+row.id,label:'60일 무주문 판매글 '+row.key};
     job.now=row.id;await deps.save();
     let driver,armed=false;
     try {

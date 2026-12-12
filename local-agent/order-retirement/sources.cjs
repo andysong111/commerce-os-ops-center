@@ -26,15 +26,25 @@ function recoveryRows() {
   if(!previous.items || typeof previous.items!=='object')throw Error('기존 삭제·복구 기록 확인 필요');
   return Object.values(previous.items);
 }
-async function readReport(scope,replacements=[]) {
+async function readReport(scope,replacements=[],cutoff='') {
   const config=shoplingReadConfigFromEnv(process.env);
-  const c=await workCenterBrowser();
+  const now=Date.now(),window=period(now,cutoff);
+  // A close-of-day review can reuse the operator's archived B1 readings for that day.
+  const receiptFile=path.join(__dirname,'account-collections.json');
   let collections;
-  try {collections=await collectionStatus(c,browserModule().wait);} finally {c.disconnect();}
+  if(cutoff && fs.existsSync(receiptFile)) {
+    const saved=JSON.parse(fs.readFileSync(receiptFile,'utf8'));
+    if(saved.login===config.loginId && saved.company===config.companyId && saved.date===cutoff &&
+      Array.isArray(saved.records) && saved.records.length) collections=saved.records;
+  }
+  if(!collections) {
+    const c=await workCenterBrowser();
+    try {collections=await collectionStatus(c,browserModule().wait);} finally {c.disconnect();}
+  }
   const keys=[...new Set(scope.map(r=>r.key))],links=[];
   for(let i=0;i<keys.length;i+=3) links.push(...await readReceiptMarkets(config,keys.slice(i,i+3)));
-  const now=Date.now(),window=period(now);
-  const orders=await new ShoplingReadClient(config).readRanges('orders',splitShoplingDateRange(window.start,window.end,5),{fulfillment:true});
+  // Orders may be imported after the purchase day. Also protect known newer orders.
+  const orders=await new ShoplingReadClient(config).readRanges('orders',splitShoplingDateRange(window.start,period(now).end,5),{fulfillment:true});
   const recoveries=recoveryRows();
   for(const h of replacements) {
     if(!h?.oldId||!h.newId||!h.mall||!h.account||!h.goods||!h.code)throw Error('기존·신규 판매글 연결 기록 확인 필요');
@@ -44,12 +54,15 @@ async function readReport(scope,replacements=[]) {
     recoveries.push({target:{...base,id:h.oldId,mallCode:previous?.target?.mallCode||old?.code||''},
       newLink:{...base,id:h.newId,mallCode:h.code}});
   }
-  return review({scope,links,orders,recoveries,collections,names:shoplingCatalogMarkets,now});
+  return review({scope,links,orders,recoveries,collections,names:shoplingCatalogMarkets,now,cutoff});
 }
 async function makeDriver(rec,save,session) {
+  const adapter=require(path.join(driverDir,'recovery-browser.cjs'));
+  if(typeof adapter.requireDeleteRejection!=='function' || adapter.openDriver.length<5)
+    throw Error('A21 판매중지와 업무센터 연결을 지원하는 로컬 실행기로 업데이트하세요.');
   const c=await workCenterBrowser();
   try {
-    const driver=await require(path.join(driverDir,'recovery-browser.cjs')).openDriver(driverDir,rec,save,session,c);
+    const driver=await adapter.openDriver(driverDir,rec,save,session,c);
     return {...driver,disconnect:()=>c.disconnect()};
   } catch(e) {c.disconnect();throw e;}
 }

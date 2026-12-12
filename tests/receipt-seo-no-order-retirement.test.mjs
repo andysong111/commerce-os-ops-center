@@ -2,12 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 const require=createRequire(import.meta.url);
-const {review,collectionRecords}=require('../local-agent/order-retirement/review.cjs');
+const {review,collectionRecords,period,sameWindow}=require('../local-agent/order-retirement/review.cjs');
 const {retireOne}=require('../local-agent/order-retirement/executor.cjs');
 const {collectionEvent,collectionStatus}=require('../local-agent/order-retirement/collection-event.cjs');
 const row={id:'101',key:'123',mall:'SMALL_00001',account:'seller',code:'P1'};
 const target={id:row.id,key:row.key,mall:'옥션',mallKey:row.mall,account:row.account,mallCode:row.code};
-const order={mall_key:row.mall,mall_login_id:row.account,mall_prod_key:row.code,prod_id:row.key,mall_ord_dt:'20261113000100'};
+const order={mall_key:row.mall,mall_login_id:row.account,mall_prod_key:row.code,prod_id:row.key,mall_ord_dt:'20261014000100'};
 const now=Date.parse('2026-12-12T13:05:00+09:00');
 const status=(text='26.12.12 13:00:00 / [정상] / owner')=>collectionRecords([{market:'옥션',account:row.account,receipt:text}]);
 test('동일 차시 대조 갱신은 당일 주문수집 완료 기록에서만 시작',()=>{
@@ -20,7 +20,7 @@ const classify=(overrides={})=>review({scope:[row],orders:[],links:[row],recover
 test('주문일 경계, 샵플링 코드 재배정, 취소 접수, 계정 격리',()=>{
   assert.equal(classify(),'ready');
   assert.equal(classify({orders:[{...order,prod_id:'345',ord_status:'취소접수'}]}),'keep');
-  assert.equal(classify({orders:[{...order,mall_ord_dt:'20261112235959',i_dt:'20261113'}]}),'ready');
+  assert.equal(classify({orders:[{...order,mall_ord_dt:'20261013235959',i_dt:'20261014'}]}),'ready');
   assert.equal(classify({orders:[{...order,mall_login_id:'other'}]}),'ready');
   assert.equal(classify({orders:[{...order,mall_ord_dt:''}]}),'keep');
   assert.equal(classify({orders:[{...order,mall_prod_key:'another'}]}),'hold');
@@ -33,6 +33,21 @@ test('이전 마켓 상품번호에 주문이 있거나 마켓 수집·연동 �
   assert.equal(classify({collections:status('26.12.12 13:00:00 / [실패] / owner')}),'hold');
   assert.equal(classify({links:[row,{...row,id:'102'}]}),'hold');
   assert.equal(classify({links:[]}),'hold');
+});
+test('기준일 12월 11일 포함 60일 · 계정 수집 영수증과 구매일 경계',()=>{
+  const cutoff='2026-12-11', prior=status('26.12.11 12:46:53 / [정상]'), opts={cutoff,collections:prior};
+  assert.deepEqual(period(now,cutoff),{start:'2026-10-13',end:'2026-12-11'});
+  assert.throws(()=>period(now,'2026-12-13'));assert.throws(()=>period(now,'2026-11-31'));
+  assert.equal(classify(opts),'ready');
+  assert.equal(classify({...opts,orders:[{...order,mall_ord_dt:'20261012235959'}]}),'ready');
+  for(const d of ['20261013000000','20261211235959','20261212000101']) {
+    assert.equal(classify({...opts,orders:[{...order,mall_ord_dt:d,i_dt:'20261212'}]}),'keep');
+  }
+  assert.equal(classify({...opts,collections:status('26.12.10 17:00:00 / [정상]')}),'refresh');
+  assert.equal(classify({...opts,collections:status('26.12.11 17:00:00 / [실패]')}),'hold');
+  assert.equal(classify({collections:prior}),'refresh');
+  assert.equal(sameWindow({window:{start:'2026-11-13',end:'2026-12-12'}},period(now,cutoff)),false);
+  assert.equal(sameWindow({window:period(now,cutoff)},period(now,cutoff)),true);
 });
 test('마켓에 없는 기존 판매글은 원래 종료 결과와 다른 새 판매글이 모두 일치할 때만 중복 제외',()=>{
   const next={...target,id:'102',mallCode:'NEW'},present={...row,id:'102',code:'NEW'};
