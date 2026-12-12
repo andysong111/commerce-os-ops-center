@@ -33,6 +33,10 @@ export async function orderPriorityReport(draftId:string,month:string,picks:Pick
     .eq("owner_id",owner).in("option_payload->shoplingOptionSync->>goodsKey",keys),"option_id");
   const cards=await readSeoIdPages([...new Set(saved.map(r=>String(r.item_id)))],keys=>db.from("product_launch_items")
     .select("item_id,model_number,image:item_payload->detailPageAsset->>mainImageUrl").eq("owner_id",owner).in("item_id",keys),"item_id");
+  const recoveryRows=await readSeoIdPages([...new Set(ranked.map(r=>r.goods))],keys=>db.from("seo_rotation_market_recoveries")
+    .select("goods_key,old_link,new_link,market_key,market_login,market_product").eq("owner_id",owner).in("goods_key",keys),"old_link");
+  const replacements=recoveryRows.map(h=>({goods:String(h.goods_key),oldId:String(h.old_link),newId:String(h.new_link),
+    mall:String(h.market_key),account:String(h.market_login),code:String(h.market_product)}));
   const rows=ranked.map(r=>{
     const matches=saved.filter(s=>(s.sync as {goodsKey?:string})?.goodsKey===r.goods);
     const cardIds=[...new Set(matches.map(m=>m.item_id))];
@@ -41,6 +45,6 @@ export async function orderPriorityReport(draftId:string,month:string,picks:Pick
       photo:typeof card?.image==="string" && /^https:\/\//i.test(card.image) ? card.image : "",
       confirmed:matches.filter(m=>Array.isArray(m.parts) && m.parts.length>0).map(m=>String(m.sale_option)+" "+formatDispatchParts(m.parts))};
   });
-  return {start,end,asOf:new Date(now).toISOString(),rows,ready:ranked.filter(r=>r.kind==="확정 변경").length,
+  return {start,end,asOf:new Date(now).toISOString(),rows,replacements,ready:ranked.filter(r=>r.kind==="확정 변경").length,
     recent:rows.filter(r=>r.orders>0).length,risk:rows.filter(r=>r.risk).length};
 }

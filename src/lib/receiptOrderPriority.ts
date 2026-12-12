@@ -61,7 +61,7 @@ export function rankOrderEvidence(entries: {r: CorrectionRow; kind: RemainingKin
       if (d.offer && price < d.offer) return ["조회가 정책가 미만"];
       return [];
     });
-    return {id:r.link.id,goods:r.link.key,code:r.link.code,name:r.name,market:r.market,account:r.link.account,kind,
+    return {id:r.link.id,goods:r.link.key,code:r.link.code,mallKey:r.link.mall,name:r.name,market:r.market,account:r.link.account,kind,
       orders:lines.length,shipped,pickLines,barcodes:[...barcodes].sort(),ambiguous,
       risk:risks.includes("조회가 원가 미만") ? "조회가 원가 미만" : risks[0] || (priceWatch.has(r.link.id) ? "이전 옵션가 정책가 미만" : ""),
       codes:r.codes,options:[...new Set(lines.map(o=>clean(o.t_opt_valu)||clean(o.mall_opt_valu)).filter(Boolean))]};
