@@ -55,7 +55,18 @@ function review({scope,orders,links,recoveries,collections,names,now=Date.now()}
     if([...history].some(h=>h.newLink && !h.target?.mallCode))return result('hold','이전 마켓 상품번호 확인 필요');
     if(!r.code || !current.has(r.id) || identity(current.get(r.id))!==identity(r)) return result('hold','현재 마켓 상품번호·연동 확인 필요');
     if(marketCounts.get(JSON.stringify([sellerId(r),r.code]))!==1) return result('hold','같은 계정·상품번호에 여러 연동이 있음');
-    if([...history].some(h=>h.target?.id===r.id && (h.removeReceipt?.ok || h.newLink && h.newLink.id!==r.id))) return result('hold','기존 삭제·교체 기록 확인 필요');
+    for(const h of history) {
+      const old=h.target,n=h.newLink,receipt=h.removeReceipt;
+      if(old?.id!==r.id || old?.mallCode!==r.code || (!receipt?.ok && !n))continue;
+      const replacement=current.get(n?.id);
+      if(h.phase==='done' && receipt?.stage==='remove' && receipt.ok===true &&
+        (receipt.outcome==='success'||receipt.absent===true) && receipt.popup && receipt.frame && receipt.result &&
+        receipt.id===r.id && receipt.key===r.key && receipt.mallKey===r.mall && receipt.account===r.account && receipt.mallCode===r.code &&
+        h.rotation?.receiptHash && replacement && n.id!==r.id && n.mallCode!==r.code &&
+        replacement.key===r.key && replacement.mall===r.mall && replacement.account===r.account && replacement.code===n.mallCode)
+        return result('retired','기존 마켓 종료 응답·새 판매글 확인 · 중복 삭제 제외');
+      return result('hold','기존 삭제·교체 기록 확인 필요');
+    }
     const receipts=collections.filter(c=>seller(c.market)===seller(names[r.mall]) && compact(c.account)===r.account);
     if(receipts.length!==1 || !receipts[0].ok) return result('hold','마켓 계정 주문수집 성공 기록 확인 필요');
     if(!Number.isFinite(receipts[0].at) || receipts[0].at>now || kst(receipts[0].at)!==window.end || now-receipts[0].at>60*60000) return result('refresh','최근 주문수집 갱신 필요');

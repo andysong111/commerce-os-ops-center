@@ -27,6 +27,13 @@ test('이전 마켓 상품번호에 주문이 있거나 마켓 수집·연동 �
   assert.equal(classify({links:[row,{...row,id:'102'}]}),'hold');
   assert.equal(classify({links:[]}),'hold');
 });
+test('마켓에 없는 기존 판매글은 원래 종료 결과와 다른 새 판매글이 모두 일치할 때만 중복 제외',()=>{
+  const next={...target,id:'102',mallCode:'NEW'},present={...row,id:'102',code:'NEW'};
+  const h={phase:'done',target,newLink:next,rotation:{receiptHash:'abc'},removeReceipt:{...target,stage:'remove',ok:true,outcome:'failure',absent:true,popup:'p',frame:'f',result:'r'}};
+  assert.equal(classify({recoveries:[h],links:[row,present]}),'retired');
+  assert.equal(classify({recoveries:[h]}),'hold');
+  assert.equal(classify({recoveries:[{...h,removeReceipt:{...h.removeReceipt,account:'different'}}],links:[row,present]}),'hold');
+});
 function fake({refused=[],lost}={}) {
   const calls=[],session={tabs:{}};
   return {calls,session,driver:{lookup:async()=>({identities:[target]}),statusPrep:async(s)=>{session.tabs[s]=s+'popup';},

@@ -10,14 +10,14 @@ let state=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{scopes:{
 let busy=false,note='';
 const save=()=>{fs.writeFileSync(file+'.next',JSON.stringify(state),{flush:true});fs.renameSync(file+'.next',file);};
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const labels={keep:'주문 확인 · 유지',hold:'확인 필요 · 유지',refresh:'주문수집 갱신 대기',ready:'품절·삭제 가능'};
+const labels={keep:'주문 확인 · 유지',retired:'기존 종료 · 재송신 제외',hold:'확인 필요 · 유지',refresh:'주문수집 갱신 대기',ready:'품절·삭제 가능'};
 const command=(path,label,extra='',disabled=false)=>'<form method="post" action="/'+path+'"><input type=hidden name=token value="'+token+'">'+extra+'<button '+(disabled?'disabled':'')+'>'+esc(label)+'</button></form>';
 const hidden=(name,val)=>'<input type=hidden name="'+name+'" value="'+esc(val)+'">';
 const current=()=>state.scopes[state.selected];
 function page() {
   const entry=current(),report=entry?.report,rows=report?.rows||[];
   const counts=Object.fromEntries(Object.keys(labels).map(k=>[k,rows.filter(r=>r.kind===k).length]));
-  const left=rows.filter(r=>r.kind==='ready'&&!state.journal[identity(r)]?.result);
+  const left=entry?.version && Date.now()-Date.parse(report?.asOf)<=3600000 ? rows.filter(r=>r.kind==='ready'&&!state.journal[identity(r)]?.result) : [];
   const job=state.job, done=job?.rows.filter(r=>state.journal[identity(r)]?.result).length||0;
   return '<!doctype html><html lang=ko><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">'+(busy?'<meta http-equiv=refresh content="10">':'')+'<title>30일 무주문 판매글 정리</title><style>body{font:16px/1.55 system-ui;color:#132d36;max-width:940px;margin:3rem auto;padding:0 1rem}button{padding:.55rem .9rem;margin:.3rem 0;cursor:pointer}table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:.4rem;border-bottom:1px solid #d5dcde}small{color:#475963}form{display:inline-block;margin-right:1rem}</style><h1>30일 무주문 판매글 정리</h1>'+
   (entry?'<p>'+esc(entry.month)+' 입고 · 판매글 '+entry.rows.length+'건</p>':'<p>OPS 발주차시 6단계에서 주문 대조 결과를 여세요.</p>')+
@@ -29,6 +29,7 @@ function page() {
   (rows.length?'<details><summary>판매글별 주문 근거와 송신 결과</summary><table><tr><th>샵플링</th><th>마켓 계정</th><th>마켓 상품번호</th><th>판정</th></tr>'+rows.map(r=>{const rec=state.journal[identity(r)];return '<tr><td>'+esc(r.key)+'</td><td>'+esc(r.mall)+' '+esc(r.account)+'</td><td>'+esc(r.code)+'</td><td>'+esc(rec?.result||labels[r.kind])+'<br><small>'+esc([r.reason,rec?.note,...['stockout','remove','stop'].map(s=>rec?.[s+'Receipt']?.message)].filter(Boolean).join(' · '))+'</small></td></tr>';}).join('')+'</table></details>':'')+'</html>';
 }
 async function update(entry) {
+  entry.version='';save();
   const report=await readReport(entry.rows,entry.replacements);
   entry.version=digest([entry.month,report.asOf,report.rows.map(r=>[identity(r),r.kind])]);
   entry.report=report;save();return report;
