@@ -5,7 +5,16 @@ const identity = r => JSON.stringify(fields.map(k => String(r[k] ?? '').trim()))
 const compact = s => String(s ?? '').trim();
 const accountKey = (mall, account) => JSON.stringify([mall, account]);
 const kst = ms => new Date(ms + 9 * 3600000).toISOString().slice(0,10);
-function period(now) { return {start:kst(now - 29 * 86400000), end:kst(now)}; }
+function period(now, cutoff = '') {
+  const today=kst(now), end=cutoff || today;
+  const midnight=Date.parse(end+'T00:00:00+09:00');
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(end) || !Number.isFinite(midnight) || kst(midnight)!==end || end>today)
+    throw Error('주문 기준일을 확인하세요.');
+  return {start:kst(midnight-59*86400000),end};
+}
+function sameWindow(report,window) {
+  return report?.window?.start===window.start && report.window.end===window.end;
+}
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 function scopeRows(input) {
   if (!Array.isArray(input) || !input.length || input.length>15000) throw Error('대조한 판매글 범위를 확인하세요.');
@@ -18,8 +27,8 @@ function scopeRows(input) {
     return r;
   });
 }
-function review({scope,orders,links,recoveries,collections,names,now=Date.now()}) {
-  const window = period(now);
+function review({scope,orders,links,recoveries,collections,names,now=Date.now(),cutoff=''}) {
+  const window = period(now,cutoff);
   const current = new Map(links.map(r=>[r.id,r]));
   const sellerId = r=>accountKey(r.mall,r.account);
   const marketCounts=new Map();
@@ -27,7 +36,7 @@ function review({scope,orders,links,recoveries,collections,names,now=Date.now()}
     const k=JSON.stringify([sellerId(r),r.code]);
     marketCounts.set(k,(marketCounts.get(k)||0)+1);
   }
-  const start = window.start.replaceAll('-',''), end=window.end.replaceAll('-','');
+  const start = window.start.replaceAll('-',''), end=kst(now).replaceAll('-','');
   const recent = orders.filter(o=>{
     const d=compact(o.mall_ord_dt).replace(/[-./:\s]/g,'').slice(0,8);
     return !/^20\d{6}$/.test(d) || (d>=start && d<=end);
@@ -69,8 +78,10 @@ function review({scope,orders,links,recoveries,collections,names,now=Date.now()}
     }
     const receipts=collections.filter(c=>seller(c.market)===seller(names[r.mall]) && compact(c.account)===r.account);
     if(receipts.length!==1 || !receipts[0].ok) return result('hold','마켓 계정 주문수집 성공 기록 확인 필요');
-    if(!Number.isFinite(receipts[0].at) || receipts[0].at>now || kst(receipts[0].at)!==window.end || now-receipts[0].at>60*60000) return result('refresh','최근 주문수집 갱신 필요');
-    return result('ready','현재·이전 상품번호 대조 완료 · 최근 30일 주문 0건');
+    const collected=receipts[0].at;
+    if(!Number.isFinite(collected) || collected>now || kst(collected)<window.end ||
+      (!cutoff && now-collected>60*60000)) return result('refresh','기준일까지 주문수집 확인 필요');
+    return result('ready','현재·이전 상품번호 대조 완료 · 기준일까지 60일 주문 0건');
   });
   return {window,asOf:new Date(now).toISOString(),rows};
 }
@@ -80,4 +91,4 @@ function collectionRecords(rows) {
     return {market,account,ok:m?.[3]==='정상',at:m?Date.parse('20'+m[1].replaceAll('.','-')+'T'+m[2]+'+09:00'):null};
   });
 }
-module.exports={identity,scopeRows,review,period,digest,collectionRecords};
+module.exports={identity,scopeRows,review,period,sameWindow,digest,collectionRecords};

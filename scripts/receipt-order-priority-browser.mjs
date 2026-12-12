@@ -25,8 +25,8 @@ try{
   await page.getByRole("button",{name:"최근 주문·손실 위험 우선 대조 (송신 없음)"}).click();
   await page.getByText("저장된 구성 · 라이트브라운 BBA2-3 × 1").waitFor();
   assert.equal(await page.getByRole("button",{name:/실제 송신/}).count(),0);
-  const openReview=page.getByRole("button",{name:"30일 무주문 판매글 대조·정리 열기 (송신 없음)"});
-  const receipt=new Promise(resolve=>page.context().route("http://127.0.0.1:18653/review",async route=>{
+  const openReview=page.getByRole("button",{name:"60일 무주문 판매글 대조·정리 열기 (송신 없음)"});
+  const receipt=new Promise(resolve=>page.context().route("http://127.0.0.1:18653/review/60",async route=>{
     const request=route.request();
     resolve({origin:(await request.allHeaders()).origin,method:request.method(),scope:JSON.parse(new URLSearchParams(request.postData()).get("scope"))});
     await route.fulfill({contentType:"text/html",body:"<p>Local preview fixture</p>"});

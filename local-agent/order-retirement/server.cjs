@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http');
 const {randomBytes}=require('node:crypto');
-const {scopeRows,identity,digest,period}=require('./review.cjs');
+const {scopeRows,identity,digest,period,sameWindow}=require('./review.cjs');
 const {collectionEvent}=require('./collection-event.cjs');
 const {runBatch}=require('./executor.cjs');
 const {readReport,makeDriver}=require('./sources.cjs');
@@ -15,14 +15,17 @@ const labels={keep:'주문 확인 · 유지',retired:'기존 종료 · 재송신
 const command=(path,label,extra='',disabled=false)=>'<form method="post" action="/'+path+'"><input type=hidden name=token value="'+token+'">'+extra+'<button '+(disabled?'disabled':'')+'>'+esc(label)+'</button></form>';
 const hidden=(name,val)=>'<input type=hidden name="'+name+'" value="'+esc(val)+'">';
 const current=()=>state.scopes[state.selected];
+const cycleKey=entry=>JSON.stringify([entry.draftId,entry.month]);
+const cutoffFor=entry=>state.cutoffs?.[cycleKey(entry)]||'';
+const activeReport=entry=>entry && sameWindow(entry.report,period(Date.now(),cutoffFor(entry))) ? entry.report : null;
 function page() {
-  const entry=current(),report=entry?.report,rows=report?.rows||[];
+  const entry=current(),report=activeReport(entry),rows=report?.rows||[];
   const counts=Object.fromEntries(Object.keys(labels).map(k=>[k,rows.filter(r=>r.kind===k).length]));
-  const left=entry?.version && Date.now()-Date.parse(report?.asOf)<=3600000 ? rows.filter(r=>r.kind==='ready'&&!state.journal[identity(r)]?.result) : [];
+  const left=report && entry.version && (cutoffFor(entry) || Date.now()-Date.parse(report.asOf)<=3600000) ? rows.filter(r=>r.kind==='ready'&&!state.journal[identity(r)]?.result) : [];
   const job=state.job, done=job?.rows.filter(r=>state.journal[identity(r)]?.result).length||0;
-  return '<!doctype html><html lang=ko><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">'+(busy?'<meta http-equiv=refresh content="10">':'<meta http-equiv=refresh content="60">')+'<title>30일 무주문 판매글 정리</title><style>body{font:16px/1.55 system-ui;color:#132d36;max-width:940px;margin:3rem auto;padding:0 1rem}button{padding:.55rem .9rem;margin:.3rem 0;cursor:pointer}table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:.4rem;border-bottom:1px solid #d5dcde}small{color:#475963}form{display:inline-block;margin-right:1rem}</style><h1>30일 무주문 판매글 정리</h1>'+
+  return '<!doctype html><html lang=ko><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">'+(busy?'<meta http-equiv=refresh content="10">':'<meta http-equiv=refresh content="60">')+'<title>60일 무주문 판매글 정리</title><style>body{font:16px/1.55 system-ui;color:#132d36;max-width:940px;margin:3rem auto;padding:0 1rem}button{padding:.55rem .9rem;margin:.3rem 0;cursor:pointer}table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:.4rem;border-bottom:1px solid #d5dcde}small{color:#475963}form{display:inline-block;margin-right:1rem}</style><h1>60일 무주문 판매글 정리</h1>'+
   (entry?'<p>'+esc(entry.month)+' 입고 · 판매글 '+entry.rows.length+'건</p>':'<p>OPS 발주차시 6단계에서 주문 대조 결과를 여세요.</p>')+
-  (entry?command('refresh','최근 30일 주문 다시 대조 (송신 없음)',hidden('scope',state.selected),busy):'')+
+  (entry?command('refresh','60일 주문 다시 대조 (송신 없음)',hidden('scope',state.selected)+'<label>주문 기준일 <input type="date" name="cutoff" max="'+period(Date.now()).end+'" value="'+esc(cutoffFor(entry))+'"></label> ',busy || (job && job.status!=='finished')):'')+
   '<p role=status>'+esc(note||job?.note||'')+'</p>'+
   (report?'<p>구매자 주문일 '+esc(report.window.start)+' ~ '+esc(report.window.end)+' · 대조 '+esc(new Date(report.asOf).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'}))+'</p><p>'+Object.entries(labels).map(([k,v])=>v+' '+counts[k]+'건').join(' · ')+'</p>':'')+
   (job?'<p>승인한 판매글 '+job.rows.length+'건 중 종료 '+done+'건 · 현재 '+esc(job.now||'—')+'</p>':'')+
@@ -31,8 +34,8 @@ function page() {
 }
 async function update(entry) {
   entry.version='';save();
-  const report=await readReport(entry.rows,entry.replacements);
-  entry.version=digest([entry.month,report.asOf,report.rows.map(r=>[identity(r),r.kind])]);
+  const report=await readReport(entry.rows,entry.replacements,cutoffFor(entry));
+  entry.version=digest([entry.month,report.window,report.asOf,report.rows.map(r=>[identity(r),r.kind])]);
   entry.report=report;save();return report;
 }
 async function execute(job) {
@@ -68,9 +71,9 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='GET'&&req.url==='/')return send(200,page());
     if(req.method!=='POST')return send(404,'요청 없음');
     const path=req.url,from=req.headers.origin;
-    if(from!==(path==='/review'?ops:base))return send(403,'현재 작업표에서 실행하세요.');
+    if(from!==(path==='/review/60'?ops:base))return send(403,'현재 작업표에서 실행하세요.');
     const params=await body(req);
-    if(path==='/review'){
+    if(path==='/review/60'){
       if(busy || state.job && state.job.status!=='finished')throw Error('기존 작업을 먼저 확인하세요.');
       const data=JSON.parse(params.get('scope'));
       if(typeof data.draftId!=='string'||data.draftId.length>180||!/^\d{4}-(0[1-9]|1[012])$/.test(data.month))throw Error('발주차시 확인 필요');
@@ -83,8 +86,12 @@ const server=http.createServer(async(req,res)=>{
       if(params.get('token')!==token || busy)throw Error('현재 화면을 새로고침하세요.');
       const entry=current();
       if(path==='/resume' && state.job?.id===params.get('job') && state.job.scope===state.selected && state.job.status!=='finished'){state.job.status='running';save();startWork(()=>execute(state.job));}
-      else if(entry && params.get('scope')===state.selected && path==='/refresh'){startWork(()=>update(entry));}
-      else if(entry && path==='/start' && state.selected===params.get('scope') && entry.version && entry.version===params.get('version') && (!state.job||state.job.status==='finished')){
+      else if(entry && params.get('scope')===state.selected && path==='/refresh' && (!state.job||state.job.status==='finished')){
+        const cutoff=params.get('cutoff')??cutoffFor(entry);period(Date.now(),cutoff);
+        state.cutoffs||={};state.cutoffs[cycleKey(entry)]=cutoff;
+        startWork(()=>update(entry));
+      }
+      else if(entry && path==='/start' && activeReport(entry) && state.selected===params.get('scope') && entry.version && entry.version===params.get('version') && (!state.job||state.job.status==='finished')){
         const rows=entry.report.rows.filter(r=>r.kind==='ready'&&!state.journal[identity(r)]?.result);
         if(!rows.length)throw Error('주문 0건으로 확인된 판매글이 없습니다.');
         state.job={id:randomBytes(16).toString('hex'),scope:state.selected,rows,status:'running',now:''};save();

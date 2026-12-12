@@ -21,7 +21,7 @@ export function ReceiptOrderPriorityPanel({draftId,month,locked,showReady}:{
     const policy=doc.createElement("meta");
     policy.name="referrer";policy.content="origin";doc.head.append(policy);
     const form=doc.createElement("form");
-    form.method="post";form.action="http://127.0.0.1:18653/review";
+    form.method="post";form.action="http://127.0.0.1:18653/review/60";
     const scope=doc.createElement("input");scope.type="hidden";scope.name="scope";
     scope.value=JSON.stringify({draftId,month,replacements:report.replacements,
       rows:report.rows.map(r=>({id:r.id,key:r.goods,mall:r.mallKey,account:r.account,code:r.code}))});
@@ -51,7 +51,7 @@ export function ReceiptOrderPriorityPanel({draftId,month,locked,showReady}:{
       <label>업무센터 picking/snapshots의 JSON 파일 <input type="file" accept=".json" multiple disabled={busy} onChange={e=>setFiles(Array.from(e.target.files??[]))}/></label></details>
     {error&&<p role="alert">{error}</p>}
     {report&&<><p role="status">{report.start} ~ {report.end} · 미해결 {report.rows.length}건 · 주문 있는 판매글 {report.recent}건 · 가격 주의 {report.risk}건 · 확정 변경 {report.ready}건</p>
-      {report.rows.length>0&&<button className="rounded border border-cyan-700 px-2 py-1" disabled={locked||busy} type="button" onClick={openRetirementReview}>30일 무주문 판매글 대조·정리 열기 (송신 없음)</button>}
+      {report.rows.length>0&&<button className="rounded border border-cyan-700 px-2 py-1" disabled={locked||busy} type="button" onClick={openRetirementReview}>60일 무주문 판매글 대조·정리 열기 (송신 없음)</button>}
       {report.ready>0&&<button className="rounded border border-cyan-700 px-2 py-1" disabled={locked} onClick={showReady}>확정 변경 목록 보기</button>}
       <details open><summary>판매글별 근거</summary>{report.rows.slice(page*20,page*20+20).map(r=><div key={r.id} className="border-b border-slate-700 py-1">
         <p>{r.name} · {r.goods} · {r.market} {r.account} · {r.code}</p>
