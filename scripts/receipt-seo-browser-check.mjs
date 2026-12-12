@@ -16,7 +16,7 @@ const bundle = await build({
     contents: `
 import React from 'react';import {createRoot} from 'react-dom/client';
 import {ReceiptSeoPanel} from './src/components/china-order-manager/ReceiptSeoPanel';
-createRoot(document.querySelector('main')).render(<ReceiptSeoPanel draftId="${draftId}" month="2026-11"/>);
+createRoot(document.querySelector('main')).render(<ReceiptSeoPanel draftId="${draftId}" month="2026-11" canRegister={location.search === "?complete"}/>);
 `,
     resolveDir: process.cwd(),
     loader: "tsx",
@@ -102,9 +102,12 @@ try {
     );
     return r.fulfill({ json: { ok: true, rows: rows() } });
   });
-  await page.route("**/api/china-order-manager/receipt-universe/remaining?*",r=>r.fulfill({json:{
-    draftId,month:"2026-11",range:"cycle",ids:[],active:false,revision:"fixture",auditId:"fixture-audit"
-  }}));
+  await page.route("**/api/china-order-manager/manual-transmission?*",r=>{
+    const query=new URL(r.request().url()).searchParams;
+    assert.equal(query.get("draftId"),draftId);
+    assert.equal(query.get("month"),"2026-11");
+    return r.fulfill({json:{done:true,scope:"fixture",codes:["BCE6-1","BCE6-2"]}});
+  });
   await page.route("**/api/china-order-manager/receipt-seo", r=>r.fulfill({json:{ok:true,waiting:1,remaining:false}}));
   await page.route("**/api/seo-run-jobs", (r) => {
     const d = r.request().postDataJSON();
@@ -185,7 +188,7 @@ try {
     });
   });
   await page.goto("http://127.0.0.1:" + server.address().port);
-  const newButton = page.getByRole("button", { name: "확정 수정·새 SEO 등록 실행" });
+  const newButton = page.getByRole("button", { name: "6개 그룹 SEO 신규등록·물갈이 편입 실행" });
   await page.getByText("입고확정 후 대상 B코드가 여기에 표시됩니다.").waitFor();
   assert.ok(await newButton.isDisabled());
   phase = "stopped";
@@ -200,6 +203,9 @@ try {
   assert.deepEqual([retryRequests,generations,created,handoffs],[1,0,0,0]);
   phase = "NEW";
   await page.getByRole("button", { name: "결과 새로고침" }).click();
+  await page.getByText(/등록 가능 상품 1개/).waitFor();
+  assert.ok(await newButton.isDisabled());
+  await page.goto("http://127.0.0.1:" + server.address().port + "/?complete");
   await page.getByText(/등록 가능 상품 1개/).waitFor();
   await page.getByText("B코드별 등록 결과와 물갈이 이력").click();
   await page.getByText(/다른 상품 판매중 전송 접수 대기/).waitFor();
@@ -218,7 +224,7 @@ try {
   await page.getByText(/원래 마켓전송 결과 확인 중/).waitFor();
   assert.equal(handoffs, 1);
   assert.equal(created, 1);
-  await page.getByRole("button", { name: "확정 수정·새 SEO 등록 이어가기" }).click();
+  await page.getByRole("button", { name: "6개 그룹 SEO 신규등록·물갈이 편입 이어가기" }).click();
   await page.getByText(/원래 마켓전송 결과 확인 중/).waitFor();
   assert.equal(handoffs, 1);
   terminal = true;

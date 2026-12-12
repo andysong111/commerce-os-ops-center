@@ -882,12 +882,19 @@ export default async function ChinaOrderManagerPage({
                     draftId={invoiceScope.draftId} cycleMonth={selectedMonth} evidenceHash={invoiceScope.evidenceHash}
                     invoice={invoiceRead.invoice} />)}
             </FlowStep>
-            {selectedDraftId && <ManualReceiptPanel key={selectedDraftId} month={selectedMonth} draftId={selectedDraftId} ready={receiptDone && (voucherDone ? voucherVerified : forwarderDone)}
-              seo={receiptDone && <ReceiptSeoPanel key={"seo-" + selectedDraftId} draftId={selectedDraftId} month={selectedMonth} />}>
+            {selectedDraftId && <ManualReceiptPanel key={selectedDraftId} month={selectedMonth} draftId={selectedDraftId} ready={receiptDone && (voucherDone ? voucherVerified : forwarderDone)}>
               <ReceiptRestockAlerts key={"sms-" + selectedDraftId} draftId={selectedDraftId} />
             </ManualReceiptPanel>}
             <FlowStep
               number="7"
+              title="SEO 신규등록·물갈이 편입"
+              state={transmissionConfirmed ? "done" : manual?.done ? "active" : "wait"}
+              detail={transmissionConfirmed ? "이번 차시의 6개 그룹 등록·편입 확인 완료" : manual?.done ? "등록할 상품을 확인하고 실행 버튼을 누르세요." : "6단계 완료 후 등록할 수 있습니다. SEO 자료는 미리 준비할 수 있습니다."}
+            >
+              {receiptDone && selectedDraftId && <ReceiptSeoPanel key={"seo-" + selectedDraftId} draftId={selectedDraftId} month={selectedMonth} canRegister={manual?.done === true} />}
+            </FlowStep>
+            <FlowStep
+              number="8"
               title="자금 마감"
               href={transmissionConfirmed && !fundingDone ? currentFundingTarget ? "#monthly-funding-close" : "#purchase-run-input-workspace" : undefined}
               actionLabel="월 자금 마감 보기"
@@ -895,7 +902,7 @@ export default async function ChinaOrderManagerPage({
               detail={
                 fundingDone
                   ? "WorldFirst·한국계좌 마감 완료"
-                  : !transmissionConfirmed ? "6단계 전송 완료 확인 후 진행" : forwarderDone ? "월 자금 마감 입력으로 이동" : "송신 확인 완료 · 실제 원가 마감 후 월 자금 마감을 진행하세요."
+                  : !transmissionConfirmed ? "7단계 SEO 등록·물갈이 편입 확인 후 진행" : forwarderDone ? "월 자금 마감 입력으로 이동" : "송신 확인 완료 · 실제 원가 마감 후 월 자금 마감을 진행하세요."
               }
             />
           </div>

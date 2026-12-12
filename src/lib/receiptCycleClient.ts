@@ -3,9 +3,18 @@ import { advanceReceiptSeo, enrollReceiptSeo, fetchReceiptSeo, hasReceiptSeoInte
 import type { ReceiptSeoResult } from "./receiptSeoPortfolio";
 
 type Review = PreviewProof & { active:boolean; activeAudit?:string; auditId:string };
-type Intent = {proof:PreviewProof & {auditId:string};runIds:string[];phase:"correction"|"seo";terminalRunIds?:string[];enrollmentPendingSince?:number};
+type LegacyIntent = {proof:PreviewProof & {auditId:string};phase:"correction"|"seo"};
+type Intent = (LegacyIntent | {draftId:string;month:string;phase:"seo"}) & {runIds:string[];terminalRunIds?:string[];enrollmentPendingSince?:number};
 const key=(id:string)=>"commerceOs.receiptCycle.v1."+id;
 export const hasReceiptCycleIntent=(id:string)=>!!localStorage.getItem(key(id));
+async function requireCompletedReceipt(draftId:string,month:string) {
+  const query=new URLSearchParams({draftId,month});
+  const response=await fetch("/api/china-order-manager/manual-transmission?"+query,{cache:"no-store"});
+  if(!response.ok) throw Error("6단계 완료 기록을 조회할 수 없습니다. 결과를 새로고침하세요.");
+  const result=await response.json();
+  if(result.done!==true || !result.scope || !Array.isArray(result.codes) || !result.codes.length)
+    throw Error("6단계 판매중·옵션·가격 대조를 완료한 뒤 등록하세요.");
+}
 export async function receiptCycleReview(draftId:string,month:string):Promise<Review> {
   const q=new URLSearchParams({draftId,month,range:"cycle",page:"0",filter:"확정 변경"});
   const response=await fetch("/api/china-order-manager/receipt-universe/remaining?"+q,{cache:"no-store"});
@@ -20,14 +29,15 @@ export async function advanceReceiptCycle(draftId:string,month:string,rows:Recei
     let intent:Intent;
     if(!saved){
       if(!start)return;
-      const review=await receiptCycleReview(draftId,month);
-      if(review.active)throw Error("진행 중인 원래 송신 결과를 확인한 뒤 이어가세요.");
+      await requireCompletedReceipt(draftId,month);
       if(!active())return;
-      const runIds=[...new Set(rows.filter(r=>["NEW","READY","RESUME","ACTIVE"].includes(r.state) || r.groups?.some(g=>g.sent&&!g.enrolled)).map(r=>r.runId))];
-      intent={proof:{draftId,month,range:"cycle",revision:review.revision,ids:review.ids,auditId:review.auditId},runIds,phase:"correction"};
+      const runIds=[...new Set(rows.filter(r=>r.draftId===draftId && (["NEW","READY","RESUME","ACTIVE"].includes(r.state) || r.groups?.some(g=>g.sent&&!g.enrolled))).map(r=>r.runId))];
+      if(!runIds.length){notice("현재 등록하거나 물갈이에 편입할 입고 상품이 없습니다.");return;}
+      intent={draftId,month,runIds,phase:"seo"};
       localStorage.setItem(key(draftId),JSON.stringify(intent));
     }else intent=JSON.parse(saved);
-    if(intent.proof.draftId!==draftId || intent.proof.month!==month || !Array.isArray(intent.runIds))throw Error("저장된 차시 범위가 다릅니다.");
+    const scope="proof" in intent ? intent.proof : intent;
+    if(scope.draftId!==draftId || scope.month!==month || !Array.isArray(intent.runIds))throw Error("저장된 차시 범위가 다릅니다.");
     if(intent.phase==="correction"){
       if(intent.proof.ids.length){
         const ctx={draftId,month,mode:"remaining" as const,auditId:intent.proof.auditId};
@@ -39,7 +49,9 @@ export async function advanceReceiptCycle(draftId:string,month:string,rows:Recei
         },progress:j=>notice("확정 수정 "+j.index+"/"+j.total+"건")});
         if(!active() || !(await readCorrectionJob(ctx))?.done)return;
       }
-      intent.phase="seo";localStorage.setItem(key(draftId),JSON.stringify(intent));
+      localStorage.removeItem(key(draftId));
+      notice("기존 수정 작업을 확인했습니다. 6단계 완료 후 7단계 등록 버튼을 누르세요.");
+      return;
     }
     if(!active())return;
     let current=(await fetchReceiptSeo(draftId)).filter(r=>intent.runIds.includes(r.runId));

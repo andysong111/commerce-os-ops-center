@@ -11,7 +11,7 @@ import {
 
 import { advanceReceiptCycle, hasReceiptCycleIntent } from "@/lib/receiptCycleClient";
 
-export function ReceiptSeoPanel({ draftId, month }: { draftId: string; month:string }) {
+export function ReceiptSeoPanel({ draftId, month, canRegister }: { draftId: string; month:string; canRegister:boolean }) {
   const [rows, setRows] = useState<ReceiptSeoResult[]>([]);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -118,9 +118,6 @@ export function ReceiptSeoPanel({ draftId, month }: { draftId: string; month:str
       aria-label="입고건 SEO 대량등록·물갈이"
       className="mt-4 border-t border-slate-600 pt-3 text-xs text-slate-200"
     >
-      <h4 className="text-sm font-bold text-white">
-        ③ 입고건 SEO 대량등록·물갈이
-      </h4>
       <p className="my-2">
         {rows.length
           ? `실입고 B코드 ${rows.length}개 · 이번 차시 그룹 ${rows.length*6}칸 중 물갈이 편입 ${rows.reduce((n,r)=>n+(r.groups?.filter(g=>g.enrolled).length??0),0)}칸 · 등록 가능 상품 ${ready}개 · 보류 B코드 ${rows.filter((r) => r.state === "HOLD").length}개`
@@ -168,11 +165,11 @@ export function ReceiptSeoPanel({ draftId, month }: { draftId: string; month:str
       <div className="flex flex-wrap gap-2">
         <button
           type="button"
-          disabled={busy || !rows.length}
+          disabled={busy || !canRegister || !rows.length || (!pending && !ready && !rows.some(r=>r.groups?.some(g=>g.sent && !g.enrolled)))}
           className="rounded bg-cyan-300 px-3 py-2 font-bold text-slate-950 disabled:opacity-40"
           onClick={() => void refresh(true)}
         >
-          {pending ? "확정 수정·새 SEO 등록 이어가기" : "확정 수정·새 SEO 등록 실행"}
+          {pending ? "6개 그룹 SEO 신규등록·물갈이 편입 이어가기" : "6개 그룹 SEO 신규등록·물갈이 편입 실행"}
         </button>
         <button
           type="button"
