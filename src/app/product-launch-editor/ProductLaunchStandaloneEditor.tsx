@@ -1,6 +1,7 @@
 "use client";
 
 import { checkNewPurchaseLinks, SupplierPurchaseNotice } from "@/components/SupplierPurchaseNotice";
+import { FixedSellingCostPanel } from "@/components/china-order-manager/FixedSellingCostPanel";
 import Link from "next/link";
 import { formatDispatchParts, parseDispatchParts } from "@/lib/optionFulfillment";
 import { requestLaunchEditorJson } from "@/lib/productLaunchEditorRequest";
@@ -794,6 +795,10 @@ export default function ProductLaunchStandaloneEditor({ itemId }: { itemId: stri
             )}
           </div>
         ) : null}
+      </section>
+
+      <section className="rounded-2xl bg-slate-900 px-5 pb-4 pt-1">
+        <FixedSellingCostPanel key={item.id + String(item.updatedAt ?? "")} itemId={item.id} />
       </section>
 
       <section className="grid gap-5 xl:grid-cols-2">
