@@ -6,9 +6,25 @@ const {readReceiptMarkets}=require('./compiled/receiptUniverseMarkets.js');
 const {shoplingCatalogMarkets}=require('./compiled/receiptUniverseMallCatalog.js');
 const driverDir=path.join(process.env.LOCALAPPDATA,'CommerceOS','NovemberWorksheet100');
 const browserModule=()=>require(path.join(driverDir,'runner.cjs'));
+async function workCenterBrowser() {
+  const reply=await fetch('http://127.0.0.1:43121/api/state',{signal:AbortSignal.timeout(12000)});
+  if(!reply.ok)throw Error('업무센터 실행 상태를 확인하세요.');
+  const {state}=await reply.json(),s=state?.shoplingSession;
+  if(!s?.ready||!s.matchedTargetId||s.matchedAccount!==shoplingReadConfigFromEnv(process.env).loginId)
+    throw Error('업무센터에서 주문조회 API와 같은 계정으로 샵플링에 로그인하세요.');
+  const {Chrome}=require(path.join(driverDir,'chrome.cjs'));
+  const c=await Chrome.connect('http://127.0.0.1:9222');
+  try {
+    const target=(await c.send('Target.getTargets')).targetInfos.find(t=>t.targetId===s.matchedTargetId);
+    if(new URL(target?.url||'about:blank').origin!=='https://kt.shopling.co.kr')throw Error('업무센터가 확인한 샵플링 작업창에 연결하세요.');
+    return c;
+  } catch(e){c.disconnect();throw e;}
+}
 async function collectionStatus(c) {
   const url='https://kt.shopling.co.kr/order/ord_gather.phtml';
-  const tab=await c.open(url,true);
+  const previous=[...c.targets.values()].find(t=>t.type==='page' && t.url?.split('?')[0]===url);
+  const tab=previous?.targetId||await c.open(url,true);
+  let loginRequired=false;
   try {
     const getRows=()=> {
       if(document.readyState!=='complete')return null;
@@ -19,9 +35,9 @@ async function collectionStatus(c) {
         market:r.cells[2].innerText.trim(),account:(r.cells[3].title||r.cells[3].innerText).trim(),receipt:r.cells[5].innerText.trim()
       }));
     };
-    const rows=await browserModule().wait(async()=>{const a=await c.eval(tab,'('+getRows.toString()+')()').catch(()=>null);if(a?.login)throw Error('송신용 전용 Chrome에서 샵플링에 로그인하세요.');return a?.length?a:null;},20000,'전용 Chrome에서 샵플링 주문수집 화면에 로그인하세요.');
+    const rows=await browserModule().wait(async()=>{const a=await c.eval(tab,'('+getRows.toString()+')()').catch(()=>null);if(a?.login){loginRequired=true;throw Error('업무센터 샵플링 로그인 후 다시 대조하세요.');}return a?.length?a:null;},20000,'전용 Chrome에서 샵플링 주문수집 화면에 로그인하세요.');
     return collectionRecords(rows);
-  } finally {await c.close(tab);}
+  } finally {if(!previous && !loginRequired)await c.close(tab);}
 }
 function recoveryRows() {
   const previous=JSON.parse(fs.readFileSync(path.join(driverDir,'recovery-bcodes.json'),'utf8').replace(/^\uFEFF/,''));
@@ -30,7 +46,7 @@ function recoveryRows() {
 }
 async function readReport(scope,replacements=[]) {
   const config=shoplingReadConfigFromEnv(process.env);
-  const c=await browserModule().browser(driverDir);
+  const c=await workCenterBrowser();
   let collections;
   try {collections=await collectionStatus(c);} finally {c.disconnect();}
   const keys=[...new Set(scope.map(r=>r.key))],links=[];
@@ -48,5 +64,11 @@ async function readReport(scope,replacements=[]) {
   }
   return review({scope,links,orders,recoveries,collections,names:shoplingCatalogMarkets,now});
 }
-const makeDriver=(rec,save,session)=>require(path.join(driverDir,'recovery-browser.cjs')).openDriver(driverDir,rec,save,session);
+async function makeDriver(rec,save,session) {
+  const c=await workCenterBrowser();
+  try {
+    const driver=await require(path.join(driverDir,'recovery-browser.cjs')).openDriver(driverDir,rec,save,session,c);
+    return {...driver,disconnect:()=>c.disconnect()};
+  } catch(e) {c.disconnect();throw e;}
+}
 module.exports={readReport,makeDriver};
