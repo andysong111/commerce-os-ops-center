@@ -13,13 +13,18 @@ try{
   const page=await browser.newPage();const requests=[];
   await page.route("**/api/**",async route=>{
     requests.push(route.request().postDataJSON().action);
-    const result={start:"2026-11-13",end:"2026-12-12",recent:1,risk:0,ready:0,rows:[{id:"1",goods:"116337",name:"토끼브로치",model:"AAA092",item:"a",photo:"",market:"오너클랜",code:"a",account:"test",orders:26,shipped:26,pickLines:16,barcodes:["BBA2-3"],kind:"정책 확인",options:["라이트브라운"],confirmed:["라이트브라운 BBA2-3 × 1"]}]};
+    const result={start:"2026-11-13",end:"2026-12-12",recent:1,risk:0,ready:0,replacements:[],rows:[{id:"1",goods:"116337",name:"토끼브로치",model:"AAA092",item:"a",photo:"",market:"오너클랜",mallKey:"SMALL_00107",code:"a",account:"test",orders:26,shipped:26,pickLines:16,barcodes:["BBA2-3"],kind:"정책 확인",options:["라이트브라운"],confirmed:["라이트브라운 BBA2-3 × 1"]}]};
     await route.fulfill({json:result});
   });
   await page.goto("http://127.0.0.1:"+server.address().port);
   await page.getByRole("button",{name:"최근 주문·손실 위험 우선 대조 (송신 없음)"}).click();
   await page.getByText("저장된 구성 · 라이트브라운 BBA2-3 × 1").waitFor();
   assert.equal(await page.getByRole("button",{name:/실제 송신/}).count(),0);
+  const openReview=page.getByRole("button",{name:"30일 무주문 판매글 대조·정리 열기 (송신 없음)"});
+  const manifest=await openReview.evaluate(button=>({action:button.form.action,scope:JSON.parse(button.form.elements.scope.value)}));
+  assert.equal(manifest.action,"http://127.0.0.1:18653/review");
+  assert.deepEqual(manifest.scope.replacements,[]);
+  assert.deepEqual(manifest.scope.rows,[{id:"1",key:"116337",mall:"SMALL_00107",account:"test",code:"a"}]);
   assert.deepEqual(requests,["orderPriority"]);
   console.log("Receipt priority button verified in Chromium");
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
