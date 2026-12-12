@@ -147,6 +147,7 @@ export function buildProductLaunchListIndex(
 export function queryProductLaunchListPage(
   index: ProductLaunchTrackerListIndex,
   query: ProductLaunchTrackerPageQuery,
+  matches?: (item: ProductLaunchTrackerSummary) => boolean,
 ) {
   const pageSize = clampInteger(
     query.pageSize,
@@ -195,6 +196,7 @@ export function queryProductLaunchListPage(
     : [...index.summaries];
 
   if (search) rows = rows.filter((item) => item.searchText.includes(search));
+  if (matches) rows = rows.filter(matches);
   rows.sort(summaryComparator(sort, direction));
 
   const total = rows.length;

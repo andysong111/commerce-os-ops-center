@@ -20,6 +20,7 @@ type PageQuery = {
   overall: string | null;
   unfinishedOnly: string | null;
   stock: string | null;
+  seoReadyOnly: string | null;
   sort: string | null;
   direction: string | null;
 };
@@ -152,6 +153,7 @@ function readPageQuery(request: NextRequest): PageQuery {
     overall: request.nextUrl.searchParams.get("overall"),
     unfinishedOnly: request.nextUrl.searchParams.get("unfinishedOnly"),
     stock: request.nextUrl.searchParams.get("stock"),
+    seoReadyOnly: request.nextUrl.searchParams.get("seoReadyOnly"),
     sort: request.nextUrl.searchParams.get("sort"),
     direction: request.nextUrl.searchParams.get("direction"),
   };

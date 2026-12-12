@@ -11,8 +11,8 @@ import {
   PRODUCT_LAUNCH_LIST_SNAPSHOT_FIELD,
   buildProductLaunchListIndex,
   parseProductLaunchListSnapshot,
-  queryProductLaunchListPage,
 } from "@/lib/productLaunchTrackerListSnapshot";
+import { queryProductLaunchStockAwareSnapshotPage } from "@/lib/productLaunchStockAwarePage";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -67,7 +67,7 @@ export async function GET(request: NextRequest) {
     }
 
     const index = buildProductLaunchListIndex(snapshot);
-    const page = queryProductLaunchListPage(index, pageQuery(request));
+    const page = await queryProductLaunchStockAwareSnapshotPage(index, pageQuery(request));
     const source = nullableText(row.list_source) || "snapshot-read-model";
 
     return Response.json(
@@ -171,6 +171,8 @@ function pageQuery(request: NextRequest) {
     assignee: request.nextUrl.searchParams.get("assignee"),
     overall: request.nextUrl.searchParams.get("overall"),
     unfinishedOnly: request.nextUrl.searchParams.get("unfinishedOnly"),
+    stock: request.nextUrl.searchParams.get("stock"),
+    seoReadyOnly: request.nextUrl.searchParams.get("seoReadyOnly"),
     sort: request.nextUrl.searchParams.get("sort"),
     direction: request.nextUrl.searchParams.get("direction"),
   };

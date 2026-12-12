@@ -3,7 +3,12 @@ import {
   classifyProductLaunchStockAvailability,
   loadProductLaunchShoplingStockSnapshot,
   productLaunchStockMatchesFilter,
+  type ProductLaunchStockAvailability,
 } from "./productLaunchStockAvailability.ts";
+import {
+  queryProductLaunchListPage,
+  type ProductLaunchTrackerListIndex,
+} from "./productLaunchTrackerListSnapshot.ts";
 import {
   queryProductLaunchNormalizedPage,
   queryProductLaunchNormalizedStockCandidates,
@@ -19,6 +24,52 @@ import {
 type Config = { supabaseUrl: string; secretKey: string };
 type UnknownRecord = Record<string, unknown>;
 
+async function readStockIndex() {
+  return buildProductLaunchStockStatusIndex(
+    await loadProductLaunchShoplingStockSnapshot({ maxAgeMs: 3_000 }),
+  );
+}
+
+export async function queryProductLaunchStockAwareSnapshotPage(
+  index: ProductLaunchTrackerListIndex,
+  query: ProductLaunchTrackerPageQuery,
+  loadStockIndex = readStockIndex,
+) {
+  let stockIndex: Awaited<ReturnType<typeof readStockIndex>>;
+  try {
+    stockIndex = await loadStockIndex();
+  } catch (error) {
+    const stock = unavailableStock(error);
+    const showUnknown = !booleanValue(query.seoReadyOnly, false) &&
+      productLaunchStockMatchesFilter(stock, query.stock);
+    const page = queryProductLaunchListPage(index, query, () => showUnknown);
+    return {
+      ...page,
+      items: page.items.map((item) => ({ ...item, stockAvailability: stock })),
+      stockAvailabilityMeta: { ok: false, message: "품절·판매중 전송 기록을 확인하지 못해 등록을 안전하게 차단했습니다." },
+    };
+  }
+
+  const seoReadyOnly = booleanValue(query.seoReadyOnly, false);
+  const stockById = new Map<string, ProductLaunchStockAvailability>();
+  function availability(item: UnknownRecord) {
+    const id = text(item.id);
+    const stock = stockById.get(id) ?? classifyProductLaunchStockAvailability(item, stockIndex);
+    stockById.set(id, stock);
+    return stock;
+  }
+  const page = queryProductLaunchListPage(index, query, (item) => {
+    const stock = availability(item);
+    return productLaunchStockMatchesFilter(stock, query.stock) &&
+      (!seoReadyOnly || isProductLaunchSeoBulkReady({ ...item, stockAvailability: stock }));
+  });
+  return {
+    ...page,
+    items: page.items.map((item) => ({ ...item, stockAvailability: availability(item) })),
+    stockAvailabilityMeta: stockMeta(stockIndex),
+  };
+}
+
 export async function queryProductLaunchStockAwareNormalizedPage(
   config: Config,
   ownerId: string,
@@ -28,9 +79,7 @@ export async function queryProductLaunchStockAwareNormalizedPage(
   const seoReadyOnly = booleanValue(query.seoReadyOnly, false);
   let stockIndex;
   try {
-    stockIndex = buildProductLaunchStockStatusIndex(
-      await loadProductLaunchShoplingStockSnapshot({ maxAgeMs: 3_000 }),
-    );
+    stockIndex = await readStockIndex();
   } catch (error) {
     const page = await queryProductLaunchNormalizedPage(
       config,
@@ -151,7 +200,7 @@ function stockMeta(stockIndex: ReturnType<typeof buildProductLaunchStockStatusIn
   };
 }
 
-function unavailableStock(error: unknown) {
+function unavailableStock(error: unknown): ProductLaunchStockAvailability {
   return {
     status: "UNKNOWN",
     label: "재고 확인 필요",
