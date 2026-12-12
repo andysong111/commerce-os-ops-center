@@ -3,13 +3,19 @@ import { readFixedSellingCosts } from "./fixedSellingCostStore";
 import { loadProductPlanningSnapshot } from "./productDecisionLiveRefresh";
 import type { RegistrationUnitCost } from "./productLaunchTrackerShopling";
 
-export async function loadFixedRegistrationCosts(item: Record<string, unknown>, previousKeys: string[],
-  receipts?: ReadonlyMap<string, RegistrationUnitCost>) {
+export function fixedCostProductScope(item: Record<string, unknown>) {
   const options: Record<string, unknown>[] = Array.isArray(item.orderOptions) ? item.orderOptions : [];
   const codeOf = (option: Record<string, unknown>) => String((options.length === 1 && item.barcode) || option.barcode || "").trim().toUpperCase();
   const ownCodes = new Set(options.map(codeOf).filter(Boolean));
   const parts = options.flatMap(option => option.dispatchParts == null ? [] : parseDispatchParts(formatDispatchParts(option.dispatchParts)));
-  const rules = await readFixedSellingCosts([...ownCodes, ...parts.map(part => part.barcode)]);
+  const codes = [...new Set([...ownCodes, ...parts.map(part => part.barcode)])];
+  return { options, codeOf, ownCodes, codes };
+}
+
+export async function loadFixedRegistrationCosts(item: Record<string, unknown>, previousKeys: string[],
+  receipts?: ReadonlyMap<string, RegistrationUnitCost>) {
+  const { options, codeOf, ownCodes, codes } = fixedCostProductScope(item);
+  const rules = await readFixedSellingCosts(codes);
   const costs = new Map<string, RegistrationUnitCost>();
   let planning: Awaited<ReturnType<typeof loadProductPlanningSnapshot>> | undefined;
   for (const rule of rules) {

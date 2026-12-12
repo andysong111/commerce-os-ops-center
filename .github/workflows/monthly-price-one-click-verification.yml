@@ -88,6 +88,7 @@ on:
       - 'scripts/inbound-receipt-extension-check.mjs'
       - 'src/lib/internalChinaMonthlyPurchaseSummary.ts'
       - 'src/components/china-order-manager/**'
+      - 'src/app/product-launch-editor/**'
       - 'src/app/china-order-manager/**'
       - 'src/app/api/china-order-manager/**'
       - 'src/app/api/shopling-a21-price-option-resend/**'
@@ -141,7 +142,9 @@ jobs:
         run: |
           npm install --prefix /tmp/monthly-price-browser --no-package-lock playwright@1.55.1 esbuild@0.25.9
           /tmp/monthly-price-browser/node_modules/.bin/playwright install --with-deps chromium
-      - name: Actual component browser flow and DOM mapping
+      - name: Launch detail fixed selling cost in Chromium
+        run: node scripts/monthly-price-launch-detail-browser.mjs
+      - name: Monthly price and receipt browser flows
         run: |
           node scripts/shopling-card-queue-browser-check.mjs
           node --experimental-strip-types scripts/receipt-manual-browser-check.mjs

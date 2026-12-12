@@ -56,6 +56,9 @@ on:
       - 'tests/productLaunchSeoRun*.test.mjs'
       - 'tests/productLaunchOptionBarcodeRegistry.test.mjs'
       - 'tests/productLaunchStandaloneEditor.test.mjs'
+      - 'tests/productLaunchFixedCostScope.test.mjs'
+      - 'src/app/api/china-order-manager/fixed-selling-costs/**'
+      - 'src/lib/fixedRegistrationCosts.ts'
       - 'tests/productLaunchDirectItemEditor.test.mjs'
       - 'tests/seoRequiredKeywords.test.mjs'
       - 'tests/seoTitleIntentPortfolioV7.test.mjs'
@@ -100,6 +103,7 @@ jobs:
         run: >-
           npx tsx --test
           tests/productLaunchTrackerEntry.test.mjs
+          tests/productLaunchFixedCostScope.test.mjs
           tests/productLaunchTrackerControlPlaneV2.test.mjs
           tests/productLaunchTrackerSorting.test.mjs
           tests/productLaunchTrackerShopling.test.mjs
