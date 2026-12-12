@@ -17,7 +17,6 @@ import {
   buildProductLaunchListIndex,
   buildProductLaunchListSnapshot,
   parseProductLaunchListSnapshot,
-  queryProductLaunchListPage,
   withProductLaunchListSnapshot,
 } from "@/lib/productLaunchTrackerListSnapshot";
 import {
@@ -39,7 +38,7 @@ import {
   syncProductLaunchNormalizedImageMaterials,
   syncProductLaunchNormalizedLinkMigration,
 } from "@/lib/productLaunchTrackerNormalizedStore";
-import { queryProductLaunchStockAwareNormalizedPage } from "@/lib/productLaunchStockAwarePage";
+import { queryProductLaunchStockAwareNormalizedPage, queryProductLaunchStockAwareSnapshotPage } from "@/lib/productLaunchStockAwarePage";
 
 const TABLE_NAME = "product_launch_tracker_states";
 export const maxDuration = 90;
@@ -435,7 +434,7 @@ async function legacyPageResponse(
     throw new Error("OPS Workflow 정규화 전환 대기 중입니다.");
   }
   const index = buildProductLaunchListIndex(snapshot);
-  const page = queryProductLaunchListPage(index, pageQuery(request));
+  const page = await queryProductLaunchStockAwareSnapshotPage(index, pageQuery(request));
   return Response.json({
     ok: true,
     stateExists: true,

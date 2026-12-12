@@ -126,6 +126,8 @@ function initialWorkflowParams() {
     assignee: "",
     overall: "",
     unfinishedOnly: "true",
+    stock: "SELLABLE",
+    seoReadyOnly: "false",
     sort: "",
     direction: "desc",
   });
@@ -195,6 +197,8 @@ function sameWorkflowPage(left, right) {
     "assignee",
     "overall",
     "unfinishedOnly",
+    "stock",
+    "seoReadyOnly",
     "sort",
     "direction",
   ];

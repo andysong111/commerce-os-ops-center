@@ -75,6 +75,15 @@ function firstSelectedReadinessBlocker() {
   return null;
 }
 
+function detailOnlySelectionReasons() {
+  return [...document.querySelectorAll("#launch-table-body .ai-saurus-row-check:checked")].map((checkbox) => {
+    const row = checkbox.closest("tr[data-id]");
+    const model = row?.querySelector(".inline-model-number-editor")?.value || "선택 상품";
+    const badge = row?.querySelector(".readiness-badge.seo-excluded") ?? row?.querySelector(".stock-badge");
+    return `${model} · ${text(badge?.title) || text(badge?.textContent) || "재고 확인 필요"}`;
+  });
+}
+
 function sourceUrlFromItem(item) {
   const source = record(item.source);
   const itemPayload = record(item.item_payload ?? item.itemPayload);
@@ -367,6 +376,12 @@ function openOrFocusBulkWindow(target, revision) {
 async function openBulkCloud(button, options = {}) {
   const autoQueueShoplingRegistration = options.autoQueueShoplingRegistration === true;
   const isOneClickButton = button.id === SEO_SHOPLING_ONE_CLICK_BUTTON_ID;
+  const detailOnly = detailOnlySelectionReasons();
+  if (detailOnly.length) {
+    showMessage(["AI 사우루스 제작용으로만 선택할 수 있는 상품입니다.", ...detailOnly,
+      "이 상품의 체크를 해제한 뒤 SEO 등록할 상품을 선택하세요."].join("\n"));
+    return;
+  }
   const selectedIds = readSelectedItemIds();
   if (!selectedIds.length) {
     showMessage("SEO 대량등록 클라우드에서 처리할 상품을 1개 이상 선택하세요.");
