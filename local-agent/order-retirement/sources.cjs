@@ -57,9 +57,12 @@ async function readReport(scope,replacements=[],cutoff='') {
   return review({scope,links,orders,recoveries,collections,names:shoplingCatalogMarkets,now,cutoff});
 }
 async function makeDriver(rec,save,session) {
+  const adapter=require(path.join(driverDir,'recovery-browser.cjs'));
+  if(typeof adapter.requireDeleteRejection!=='function' || adapter.openDriver.length<5)
+    throw Error('A21 판매중지와 업무센터 연결을 지원하는 로컬 실행기로 업데이트하세요.');
   const c=await workCenterBrowser();
   try {
-    const driver=await require(path.join(driverDir,'recovery-browser.cjs')).openDriver(driverDir,rec,save,session,c);
+    const driver=await adapter.openDriver(driverDir,rec,save,session,c);
     return {...driver,disconnect:()=>c.disconnect()};
   } catch(e) {c.disconnect();throw e;}
 }

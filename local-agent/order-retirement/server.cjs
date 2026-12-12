@@ -44,7 +44,9 @@ async function execute(job) {
   const eligible=async row=>{
     if(Date.now()>=expires) {
       const report=await update(entry);
-      cache=new Set(report.rows.filter(r=>r.kind==='ready').map(identity));expires=Date.parse(report.asOf)+60000;
+      cache=new Set(report.rows.filter(r=>r.kind==='ready').map(identity));
+      // Each A21 step also checks the live listing. The historical window is fixed for this run.
+      expires=Date.now()+(cutoffFor(entry)?3600000:60000);
     }
     return cache.has(identity(row));
   };
