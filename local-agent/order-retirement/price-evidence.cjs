@@ -38,4 +38,17 @@ function attachPriceEvidence(report,orders,products,links) {
   }
   return report;
 }
-module.exports={attachPriceEvidence};
+function retainPastObservation(report,previous) {
+  if(!previous?.rows || !previous.asOf || previous.asOf>=report.asOf)return;
+  const past=new Map(previous.rows.map(row=>[identity(row),row.evidence]));
+  for(const row of report.rows){
+    const earlier=past.get(identity(row));
+    if(!row.evidence || !earlier)continue;
+    if(earlier.exact){
+      row.evidence.lastObservation={at:previous.asOf,orderSummary:earlier.orderSummary,master:earlier.master};
+    } else if(earlier.lastObservation){
+      row.evidence.lastObservation=earlier.lastObservation;
+    }
+  }
+}
+module.exports={attachPriceEvidence,retainPastObservation};

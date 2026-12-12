@@ -3,6 +3,7 @@ const fs=require('node:fs'),path=require('node:path'),http=require('node:http');
 const {randomBytes}=require('node:crypto');
 const {scopeRows,identity,digest,period,sameWindow}=require('./review.cjs');
 const {collectionEvent}=require('./collection-event.cjs');
+const {retainPastObservation}=require('./price-evidence.cjs');
 const base='http://127.0.0.1:18654',ops='https://commerce-os-ops-center.vercel.app';
 const file=path.join(__dirname,'review-journal.json'), token=randomBytes(32).toString('hex');
 // A running legacy sender owns its own journal until its next normal exit.
@@ -24,7 +25,19 @@ function historyFor(scope,entry) {
   if(!fs.existsSync(historyPath))return new Map();
   const history=JSON.parse(fs.readFileSync(historyPath,'utf8'));
   if(history.scope!==scope || history.draftId!==entry.draftId || history.month!==entry.month)return new Map();
-  return new Map(history.rows.map(r=>[identity(r),r.note]));
+  return new Map(history.rows.map(r=>[identity(r),r]));
+}
+function historySummary(history,rows){
+  const counts=new Map();
+  for(const row of rows){
+    const past=history.get(identity(row));
+    if(past?.classification) counts.set(past.classification,(counts.get(past.classification)||0)+1);
+  }
+  if(!counts.size)return '';
+  const groups=Array.from(counts,([label,n])=>esc(label)+' '+n+'건').join(' · ');
+  const uncertain=rows.filter(r=>r.evidence?.exact===false).length;
+  return '<p><b>이전 주문·연동 대조 기록</b><br>'+groups+'</p>'+
+    (uncertain?'<p>이번 조회에서 계정·상품번호를 단일 연동으로 재확인하지 못한 판매글 '+uncertain+'건입니다. 이전 기록은 아래에 함께 표시합니다.</p>':'');
 }
 function page() {
   const entry=current(),report=activeReport(entry),rows=report?.rows||[];
@@ -37,12 +50,14 @@ function page() {
   '<p role=status>'+esc(note||job?.note||'')+'</p>'+
   (report?'<p>구매자 주문일 '+esc(report.window.start)+' ~ '+esc(report.window.end)+' · 대조 '+esc(new Date(report.asOf).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'}))+'</p><p>'+Object.entries(labels).map(([k,v])=>v+' '+counts[k]+'건').join(' · ')+'</p>':'')+
   (job?'<p>이전 송신 기록 · '+esc(job.status)+'</p>':'')+
+  historySummary(history,rows)+
   '<p>주문이 있는 판매글은 유지합니다. 무주문 판매글도 현재 가격과 출고 구성을 먼저 확인합니다. 실제 정리는 SEO 물갈이 센터에서 진행합니다.</p>'+
-  (rows.length?'<details><summary>판매글별 주문 근거와 가격 확인 자료</summary><table><tr><th>샵플링</th><th>마켓 계정</th><th>마켓 상품번호</th><th>판정</th></tr>'+rows.map(r=>{const rec=state.journal[identity(r)];return '<tr><td>'+esc(r.key)+'</td><td>'+esc(r.mall)+' '+esc(r.account)+'</td><td>'+esc(r.code)+'<br><small>상품연동번호 '+esc(r.id)+'</small></td><td>'+esc(labels[r.kind])+'<br><small>'+esc([r.reason,r.evidence?.master,r.evidence?.sharedProtection?'같은 원장에 주문 보호 또는 확인 대기 판매글 있음':'',r.evidence?.orderSummary,history.get(identity(r)),rec?.result,rec?.note,...['stockout','stop','remove'].map(s=>rec?.[s+'Receipt']?.message)].filter(Boolean).join(' · '))+'</small></td></tr>';}).join('')+'</table></details>':'')+'</html>';
+  (rows.length?'<details><summary>판매글별 주문 근거와 가격 확인 자료</summary><table><tr><th>샵플링</th><th>마켓 계정</th><th>마켓 상품번호</th><th>판정</th></tr>'+rows.map(r=>{const rec=state.journal[identity(r)];return '<tr><td>'+esc(r.key)+'</td><td>'+esc(r.mall)+' '+esc(r.account)+'</td><td>'+esc(r.code)+'<br><small>상품연동번호 '+esc(r.id)+'</small></td><td>'+esc(labels[r.kind])+'<br><small>'+esc([r.reason,r.evidence?.master,r.evidence?.sharedProtection?'같은 원장에 주문 보호 또는 확인 대기 판매글 있음':'',r.evidence?.orderSummary,r.evidence?.lastObservation&&[r.evidence.lastObservation.at,r.evidence.lastObservation.master,r.evidence.lastObservation.orderSummary].join(" · "),history.get(identity(r))?.note,rec?.result,rec?.note,...['stockout','stop','remove'].map(s=>rec?.[s+'Receipt']?.message)].filter(Boolean).join(' · '))+'</small></td></tr>';}).join('')+'</table></details>':'')+'</html>';
 }
 async function update(entry) {
   const {readReport}=require('./sources.cjs');
   const report=await readReport(entry.rows,entry.replacements,cutoffFor(entry));
+  retainPastObservation(report,entry.report);
   entry.version=digest([entry.month,report.window,report.asOf,report.rows]);
   entry.reviewReplacements=digest(entry.replacements);
   entry.report=report;save();return report;

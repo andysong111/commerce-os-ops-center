@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import {once} from 'node:events';
 import {server} from '../local-agent/order-retirement/server.cjs';
-import {attachPriceEvidence} from '../local-agent/order-retirement/price-evidence.cjs';
+import {attachPriceEvidence,retainPastObservation} from '../local-agent/order-retirement/price-evidence.cjs';
 const link={id:'11',key:'17',mall:'SMALL_00001',account:'a',code:'STORE1'};
 const sample={mall_key:link.mall,mall_login_id:'a',mall_prod_key:'STORE1',prod_id:'17',opt_id:'22',mall_ord_dt:'20261212235959',ord_status:'배송완료',mall_unit_price:'3500'};
 const build=(orders,links=[link])=>attachPriceEvidence({window:{start:'2026-10-13',end:'2026-12-11'},asOf:'2026-12-12T15:00:00Z',rows:[{...link,kind:'keep'}]},orders,[{goods_key:'17',sale_status:'Z'}],links).rows[0];
@@ -20,6 +20,13 @@ test('주문 보호 판매글과 원장을 공유하는 무주문 판매글을 �
  const report={window:{start:'2026-10-13'},asOf:'2026-12-12T15:00:00Z',rows:[{...link,kind:'keep'},{...other,kind:'ready'}]};
  attachPriceEvidence(report,[],[],[link,other]);
  assert.equal(report.rows[1].evidence.sharedProtection,true);
+});
+test('연동 조회가 비었을 때 이전 확인 날짜를 보존하고 새 계정으로 옮기지 않는다',()=>{
+ const old=build([sample]), today=build([],[]),other={...build([],[]),account:'other'};
+ const report={rows:[today,other],asOf:'2026-12-13T01:00:00Z'};
+ retainPastObservation(report,{rows:[old],asOf:'2026-12-12T01:00:00Z'});
+ assert.equal(today.evidence.exact,false);assert.equal(today.evidence.lastObservation.at,'2026-12-12T01:00:00Z');
+ assert.equal(other.evidence.lastObservation,undefined);
 });
 test('발주차시 조회 화면에서 예전 삭제 실행·재개 요청을 차단한다',async t=>{
  server.listen(0,'127.0.0.1');
