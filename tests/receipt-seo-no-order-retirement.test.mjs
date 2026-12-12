@@ -4,11 +4,18 @@ import {createRequire} from 'node:module';
 const require=createRequire(import.meta.url);
 const {review,collectionRecords}=require('../local-agent/order-retirement/review.cjs');
 const {retireOne}=require('../local-agent/order-retirement/executor.cjs');
+const {collectionEvent}=require('../local-agent/order-retirement/collection-event.cjs');
 const row={id:'101',key:'123',mall:'SMALL_00001',account:'seller',code:'P1'};
 const target={id:row.id,key:row.key,mall:'옥션',mallKey:row.mall,account:row.account,mallCode:row.code};
 const order={mall_key:row.mall,mall_login_id:row.account,mall_prod_key:row.code,prod_id:row.key,mall_ord_dt:'20261113000100'};
 const now=Date.parse('2026-12-12T13:05:00+09:00');
 const status=(text='26.12.12 13:00:00 / [정상] / owner')=>collectionRecords([{market:'옥션',account:row.account,receipt:text}]);
+test('동일 차시 대조 갱신은 당일 주문수집 완료 기록에서만 시작',()=>{
+  const st={date:'20261212',mode:'execute',stages:{COLLECT_ORDER_CLAIM_QNA:{status:'succeeded',result:{executed:true,jobs:[{key:'orders',settled:true,submittedAt:now-60000}]}}}};
+  assert.ok(collectionEvent(st,now));assert.equal(collectionEvent({...st,date:'20261211'},now),'');
+  assert.equal(collectionEvent({...st,mode:'preview'},now),'');
+  st.stages.COLLECT_ORDER_CLAIM_QNA.result.jobs[0].key='questions';assert.equal(collectionEvent(st,now),'');
+});
 const classify=(overrides={})=>review({scope:[row],orders:[],links:[row],recoveries:[],collections:status(),names:{[row.mall]:'옥션'},now,...overrides}).rows[0].kind;
 test('주문일 경계, 샵플링 코드 재배정, 취소 접수, 계정 격리',()=>{
   assert.equal(classify(),'ready');

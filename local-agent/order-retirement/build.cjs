@@ -20,4 +20,4 @@ function compile(relative) {
   fs.mkdirSync(path.dirname(out),{recursive:true});fs.writeFileSync(out,js);
 }
 for(const name of ['shopling/shoplingReadClient','receiptUniverseMarkets','receiptUniverseMallCatalog'])compile(name);
-for(const name of ['review.cjs','executor.cjs','sources.cjs','server.cjs'])fs.copyFileSync(path.join(__dirname,name),path.join(dest,name));
+for(const name of ['review.cjs','collection-event.cjs','executor.cjs','sources.cjs','server.cjs'])fs.copyFileSync(path.join(__dirname,name),path.join(dest,name));

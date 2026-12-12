@@ -1,7 +1,8 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http');
 const {randomBytes}=require('node:crypto');
-const {scopeRows,identity,digest}=require('./review.cjs');
+const {scopeRows,identity,digest,period}=require('./review.cjs');
+const {collectionEvent}=require('./collection-event.cjs');
 const {runBatch}=require('./executor.cjs');
 const {readReport,makeDriver}=require('./sources.cjs');
 const base='http://127.0.0.1:18653',ops='https://commerce-os-ops-center.vercel.app';
@@ -19,7 +20,7 @@ function page() {
   const counts=Object.fromEntries(Object.keys(labels).map(k=>[k,rows.filter(r=>r.kind===k).length]));
   const left=entry?.version && Date.now()-Date.parse(report?.asOf)<=3600000 ? rows.filter(r=>r.kind==='ready'&&!state.journal[identity(r)]?.result) : [];
   const job=state.job, done=job?.rows.filter(r=>state.journal[identity(r)]?.result).length||0;
-  return '<!doctype html><html lang=ko><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">'+(busy?'<meta http-equiv=refresh content="10">':'')+'<title>30일 무주문 판매글 정리</title><style>body{font:16px/1.55 system-ui;color:#132d36;max-width:940px;margin:3rem auto;padding:0 1rem}button{padding:.55rem .9rem;margin:.3rem 0;cursor:pointer}table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:.4rem;border-bottom:1px solid #d5dcde}small{color:#475963}form{display:inline-block;margin-right:1rem}</style><h1>30일 무주문 판매글 정리</h1>'+
+  return '<!doctype html><html lang=ko><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">'+(busy?'<meta http-equiv=refresh content="10">':'<meta http-equiv=refresh content="60">')+'<title>30일 무주문 판매글 정리</title><style>body{font:16px/1.55 system-ui;color:#132d36;max-width:940px;margin:3rem auto;padding:0 1rem}button{padding:.55rem .9rem;margin:.3rem 0;cursor:pointer}table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:.4rem;border-bottom:1px solid #d5dcde}small{color:#475963}form{display:inline-block;margin-right:1rem}</style><h1>30일 무주문 판매글 정리</h1>'+
   (entry?'<p>'+esc(entry.month)+' 입고 · 판매글 '+entry.rows.length+'건</p>':'<p>OPS 발주차시 6단계에서 주문 대조 결과를 여세요.</p>')+
   (entry?command('refresh','최근 30일 주문 다시 대조 (송신 없음)',hidden('scope',state.selected),busy):'')+
   '<p role=status>'+esc(note||job?.note||'')+'</p>'+
@@ -93,4 +94,23 @@ const server=http.createServer(async(req,res)=>{
     res.writeHead(303,{Location:'/'});res.end();
   }catch(e){send(409,'<meta charset=utf-8><p>'+esc(e.message)+'</p><a href="/">작업표 열기</a>');}
 });
-server.listen(18653,'127.0.0.1');
+let lastFailureAt=0;
+function checkOrderCollection() {
+  const entry=current();
+  if(!entry || busy || state.job?.status==='running' || Date.now()-lastFailureAt<300000)return;
+  const setting=path.join(__dirname,'collection-dir.txt');
+  if(!fs.existsSync(setting))return;
+  try {
+    const date=period(Date.now()).end.replaceAll('-','');
+    const source=path.join(fs.readFileSync(setting,'utf8').trim(),'shopling-daily-fulfillment-'+date+'.json');
+    if(!fs.existsSync(source))return;
+    const stamp=collectionEvent(JSON.parse(fs.readFileSync(source,'utf8').replace(/^\uFEFF/,'')));
+    if(!stamp || stamp===entry.collectionStamp)return;
+    startWork(async()=>{
+      try {await update(entry);entry.collectionStamp=stamp;save();}
+      catch(e){lastFailureAt=Date.now();throw e;}
+    });
+  } catch {lastFailureAt=Date.now();}
+}
+setInterval(checkOrderCollection,60000).unref();
+server.listen(18653,'127.0.0.1',checkOrderCollection);
