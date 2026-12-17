@@ -118,7 +118,7 @@ export async function POST(request: Request) {
     }> = [];
     for (const step of itemPlan.steps) {
       const {goodsKey} = step;
-      const inspection = await inspectShoplingBcodeOnGoodsKey({barcode: normalizedBarcode, goodsKey});
+      const inspection = await inspectShoplingBcodeOnGoodsKey({barcode: normalizedBarcode, goodsKey, activeOptionId: step.activeOptionId});
       validateStockProductStep(step, inspection.siblings, "BEFORE");
       if (shoplingProductStatusDisposition(inspection.productSaleStatus) === "SKIP_ENDED") {
         skippedEndedGoodsKeys.push({
@@ -136,6 +136,7 @@ export async function POST(request: Request) {
       const productReceipt = step.parentDesiredStatus
         ? await applyShoplingProductStatus({
           barcode: normalizedBarcode, desiredStatus: step.parentDesiredStatus, goodsKey,
+          activeOptionId: step.activeOptionId,
           validateBeforeWrite: (rows) => validateStockProductStep(step, rows, "OPTIONS_APPLIED"),
         }) : null;
       const primaryReceipt = productReceipt || optionReceipt;

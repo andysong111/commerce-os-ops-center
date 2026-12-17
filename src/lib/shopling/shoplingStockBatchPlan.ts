@@ -12,6 +12,8 @@ export type StockBatchItem = {
 export type StockProductStep = {
   goodsKey: string;
   optionCount: number;
+  /** Only set for a verified logical single with a retired sibling. */
+  activeOptionId?: string;
   initialParent: string;
   beforeHash: string;
   afterHash: string;
@@ -38,6 +40,50 @@ export type StockProductSummary = {
   finalizeBarcode: string | null;
   parentDesiredStatus: ShoplingOptionDesiredStatus | null;
 };
+
+// AAA193 shares a warehouse code across pack sizes. Keep the option IDs pinned
+// to the retirement receipt. Never infer a pack from row order or price.
+const packs: Record<string, {four?: string; one?: string}> = {
+  "118348": {four:"27080356", one:"27080357"},
+  "118349": {four:"26349750", one:"26349751"},
+  "118350": {four:"26349752", one:"26349753"},
+  "118387": {four:"26349885", one:"26349886"},
+  "118413": {four:"26349919", one:"26349920"},
+  "118426": {four:"26349936", one:"26349937"},
+  "118438": {four:"27080341", one:"27080340"},
+  "118439": {four:"26383133", one:"26383132"},
+  "118440": {four:"26383135", one:"26383134"},
+  "118354": {four:"27080354"}, "118355": {four:"26349758"}, "118356": {four:"26349759"},
+  "118389": {four:"26349888"}, "118415": {four:"26349922"}, "118428": {four:"26349939"},
+  "118351": {one:"27080355"}, "118352": {one:"26349755"}, "118353": {one:"26349756"},
+  "118388": {one:"26349887"}, "118414": {one:"26349921"}, "118427": {one:"26349938"},
+};
+
+export const packBarcode = "BAE3-3";
+export const packGoodsKeys = Object.keys(packs);
+
+export function stockTargetRows(
+  item: Pick<StockBatchItem, "barcode" | "productKind">,
+  siblings: ShoplingOptionVariant[],
+) {
+  if (item.barcode !== packBarcode) return siblings;
+  const first = siblings[0];
+  const pack = packs[first?.goodsKey];
+  const mixed = pack?.one && pack.four;
+  const matches = (r: ShoplingOptionVariant, id: string | undefined, value: string) =>
+    r.optionId === id && r.selection.length === 1 && r.selection[0].title === (mixed ? "옵션" : "단품")
+      && r.selection[0].value === (mixed ? value : "단품");
+  const four = siblings.find(r => matches(r, pack?.four, "4P 세트"));
+  const one = siblings.find(r => matches(r, pack?.one, "1P"));
+  if (!pack || item.productKind !== "SINGLE" || siblings.length !== (mixed ? 2 : 1)
+      || siblings.some(r => r.partnerOptionCode !== packBarcode || r.goodsKey !== first.goodsKey
+        || r.productSaleStatus !== first.productSaleStatus || r.partnerGoodsCode !== first.partnerGoodsCode)
+      || (pack.four && (!four || !["B", "C"].includes(four.optionStatus)))
+      || (pack.one && (!one || (mixed ? one.optionStatus !== "X" : one.productSaleStatus !== "E")))) {
+    throw new Error(`SHOPLING_STOCK_BATCH_PRODUCT_KIND_MISMATCH:${first?.goodsKey}`);
+  }
+  return mixed && four ? [four] : siblings;
+}
 
 function target(desired: ShoplingOptionDesiredStatus) {
   return desired === "ON_SALE" ? "B" : "C";
@@ -85,8 +131,12 @@ export function buildStockBatchPlan(items: StockBatchItem[], candidates: Map<str
   }
   const keys = [...new Set(plans.flatMap((plan) => plan.candidateKeys))].sort();
   for (const key of keys) {
-    const variants = productRows.get(key);
-    if (!variants?.length) throw new Error(`SHOPLING_STOCK_BATCH_PRODUCT_MISSING:${key}`);
+    const siblings = productRows.get(key);
+    if (!siblings?.length) throw new Error(`SHOPLING_STOCK_BATCH_PRODUCT_MISSING:${key}`);
+    const packPlan = plans.find(p => p.barcode === packBarcode && p.candidateKeys.includes(key));
+    const variants = packPlan ? stockTargetRows(packPlan, siblings) : siblings;
+    // Dormant rows are never written. They remain part of every signed check.
+    const dormant = siblings.filter(r => !variants.includes(r));
     const matched = plans.filter((p) => variants.some((r) => r.partnerOptionCode === p.barcode));
     if (!matched.length) continue; // An old index entry points to a listing that no longer contains this option.
     if (matched.some((p) => !p.candidateKeys.includes(key))) throw new Error(`SHOPLING_STOCK_BATCH_INDEX_CHANGED:${key}`);
@@ -113,7 +163,7 @@ export function buildStockBatchPlan(items: StockBatchItem[], candidates: Map<str
     for (const [index, plan] of matched.entries()) {
       const exact = projected.filter((r) => r.partnerOptionCode === plan.barcode);
       if (exact.length !== 1) throw new Error(`SHOPLING_OPTION_EXACT_MATCH_REQUIRED:${plan.barcode}:${exact.length}`);
-      const beforeHash = fingerprint(projected);
+      const beforeHash = fingerprint([...projected, ...dormant]);
       const applyOption = !ended && !logicalSingle;
       if (applyOption) exact[0].optionStatus = target(plan.desiredStatus);
       if (!ended && index === matched.length - 1) {
@@ -128,7 +178,8 @@ export function buildStockBatchPlan(items: StockBatchItem[], candidates: Map<str
       }
       plan.steps.push({
         goodsKey: key, optionCount: variants.length, initialParent: parent, beforeHash,
-        afterHash: fingerprint(projected), applyOption, parentDesiredStatus,
+        ...(dormant.length ? {activeOptionId: exact[0].optionId} : {}),
+        afterHash: fingerprint([...projected, ...dormant]), applyOption, parentDesiredStatus,
       });
     }
     products.push({

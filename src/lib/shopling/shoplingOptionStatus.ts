@@ -425,6 +425,7 @@ function exactVariant(variants: ShoplingOptionVariant[], barcode: string) {
 export async function inspectShoplingBcodeOnGoodsKey(input: {
   barcode: string;
   goodsKey: string;
+  activeOptionId?: string;
   env?: Record<string, string | undefined>;
 }) {
   const barcode = normalizeBarcode(input.barcode);
@@ -436,11 +437,19 @@ export async function inspectShoplingBcodeOnGoodsKey(input: {
     throw new Error("SHOPLING_OPTION_GOODS_KEY_REQUIRED");
   const config = shoplingReadConfigFromEnv(input.env ?? process.env);
   const variants = await readVariants(config, goodsKeys);
-  const exact = exactVariant(variants, barcode);
+  // The signed stock plan can select one live pack. Keep every raw row
+  // for validation. Option writes still require an unambiguous raw match.
+  const active = input.activeOptionId
+    ? variants.filter(r => r.optionId === input.activeOptionId || r.optionStatus !== "X")
+    : variants;
+  const exact = exactVariant(active, barcode);
+  if (input.activeOptionId && (active.length !== 1 || exact.optionId !== input.activeOptionId || exact.optionStatus === "X")) {
+    throw new Error(`SHOPLING_STOCK_BATCH_PLAN_STALE:${input.goodsKey}`);
+  }
   const siblings = variants.filter(
     (variant) => variant.goodsKey === exact.goodsKey,
   );
-  const goodsOptionCount = siblings.length;
+  const goodsOptionCount = input.activeOptionId ? active.length : siblings.length;
   if (goodsOptionCount < 1) {
     throw new Error(
       `SHOPLING_GOODS_KEY_OPTION_COUNT_INVALID:${exact.goodsKey}:0`,
