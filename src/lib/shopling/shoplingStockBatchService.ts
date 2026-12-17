@@ -1,7 +1,8 @@
 import { loadIndexedShoplingGoodsKeys } from "./shoplingBcodeIndex";
 import { readShoplingStockVariants } from "./shoplingOptionStatus";
-import { shoplingReadConfigFromEnv } from "./shoplingReadClient";
-import { buildStockBatchPlan, signStockItemPlan, validateStockProductStep, verifyStockItemPlan, type StockBatchItem, type StockItemPlan } from "./shoplingStockBatchPlan";
+import { ShoplingReadClient, shoplingReadConfigFromEnv } from "./shoplingReadClient";
+import { readReceiptMarkets } from "../receiptUniverseMarkets";
+import { buildStockBatchPlan, packBarcode, packGoodsKeys, signStockItemPlan, stockTargetRows, validateStockProductStep, verifyStockItemPlan, type StockBatchItem, type StockItemPlan } from "./shoplingStockBatchPlan";
 
 function normalizedItem(value: unknown): StockBatchItem {
   if (!value || typeof value !== "object") throw new Error("SHOPLING_STOCK_BATCH_ITEM_INVALID");
@@ -26,6 +27,22 @@ function planSecret() {
 async function indexedKeysFor(item: StockBatchItem) {
   const indexed = await loadIndexedShoplingGoodsKeys(item.barcode);
   if (!indexed.length) throw new Error(`SHOPLING_BCODE_INDEX_MISSING:${item.barcode}`);
+  if (item.barcode === packBarcode) {
+    // Three historical index entries had no gather result. Check both sources
+    // again at preflight and at execution. Never discard an explicit target.
+    const historical = ["118400", "118401", "118402"];
+    if (item.productKind !== "SINGLE" || packGoodsKeys.some(key => !indexed.includes(key))
+      || indexed.some(key => !packGoodsKeys.includes(key) && !historical.includes(key))
+      || item.goodsKeys.some(key => !packGoodsKeys.includes(key))) {
+      throw new Error(`SHOPLING_STOCK_BATCH_INDEX_CHANGED:${item.barcode}`);
+    }
+    const config = shoplingReadConfigFromEnv(process.env);
+    const found = await new ShoplingReadClient(config).readProductsByIds(historical, {verifyProductList:true});
+    if (found.length || (await readReceiptMarkets(config, historical)).length) {
+      throw new Error(`SHOPLING_STOCK_BATCH_INDEX_CHANGED:${item.barcode}`);
+    }
+    return indexed.filter(key => packGoodsKeys.includes(key));
+  }
   return indexed;
 }
 
@@ -71,7 +88,7 @@ export async function resolveShoplingStockItem(input: unknown, token: unknown, u
   for (const key of candidateKeys) {
     const siblings = rows.filter((r) => r.goodsKey === key);
     if (!siblings.length) throw new Error(`SHOPLING_STOCK_BATCH_PRODUCT_MISSING:${key}`);
-    const matches = siblings.filter((r) => r.partnerOptionCode === item.barcode);
+    const matches = stockTargetRows(item, siblings).filter((r) => r.partnerOptionCode === item.barcode);
     const step = plan.steps.find((s) => s.goodsKey === key);
     if (step ? matches.length !== 1 : matches.length > 0) throw new Error(`SHOPLING_STOCK_BATCH_PLAN_STALE:${key}`);
     if (step) {

@@ -38,6 +38,7 @@ export async function applyShoplingProductStatus(input: {
   barcode: string;
   desiredStatus: ShoplingOptionDesiredStatus;
   goodsKey: string;
+  activeOptionId?: string;
   validateBeforeWrite?: (rows: ShoplingOptionVariant[]) => void;
   env?: Record<string, string | undefined>;
 }): Promise<ShoplingProductStatusApplyResult> {
@@ -46,6 +47,7 @@ export async function applyShoplingProductStatus(input: {
   const before = await inspectShoplingBcodeOnGoodsKey({
     barcode: input.barcode,
     goodsKey: input.goodsKey,
+    activeOptionId: input.activeOptionId,
     env,
   });
   if (before.productSaleStatus !== "B" && before.productSaleStatus !== "C") {
@@ -97,6 +99,7 @@ export async function applyShoplingProductStatus(input: {
     after = await inspectShoplingBcodeOnGoodsKey({
       barcode: input.barcode,
       goodsKey: before.goodsKey,
+      activeOptionId: input.activeOptionId,
       env,
     });
     if (

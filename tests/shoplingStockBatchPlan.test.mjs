@@ -133,11 +133,17 @@ test("unknown state, ambiguous selection, kind mismatch and stale projections st
   assert.throws(() => verifyStockItemPlan(token,"test-secret",100 + 8*3600_000), /PLAN_EXPIRED/);
 });
 
-function server(rows) {
+function server(rows, history = {}) {
   const writes = [];
-  const keys = [...new Set(rows.map((r) => r.goodsKey))];
+  const keys = [...new Set(rows.map((r) => r.goodsKey)), ...(history.keys ?? [])];
   const config = {loginId:"test",companyId:"test",authKey:"fixture",productsUrl:"fixture:read"};
-  const readConfig = {shoplingReadConfigFromEnv:()=>config};
+  const readConfig = {shoplingReadConfigFromEnv:()=>config, ShoplingReadClient:class {
+    async readProductsByIds(ids, options) {
+      assert.equal(options.verifyProductList,true);
+      assert.deepEqual([...ids], history.keys);
+      return history.products ?? [];
+    }
+  }};
   const xml = (value) => ({ok:true,status:200,text:async()=>value});
   const api = {postShoplingXml: async (url, body) => {
     if (url === config.productsUrl) {
@@ -146,7 +152,7 @@ function server(rows) {
         const group = rows.filter((r) => r.goodsKey === key);
         if (!group.length) return "";
         return `<goodsInfo><goods_key>${key}</goods_key><ptn_goods_cd>AAA365</ptn_goods_cd><prod_nm>컨트롤러</prod_nm><sale_status>${group[0].productSaleStatus}</sale_status><options>
-          <optList><title>기종</title><value>${group.map(r=>r.selection[0].value)}</value></optList><optId>${group.map(r=>r.optionId)}</optId><optStatus>${group.map(r=>r.optionStatus)}</optStatus><optQty>${group.map(r=>r.optionQuantity)}</optQty><optPtnOptCd>${group.map(r=>r.partnerOptionCode)}</optPtnOptCd></options></goodsInfo>`;
+          <optList><title>${group[0].selection[0].title}</title><value>${group.map(r=>r.selection[0].value)}</value></optList><optId>${group.map(r=>r.optionId)}</optId><optStatus>${group.map(r=>r.optionStatus)}</optStatus><optQty>${group.map(r=>r.optionQuantity)}</optQty><optPtnOptCd>${group.map(r=>r.partnerOptionCode)}</optPtnOptCd></options></goodsInfo>`;
       }).join("");
       return xml("<rspns><apiProdGather>"+goods+"</apiProdGather></rspns>");
     }
@@ -174,6 +180,10 @@ function server(rows) {
     "@/lib/monthlyPriceShopling":{buildMonthlySaleStatusWriteXml:(key, state)=>`<goods_key>${key}</goods_key><sale_status>${state}</sale_status>`,assertMonthlyWriteAcknowledgement:()=>{}},
   });
   const batch = loadModule("../src/lib/shopling/shoplingStockBatchService.ts",{
+    "../receiptUniverseMarkets":{readReceiptMarkets:async(_config, ids)=>{
+      assert.deepEqual([...ids],history.keys);
+      return history.links ?? [];
+    }},
     "./shoplingOptionStatus":option,"./shoplingReadClient":readConfig,"./shoplingStockBatchPlan":planner,
     "./shoplingBcodeIndex":{loadIndexedShoplingGoodsKeys: async()=>keys},
   });
@@ -184,6 +194,70 @@ function server(rows) {
   });
   return {writes, post: async(body)=>(await route.POST(new Request("https://example.invalid/api",{method:"POST",body:JSON.stringify(body)}))).json()};
 }
+
+const packItem = {barcode:"BAE3-3",productKind:"SINGLE",desiredStatus:"SOLD_OUT",goodsKeys:[]};
+const oldKeys = ["118400","118401","118402"];
+function packRows() {
+  const mixed = [
+    [118348,27080356,27080357],[118349,26349750,26349751],[118350,26349752,26349753],
+    [118387,26349885,26349886],[118413,26349919,26349920],[118426,26349936,26349937],
+    [118438,27080341,27080340],[118439,26383133,26383132],[118440,26383135,26383134],
+  ];
+  const four = [[118354,27080354],[118355,26349758],[118356,26349759],[118389,26349888],[118415,26349922],[118428,26349939]];
+  const one = [[118351,27080355],[118352,26349755],[118353,26349756],[118388,26349887],[118414,26349921],[118427,26349938]];
+  const row = (key,id,value="단품",parent="B")=>({
+    goodsKey:String(key),optionId:String(id),productSaleStatus:parent,partnerOptionCode:"BAE3-3",
+    selection:[{title:value==="단품"?"단품":"옵션",value}],optionStatus:value==="1P"?"X":"B",optionQuantity:"17",
+  });
+  return [
+    ...mixed.flatMap(([k,f,o])=>[row(k,f,"4P 세트"),row(k,o,"1P")].sort((a,b)=>a.optionId.localeCompare(b.optionId))),
+    ...four.map(([k,id])=>row(k,id)),...one.map(([k,id])=>row(k,id,"단품","E")),
+  ];
+}
+
+test("BAE3-3 signs every sibling but sends only the 15 remaining 4P parents in either direction",async()=>{
+  const rows=packRows(),{post,writes}=server(rows,{keys:oldKeys});
+  const before=rows.map(r=>[r.optionId,r.optionStatus,r.optionQuantity]);
+  const active=[...new Set(rows.filter(r=>r.productSaleStatus==="B").map(r=>r.goodsKey))].sort();
+  for(const desiredStatus of ["SOLD_OUT","ON_SALE"]){
+    const job={...packItem,desiredStatus};
+    const count=writes.length;
+    const prep=await post({mode:"PREFLIGHT_BATCH",items:[job]});
+    assert.equal(prep.ok,true,prep.message);
+    assert.equal(writes.length,count);
+    assert.equal(prep.result.products.length,21);
+    assert.equal(prep.result.products.find(p=>p.goodsKey==="118438").options[0].optionId,"27080341");
+    const result=await post({...job,planVersion:2,stockBatchPlan:prep.result.items[0].stockBatchPlan});
+    assert.equal(result.ok,true,result.message);
+    assert.equal(result.result.skippedEndedCount,6);
+    assert.deepEqual(result.result.productStatusGoodsKeys,active);
+    assert.deepEqual(result.result.optionGoodsKeys,[]);
+    assert.deepEqual(writes.slice(count),active.map(k=>["product",k,desiredStatus==="SOLD_OUT"?"C":"B"]));
+    assert.deepEqual(rows.map(r=>[r.optionId,r.optionStatus,r.optionQuantity]),before);
+  }
+});
+
+test("BAE3-3 blocks stale or ambiguous retirement and reappearing links before any write",async()=>{
+  for(const change of [
+    rows=>rows[1].optionStatus="B",rows=>rows[1].optionQuantity="18",
+    rows=>rows[0].selection[0].value="1P",rows=>rows[0].optionId="123456",
+    rows=>rows.at(-1).productSaleStatus="B",rows=>rows.splice(0,2),
+    (_,h)=>h.products=[{goods_key:"118400"}],(_,h)=>h.links=[{key:"118402"}],
+  ]){
+    const rows=packRows(),history={keys:oldKeys}, {post,writes}=server(rows,history);
+    const prep=await post({mode:"PREFLIGHT_BATCH",items:[packItem]});
+    assert.equal(prep.ok,true,prep.message);
+    change(rows,history);
+    const result=await post({...packItem,planVersion:2,stockBatchPlan:prep.result.items[0].stockBatchPlan});
+    assert.equal(result.ok,false);
+    assert.deepEqual(writes,[]);
+  }
+  const {post,writes}=server(packRows(),{keys:oldKeys});
+  for (const override of [{goodsKeys:["118401"]},{productKind:"OPTION"}]) {
+    assert.equal((await post({mode:"PREFLIGHT_BATCH",items:[{...packItem,...override}]})).ok,false);
+  }
+  assert.deepEqual(writes,[]);
+});
 
 test("batch HTTP preflight makes zero writes and the actual apply route orders options then parent across listings with final readback", async () => {
   const rows = [...options(), ...options("CC","B","123456"), ...options("CC","E","654321")];
