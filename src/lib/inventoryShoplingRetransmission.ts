@@ -7,6 +7,7 @@ import {
   type ShoplingStockSyncOutcome,
 } from "@/lib/inventoryStockControl";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import { a21RecoveryFor } from "./shoplingStockA21Recovery";
 import {
   isCurrentShoplingRetransmissionIdentity,
   type RetransmissionItemMode,
@@ -139,8 +140,8 @@ export async function loadShoplingStockRetransmissionState(
     .filter((value): value is ShoplingStockRetransmissionRequest => Boolean(value));
   const latestOutcomeByJobId = new Map<string, ShoplingStockSyncOutcome>();
   const planCompleteByJobId = new Set<string>();
-  for (const row of syncRows) {
-    const source = snapshot(row);
+  const events = syncRows.map(snapshot);
+  for (const source of events) {
     const jobId = text(source.jobId);
     const outcome = text(source.outcome) as ShoplingStockSyncOutcome;
     if (jobId && ["STARTED", "SUCCEEDED", "FAILED", "UNCERTAIN"].includes(outcome)) {
@@ -182,5 +183,10 @@ export async function loadShoplingStockRetransmissionState(
           batch.items.some((prior) => prior.barcode === barcode && prior.state === "SUCCEEDED" && prior.stockPlanComplete)),
       })),
   );
-  return { batches, replayItems, latest: batches[batches.length - 1] ?? null };
+  const latest = batches[batches.length - 1] ?? null;
+  const original = snapshot(requestRows.at(-1) ?? {});
+  const a21Recovery = report.state === "READY" && latest && latest.requestId === original.requestId
+    && Array.isArray(original.items) && latest.items.length === original.items.length
+    ? a21RecoveryFor(latest, currentByBarcode, events) : null;
+  return { batches, replayItems, latest, a21Recovery };
 }

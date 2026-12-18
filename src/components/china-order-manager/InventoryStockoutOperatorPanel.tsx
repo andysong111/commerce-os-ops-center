@@ -9,7 +9,7 @@ import {
 } from "@/lib/inventoryStockBulkInput";
 import {
   planShoplingStockLaunch,
-  supportsAllDateStockSync, supportsMallPriceDropdown,
+  supportsAllDateStockSync, supportsStockMultiSearch, supportsMallPriceDropdown,
 } from "@/lib/shoplingStockLaunchPlan";
 import { requireShoplingAuthenticatedSession } from "@/lib/shoplingStockSessionPreflight";
 import { acquireShoplingTurn, type ShoplingTurn } from "@/lib/shoplingCardTurn";
@@ -112,7 +112,9 @@ const SINGLE_START = "COMMERCE_OS_SHOPLING_STOCK_SYNC_START";
 const RECEIPT_MARK = "__commerceOsStockSyncBridgeHF27";
 const REFRESH_EVENT = "commerce-os:inventory-refresh";
 
-async function loadLatestPendingDirectJobs() {
+type A21Recovery = { sourceRequestId: string; batchId: string; barcodes: string[] };
+
+async function loadLatestPendingDirectJobs(onRecovery: (source: A21Recovery) => void) {
   const response = await fetch("/api/inventory-stock-control/sync?mode=execute", {
     method: "GET",
     headers: { accept: "application/json" },
@@ -127,6 +129,7 @@ async function loadLatestPendingDirectJobs() {
         : "저장된 Shopling 미전송 작업을 불러오지 못했습니다.",
     );
   }
+  if (payload.ok && payload.a21Recovery?.barcodes?.length) onRecovery(payload.a21Recovery);
   const recovered = recoverLatestPendingDirectJobs(payload);
   if (!recovered) return null;
   return {
@@ -194,7 +197,7 @@ export function friendlyShoplingStockSyncFailure(
     raw.includes("enableAllDateSearch is not defined") ||
     raw.includes("A21_CONTENT_EXCEPTION")
   ) {
-    return "Shopling A21 작업 프레임·성공표 영수증을 확인하지 못했습니다. Shopling에는 이미 접수됐을 수 있으므로 같은 B코드를 다시 실행하지 말고 A21 결과를 먼저 확인해 주세요. 이후 재고상태 자동화 확장을 v0.6.64로 업데이트해 주세요.";
+    return "Shopling A21 작업 프레임·성공표 영수증을 확인하지 못했습니다. Shopling에는 이미 접수됐을 수 있으므로 같은 B코드를 다시 실행하지 말고 A21 결과를 먼저 확인해 주세요. 이후 재고상태 자동화 확장을 v0.6.68로 업데이트해 주세요.";
   }
   if (
     raw.includes("A21_ALL_DATE_FILTER_NOT_FOUND") ||
@@ -398,6 +401,7 @@ function InventoryStockoutGenericPanel() {
   const [notice, setNotice] = useState("");
   const [syncNotice, setSyncNotice] = useState("");
   const [extensionReady, setExtensionReady] = useState(false);
+  const [a21Recovery, setA21Recovery] = useState<A21Recovery | null>(null);
   const [extensionVersion, setExtensionVersion] = useState("");
   const [manualCopyNotice, setManualCopyNotice] = useState("");
   const [directRunProgress, setDirectRunProgress] =
@@ -812,7 +816,9 @@ function InventoryStockoutGenericPanel() {
   useEffect(() => {
     let cancelled = false;
     if (new URLSearchParams(window.location.search).get("pickingDispatch") === "1") return;
-    void loadLatestPendingDirectJobs()
+    void loadLatestPendingDirectJobs(source => {
+      if (!cancelled && !submittedOnThisPage.current && !directRunProgressRef.current) setA21Recovery(source);
+    })
       .then((recovered) => {
         if (cancelled || !recovered || submittedOnThisPage.current || directRunProgressRef.current) return;
         directQueue.current = recovered.jobs;
@@ -884,14 +890,14 @@ function InventoryStockoutGenericPanel() {
 
       if (type === "COMMERCE_OS_SHOPLING_STOCK_SYNC_EXTENSION_READY") {
         const version = String(data.extensionVersion || "");
-        const supported = supportsAllDateStockSync(version) && supportsMallPriceDropdown(version);
+        const supported = supportsAllDateStockSync(version) && supportsMallPriceDropdown(version) && supportsStockMultiSearch(version);
         extensionReadyRef.current = supported;
         extensionVersionRef.current = version;
         setExtensionReady(supported);
         setExtensionVersion(version);
         if (!supported) {
           setSyncNotice(
-            `Shopling 자동화 v${version || "확인 불가"}에서 쇼핑몰별 판매가를 정확히 선택하려면 v0.6.64 이상으로 업데이트해 주세요.`,
+            `Shopling 자동화 v${version || "확인 불가"}에서 여러 상품번호를 빠짐없이 검색하려면 v0.6.68 이상으로 업데이트해 주세요.`,
           );
         } else {
           setSyncNotice((current) =>
@@ -1158,10 +1164,11 @@ function InventoryStockoutGenericPanel() {
     return () => { disposed=true; window.clearTimeout(timer); };
   }, [extensionReady, publishDirectRunProgress, rememberDirectJobs]);
 
-  const save = async () => {
+  const save = async (recovery?: A21Recovery) => {
     if (submittingInput.current || activeBatch.current || launchingNext.current || syncing) return;
     setNotice("");
-    if (!totalCount) {
+    if (recovery && (totalCount || !extensionReadyRef.current || directRunProgressRef.current)) return;
+    if (!totalCount && !recovery) {
       setNotice("품절·판매중·재고수량 중 한 곳에 1건 이상 입력해 주세요.");
       return;
     }
@@ -1184,7 +1191,7 @@ function InventoryStockoutGenericPanel() {
       !extensionReadyRef.current
     ) {
       setNotice(
-        "품절·판매중 전송 전에 Shopling 자동화 확장 v0.6.64를 연결해 주세요.",
+        "품절·판매중 전송 전에 Shopling 자동화 확장 v0.6.68를 연결해 주세요.",
       );
       return;
     }
@@ -1196,15 +1203,17 @@ function InventoryStockoutGenericPanel() {
     setSyncNotice("");
     setStockPlanProducts([]);
     setLoading(true);
-    const batchId = randomId("inventory-unified-batch");
+    const batchId = recovery?.batchId ?? randomId("inventory-unified-batch");
     try {
-      const response = await fetch("/api/inventory-stock-control/unified-batch", {
+      const response = await fetch(recovery ? "/api/inventory-stock-control/retransmission/a21" : "/api/inventory-stock-control/unified-batch", {
         method: "POST",
         headers: {
           "content-type": "application/json",
           accept: "application/json",
         },
-        body: JSON.stringify({
+        body: JSON.stringify(recovery ? {
+          batchId, sourceRequestId: recovery.sourceRequestId, barcodes: recovery.barcodes, extensionVersion: extensionVersionRef.current,
+        } : {
           batchId,
           stockPlanVersion: 1,
           stockoutBarcodes: stockoutParsed.barcodes,
@@ -1227,7 +1236,8 @@ function InventoryStockoutGenericPanel() {
         throw new Error(payload.message || "통합 재고 작업을 저장하지 못했습니다.");
       }
 
-      const jobs = verifyDirectStockCommand(batchId, stockoutParsed.barcodes, onSaleParsed.barcodes, payload);
+      const jobs = verifyDirectStockCommand(batchId, recovery?.barcodes ?? stockoutParsed.barcodes, recovery ? [] : onSaleParsed.barcodes, payload);
+      setA21Recovery(null);
       directQueue.current = jobs;
       acceptedPlanBarcodes.current.clear();
       setStockPlanProducts(payload.stockPlanProducts ?? []);
@@ -1259,7 +1269,7 @@ function InventoryStockoutGenericPanel() {
       } else if (extensionReadyRef.current) {
         setSyncing(true);
         setSyncNotice(
-          `입력 저장 완료 · Shopling 품절·판매중 ${jobs.length}건을 확장 호출 1회당 B코드 1건씩 순차 전송합니다. 한 건의 접수와 작업 잠금 해제를 확인한 뒤 다음 건을 시작합니다.`,
+          `${recovery ? "기존 품절 확인 완료" : "입력 저장 완료"} · Shopling 품절·판매중 ${jobs.length}건을 확장 호출 1회당 B코드 1건씩 순차 전송합니다. 한 건의 접수와 작업 잠금 해제를 확인한 뒤 다음 건을 시작합니다.`,
         );
         void launchNextRef.current();
       } else {
@@ -1282,7 +1292,7 @@ function InventoryStockoutGenericPanel() {
     if (current?.status !== "STOPPED" || activeBatch.current || launchingNext.current) return;
     if (!extensionReadyRef.current) {
       setSyncNotice(
-        "Shopling 자동화 확장 v0.6.64 연결을 확인한 뒤 다시 시도해 주세요.",
+        "Shopling 자동화 확장 v0.6.68 연결을 확인한 뒤 다시 시도해 주세요.",
       );
       return;
     }
@@ -1417,7 +1427,7 @@ function InventoryStockoutGenericPanel() {
           {extensionReady
             ? `Shopling 자동화 연결됨${extensionVersion ? ` · v${extensionVersion}` : ""}`
             : extensionVersion
-              ? `Shopling 자동화 업데이트 필요 · v${extensionVersion} → v0.6.64`
+              ? `Shopling 자동화 업데이트 필요 · v${extensionVersion} → v0.6.68`
             : "Shopling 자동화 연결 대기"}
         </span>
         {inputErrors.length ? (
@@ -1432,6 +1442,16 @@ function InventoryStockoutGenericPanel() {
         ) : null}
       </div>
 
+      {a21Recovery && !directRunProgress && !totalCount ? (
+        <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+          <p>샵플링 품절 확인 후 마켓 검색에서 중단된 상품 · {a21Recovery.barcodes.join(", ")}</p>
+          <button type="button" disabled={!extensionReady || loading || syncing}
+            className="mt-2 rounded-lg bg-indigo-700 px-4 py-2 font-bold text-white disabled:bg-slate-400"
+            onClick={() => void save(a21Recovery)}>
+            재고 저장 없이 품절 {a21Recovery.barcodes.length}건 전송
+          </button>
+        </div>
+      ) : null}
       <button
         type="button"
         onClick={() => void save()}

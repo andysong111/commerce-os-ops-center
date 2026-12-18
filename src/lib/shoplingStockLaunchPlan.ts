@@ -28,6 +28,11 @@ export function supportsMallPriceDropdown(extensionVersion: string | null | unde
   return major > 0 || minor > 6 || (minor === 6 && patch >= 64);
 }
 
+export function supportsStockMultiSearch(extensionVersion: string | null | undefined) {
+  const [major, minor, patch] = versionParts(extensionVersion);
+  return major > 0 || minor > 6 || (minor === 6 && patch >= 68);
+}
+
 export function supportsOptionFirstParallel(
   extensionVersion: string | null | undefined,
 ) {
