@@ -23,6 +23,8 @@ export type StockProductStep = {
 
 export type StockItemPlan = Omit<StockBatchItem, "goodsKeys"> & {
   candidateKeys: string[];
+  /** Index-only listings verified absent from both the catalog and market links. */
+  absentIndexKeys?: string[];
   steps: StockProductStep[];
   dependencies: string[];
 };
