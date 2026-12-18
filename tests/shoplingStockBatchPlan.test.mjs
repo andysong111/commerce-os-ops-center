@@ -140,7 +140,8 @@ function server(rows, history = {}) {
   const readConfig = {shoplingReadConfigFromEnv:()=>config, ShoplingReadClient:class {
     async readProductsByIds(ids, options) {
       assert.equal(options.verifyProductList,true);
-      assert.deepEqual([...ids], history.keys);
+      assert.deepEqual([...ids], history.expected ?? history.keys);
+      history.checks?.push(["products",...ids]);
       return history.products ?? [];
     }
   }};
@@ -181,11 +182,13 @@ function server(rows, history = {}) {
   });
   const batch = loadModule("../src/lib/shopling/shoplingStockBatchService.ts",{
     "../receiptUniverseMarkets":{readReceiptMarkets:async(_config, ids)=>{
-      assert.deepEqual([...ids],history.keys);
+      assert.deepEqual([...ids],history.expected ?? history.keys);
+      history.checks?.push(["markets",...ids]);
+      if (history.unavailable) throw new Error("샵플링 마켓 응답에 대상 행이 누락됐습니다.");
       return history.links ?? [];
     }},
     "./shoplingOptionStatus":option,"./shoplingReadClient":readConfig,"./shoplingStockBatchPlan":planner,
-    "./shoplingBcodeIndex":{loadIndexedShoplingGoodsKeys: async()=>keys},
+    "./shoplingBcodeIndex":{loadIndexedShoplingGoodsKeys: async code=>history.index?.[code] ?? keys},
   });
   const route = loadModule("../src/app/api/inventory-stock-control/shopling-option-status/route.ts",{
     [prefix+"shoplingOptionStatus"]:option,[prefix+"shoplingProductStatus"]:product,[prefix+"shoplingStockBatchService"]:batch,
@@ -194,6 +197,83 @@ function server(rows, history = {}) {
   });
   return {writes, post: async(body)=>(await route.POST(new Request("https://example.invalid/api",{method:"POST",body:JSON.stringify(body)}))).json()};
 }
+
+function staleIndexFixture() {
+  const index = {
+    "BGG1-1":["119841","119842","119843","119844","119845","119846","120644","121111"],
+    "BAG4-1":["119607","119608","119609","119625","119630","119635","119640"],
+    "BCH7-1":["118042","118043","118044","118084","118098","118112","118126","122835","122837","122838","122839","122840","122841"],
+    "BAC3-2":["120017","120018","120019","120020","120021","120022"],
+  };
+  const expected = ["118098","119630"];
+  const rows = Object.entries(index).flatMap(([partnerOptionCode,keys])=>keys.filter(k=>!expected.includes(k)).map(goodsKey=>({
+    goodsKey,partnerOptionCode,optionId:"9"+goodsKey,optionQuantity:"23",productSaleStatus:"B",optionStatus:"B",
+    selection:[{title:"단품",value:"단품"}],
+  })));
+  const items=Object.keys(index).map(barcode=>({barcode,desiredStatus:"SOLD_OUT",productKind:"SINGLE",goodsKeys:[]}));
+  return {history:{index,expected,checks:[]},items,rows};
+}
+
+test("BCH7-1 118098 and BAG4-1 119630 are excluded only after both reads at preflight and execution",async()=>{
+  const {items,history,rows}=staleIndexFixture();
+  const {post,writes}=server(rows,history);
+  const prep=await post({mode:"PREFLIGHT_BATCH",items});
+  assert.equal(prep.ok,true,prep.message);
+  assert.deepEqual(writes,[]);
+  assert.deepEqual(history.checks,[["products","118098","119630"],["markets","118098","119630"]]);
+  assert.equal(prep.result.products.length,32);
+  for(const [i,item] of items.entries()){
+    const keys=history.index[item.barcode];
+    history.expected=keys.filter(k=>!rows.some(r=>r.goodsKey===k));
+    const live=keys.filter(k=>!history.expected.includes(k));
+    const plan=prep.result.items[i];
+    assert.deepEqual(plan.absentIndexKeys ?? [],history.expected);
+    const result=await post({...item,planVersion:2,stockBatchPlan:plan.stockBatchPlan});
+    assert.equal(result.ok,true,result.message);
+    assert.deepEqual(result.result.productStatusGoodsKeys,live);
+    assert.deepEqual(result.result.indexedGoodsKeys,live);
+    assert.deepEqual(result.result.optionGoodsKeys,[]);
+  }
+  assert.deepEqual(history.checks.slice(2),[["products","119630"],["markets","119630"],["products","118098"],["markets","118098"]]);
+  assert.deepEqual(writes,rows.map(r=>["product",r.goodsKey,"C"]));
+  assert.ok(rows.every(r=>r.optionStatus==="B"&&r.optionQuantity==="23"));
+});
+
+test("a missing listing is never ignored if explicit, still linked, malformed, unverifiable, or the last match",async()=>{
+  for(const danger of ["explicit","links","no reply","product","last","ended","foreign"]){
+    const {items,history,rows}=staleIndexFixture();
+    const job=items[2];
+    history.expected=["118098"];
+    if(danger==="explicit")job.goodsKeys=["118098"];
+    if(danger==="links")history.links=[{key:"118098",code:""}];
+    if(danger==="no reply")history.unavailable=true;
+    if(danger==="product")history.products=[{goods_key:"118098"}];
+    if(danger==="last")history.index[job.barcode]=["118098"];
+    if(danger==="ended")rows.forEach(r=>r.productSaleStatus="E");
+    if(danger==="foreign")rows.forEach(r=>r.partnerOptionCode="BBB1-2");
+    const {post,writes}=server(rows,history);
+    assert.equal((await post({mode:"PREFLIGHT_BATCH",items:[job]})).ok,false,danger);
+    assert.deepEqual(writes,[]);
+  }
+});
+
+test("signed missing keys cannot disappear, reappear or gain links between lookup and a write",async()=>{
+  for(const change of ["drop","return","link","uncertain"]){
+    const {items,history,rows}=staleIndexFixture();
+    const job=items[2];
+    history.expected=["118098"];
+    const {post,writes}=server(rows,history);
+    const prep=await post({mode:"PREFLIGHT_BATCH",items:[job]});
+    assert.equal(prep.ok,true,prep.message);
+    if(change==="drop")history.index[job.barcode]=history.index[job.barcode].filter(k=>k!=="118098");
+    if(change==="return")rows.push({...rows.find(r=>r.partnerOptionCode===job.barcode),goodsKey:"118098"});
+    if(change==="link")history.links=[{key:"118098"}];
+    if(change==="uncertain")history.unavailable=true;
+    const result=await post({...job,planVersion:2,stockBatchPlan:prep.result.items[0].stockBatchPlan});
+    assert.equal(result.ok,false,change);
+    assert.deepEqual(writes,[]);
+  }
+});
 
 const packItem = {barcode:"BAE3-3",productKind:"SINGLE",desiredStatus:"SOLD_OUT",goodsKeys:[]};
 const oldKeys = ["118400","118401","118402"];
