@@ -366,6 +366,7 @@ export async function GET(request: Request) {
         report,
         tailSalesRefresh,
         jobs,
+        a21Recovery: mode === "execute" ? retransmission.a21Recovery : null,
         retransmission: {
           latest: retransmission.latest,
           replayPendingCount: retransmission.replayItems.length,
