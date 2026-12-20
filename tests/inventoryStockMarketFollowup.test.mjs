@@ -548,7 +548,11 @@ test("persist each slice, acquire a single lease across tabs, preserve original 
   await assert.rejects(updateMarketBoard(db, cmd, io), /STALE/);
   const second = await updateMarketBoard(
     db,
-    { ...cmd, revision: resume.revision, list: { rows: [{ ...listRow, flag: "X", failure: "로그인 실패" }] } },
+    {
+      ...cmd,
+      revision: resume.revision,
+      list: { rows: [{ ...listRow, flag: "X", failure: "로그인 실패" }] },
+    },
     io,
   );
   assert.equal(second.step.kind, "public");
@@ -598,7 +602,9 @@ test("a delayed A21 retry resumes after reload without repeat link or public ope
 });
 
 test("readback route rejects off-origin, arbitrary listing URLs, invalid identifiers and unknown commands before DB access", async () => {
-  mock("opsLoginBypass", { isSameOriginOpsRequest: (req) => req.headers.get("origin") === "https://ops.test" });
+  mock("opsLoginBypass", {
+    isSameOriginOpsRequest: (req) => req.headers.get("origin") === "https://ops.test",
+  });
   const route = load("src/app/api/inventory-stock-control/market-check/route");
   const send = (body, same = true) =>
     route.POST(
@@ -652,4 +658,327 @@ test("a final product success cannot conceal an option failure, pending option, 
   assert.equal(transmission(p, { ...r, optionFlag: "X" }, freshAudit()).cause, "partial");
   assert.equal(transmission(p, r, freshAudit()).cause, "pending");
   assert.equal(transmission(p, { ...r, optionFlag: "O" }, freshAudit()).cause, undefined);
+});
+
+const { readStockListing, stockListingPage, stockListingUrl, domesinFilter } = lib(
+  "inventoryStockMarketEvidence",
+);
+const { readSupplierStatus } = lib("inventoryStockMarketSupplier");
+const sellerListing = { ...base, id: "3371849", mall: "SMALL_00190", code: "4438158", account: "synthetic" };
+const code = "TS14438158",
+  supplier = "TV101349";
+function searchResult(status, total = 1) {
+  return (
+    '<input id="headerSearchQ" name="q" value="' +
+    code +
+    '"><option value="icode" selected>상품코드</option>' +
+    '<label><input name="status" value="' +
+    status +
+    '" checked><span class="es-radio-mark"></span> ' +
+    (status ? "품절/단종" : "판매중") +
+    "</label>" +
+    " 검색 결과 " +
+    total +
+    " 개 상품 " +
+    (total ? '<a href="shop.html?p=view.html&iid=4438158&sort=">' + code + " [" + supplier + "]</a>" : "")
+  );
+}
+test("Domesin 12/20 seller TV101349: two opposite filters require the same exact listing, unique result and selected mode", () => {
+  const h = searchResult(0);
+  assert.equal(domesinFilter(h, code, supplier, 0), 1);
+  assert.equal(domesinFilter(searchResult(1, 0), code, supplier, 1), 0);
+  for (const bad of [
+    h.replace("checked", ""),
+    h.replace("icode", "other"),
+    h.replace("판매중", "품절/단종"),
+    h.replace("IID", "i").replace("iid=4438158", "iid=4415999"),
+    h.replace(code, code + "0"),
+    h.replace("TV101349", "TV1013490"),
+    h.replace("TS14438158 [", "TS144381580 ["),
+    h.replace("1 개", "0 개"),
+    h + h,
+    h.replace("1 개", "2 개"),
+    "접근이 제한 " + h,
+  ])
+    assert.equal(domesinFilter(bad, code, supplier, 0), undefined);
+  assert.equal(domesinFilter(h, code, supplier, 1), undefined);
+});
+test("Successful A21 stockout with Domesin still selling remains a visible risk even without Shopling login", () => {
+  const al = {
+    ...freshAudit(),
+    products: [single],
+    links: [sellerListing],
+    listAt: now,
+    list: [{ ...listRow, id: sellerListing.id }],
+    attempts: { [sellerListing.id]: 1 },
+    observations: [
+      {
+        ...seen(sellerListing),
+        state: "unavailable",
+        onSale: undefined,
+        listing: "selling",
+        reason: "판매중 1건, 품절/단종 0건",
+      },
+    ],
+  };
+  const [initial] = stockMarketRows(plan, al);
+  assert.equal(initial.result, "성공");
+  assert.equal(initial.cause, "mismatch");
+  assert.equal(initial.offer, "판매중 노출");
+  assert.equal(initial.group, "auto");
+  al.listError = "샵플링 로그인 필요";
+  al.attempts[sellerListing.id] = 3;
+  const [last] = stockMarketRows(plan, al);
+  assert.equal(last.result, "미조회");
+  assert.equal(last.group, "manual");
+  assert.equal(last.cause, "mismatch");
+  al.observations[0].listing = "ended";
+  assert.notEqual(stockMarketRows(plan, al)[0].group, "verified");
+  al.products = [{ ...single, optionId: "sku" }];
+  al.observations[0].listing = "selling";
+  assert.match(stockMarketRows(plan, al)[0].offer, /옵션 미확인/);
+  assert.notEqual(stockMarketRows(plan, al)[0].cause, "mismatch");
+});
+test("Stock-specific exact buyer labels, seller-only pages and new Sellingkok lookup never certify a price or an option", () => {
+  const cases = [
+    [
+      "SMALL_00071",
+      "OH04432938",
+      "상품코드 : OH04432938 판매가격 품절 포인트 - 판매업체 코드 VH00034444",
+      "sold",
+    ],
+    [
+      "SMALL_00107",
+      "WFJ1IKR",
+      "상품코드 WFJ1IKR SOLD OUT 대표이미지 추천 구매하기 품절된 상품입니다",
+      "sold",
+    ],
+    [
+      "SMALL_00180",
+      "AZ02777604",
+      '<img src="/img/soldout_330.png"> <div class="ProductPrice"><span>상품코드</span><span>AZ02777604</span><span>공급사코드</span> 00002006 구매하기</div>',
+      "sold",
+    ],
+    [
+      "SMALL_00179",
+      "DS01552314",
+      "상품번호 : DS01552314 판매사 코드 : VC00019084 총 상품금액 회원전용 품절된 상품 입니다. 상품문의",
+      "sold",
+    ],
+    [
+      "SMALL_00168",
+      "40890",
+      "상품번호 : 40890 확대 보기 구성 1+1 총 상품금액 1,400 &#x20a9; 품절 판매수량 0 개",
+      "sold",
+    ],
+    [
+      "SMALL_00165",
+      "1637373886",
+      '<input placeholder="종합검색 (상품명, 상품코드)" value="1637373886"> 총 0개 조건에 맞는 상품이 없습니다.',
+      "missing",
+    ],
+    [
+      "SMALL_00188",
+      "SEL_1741061827",
+      "상품코드 SEL_1741061827 공급처코드 SV1225 사업자 회원 로그인 후 확인가능합니다. 품절 안내",
+      "members",
+    ],
+  ];
+  for (const [mall, c, html, expected] of cases) {
+    const l = { ...base, mall, code: c },
+      url = stockListingUrl(l);
+    assert.ok(url);
+    const parse = (body, addr = url) => stockListingPage(l, body, addr, new Date(now).toISOString());
+    const o = parse(html);
+    assert.equal(o.listing, expected, c);
+    assert.equal(o.state, "unavailable");
+    assert.equal(observedStock(o, single), undefined);
+    assert.equal(parse(html.replace(c, c + "1")).listing, undefined, c);
+    assert.equal(parse(html, url + "?other").listing, undefined);
+    assert.ok(parse("접근이 제한 " + html).holdMarket);
+    assert.equal(parse("<script>" + html + "</script>추천상품 품절").listing, undefined);
+  }
+  assert.equal(
+    stockListingUrl({ ...base, mall: "SMALL_00071", code: "OH04432938" }),
+    "https://www.wholesaledepot.co.kr/goods/4432938",
+  );
+  assert.equal(stockListingUrl({ ...base, mall: "SMALL_00071", code: "OH0/123456" }), "");
+});
+test("Supplier reference only uses read actions and cross-checks account, code, iid and status without changing stock", async (t) => {
+  const vendor = { m_id: "synthetic", m_code: supplier },
+    item = { iid: 4438158, icode: code, status: 0, status_text: "판매중" };
+  const signal = {
+    ...seen(sellerListing),
+    onSale: undefined,
+    state: "unavailable",
+    supplier,
+    listing: "selling",
+    reason: "판매중 1건",
+  };
+  const originalId = process.env.DOMESIN_SUPPLIER_ID,
+    originalKey = process.env.DOMESIN_SUPPLIER_API_KEY;
+  t.after(() => {
+    for (const [name, val] of [
+      ["DOMESIN_SUPPLIER_ID", originalId],
+      ["DOMESIN_SUPPLIER_API_KEY", originalKey],
+    ])
+      if (val === undefined) delete process.env[name];
+      else process.env[name] = val;
+  });
+  process.env.DOMESIN_SUPPLIER_ID = "synthetic";
+  process.env.DOMESIN_SUPPLIER_API_KEY = "fixture-only";
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(url, "https://data.domesin.com/API/v11/vender_reference.php");
+    assert.equal(init.redirect, "error");
+    const body = JSON.parse(init.body);
+    assert.ok(["vender_info", "item_list"].includes(body.action));
+    assert.equal(body.status, undefined);
+    calls++;
+    if (body.action === "item_list") assert.equal(body.search, code);
+    return Response.json({ code: "0000", vender_info: vendor, total_count: 1, list: [item] });
+  });
+  assert.equal((await readSupplierStatus(signal)).onSale, true);
+  assert.equal(calls, 2);
+  item.status = 1;
+  item.status_text = "품절";
+  assert.equal((await readSupplierStatus(signal)).listing, "disputed");
+  assert.equal((await readSupplierStatus({ ...signal, listing: "ended" })).onSale, false);
+  item.iid = 1;
+  assert.equal((await readSupplierStatus(signal)).onSale, undefined);
+  vendor.m_code = "TV000000";
+  assert.equal((await readSupplierStatus(signal)).holdMarket, true);
+  const before = calls;
+  process.env.DOMESIN_SUPPLIER_ID = "other";
+  assert.equal(await readSupplierStatus(signal), signal);
+  assert.equal(calls, before);
+});
+test("Domesin access restriction stops immediately without running the other filter", async (t) => {
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(init.method ?? "GET", "GET");
+    calls++;
+    return calls === 1
+      ? new Response("상품코드 : TS14438158 판매가 : 회원공개 공급사코드 : TV101349")
+      : new Response("", { status: 403 });
+  });
+  const o = await readStockListing(sellerListing);
+  assert.equal(calls, 2);
+  assert.equal(o.holdMarket, true);
+  assert.equal(o.listing, undefined);
+});
+
+const { parseSellerSheet, compareSellerSheets } = lib("inventoryStockMarketSheet");
+const { sellerLookup } = lib("inventoryStockMarketLabels");
+const { zipSync, strToU8 } = require("fflate");
+const { createHash } = require("node:crypto");
+function sheetFile(rows, lastModified = minute + 180000, raw = "") {
+  const data = rows
+    .map(
+      (cells, i) =>
+        '<row r="' +
+        (i + 1) +
+        '">' +
+        cells
+          .map(
+            (value, j) =>
+              '<c r="' +
+              String.fromCharCode(65 + j) +
+              (i + 1) +
+              '" t="inlineStr"><is><t>' +
+              value +
+              "</t></is></c>",
+          )
+          .join("") +
+        "</row>",
+    )
+    .join("");
+  const bytes = zipSync({
+    "xl/worksheets/sheet1.xml": strToU8("<worksheet><sheetData>" + raw + data + "</sheetData></worksheet>"),
+  });
+  return { bytes, size: bytes.length, lastModified, arrayBuffer: async () => bytes.buffer };
+}
+test("seller sheet cross-check is read-only and rejects stale, duplicated, wrong-account, wrong-site and option rows", async (t) => {
+  t.mock.method(globalThis, "fetch", () => assert.fail("no file uploads"));
+  const row = (mall, account, code, id) => ({
+    mall,
+    code,
+    id,
+    sent: minute,
+    sellerMatch: createHash("sha256")
+      .update(sellerLookup(mall, account, code))
+      .digest("hex"),
+  });
+  const lotte = row("롯데ON", "LO10021509", "77", "73"),
+    esm = row("옥션", "seller", "A1", "71"),
+    gs = row("GS SHOP", "1053784", "23", "72");
+  const v = {
+    id: "one",
+    started_at: new Date(minute).toISOString(),
+    revision: 3,
+    target: "SOLD_OUT",
+    barcode: "BAG4-1",
+    rows: [esm, gs, lotte],
+  };
+  const header = ["사이트", "ID", "상품번호", "판매상태"],
+    f = ["옥션", "seller", "A1", "판매중"];
+  const run = (files, view = v) => compareSellerSheets([view], files, minute + 200000);
+  const a = sheetFile([header, f]),
+    b = sheetFile([
+      ["GS상품코드", "협력사상품코드", "판매상태"],
+      ["23", "72", "품절"],
+    ]),
+    c = sheetFile([
+      ["판매자상품번호", "거래처번호", "판매상태"],
+      ["77", "LO10021509", "판매중지"],
+    ]);
+  const result = await run([a, b, c]);
+  assert.deepEqual(
+    result.map((x) => [x.id, x.conflict]),
+    [
+      ["71", true],
+      ["72", false],
+      ["73", false],
+    ],
+  );
+  assert.deepEqual(await run([a, a]), []);
+  for (const test of [
+    [...f.slice(0, 3), "판매"],
+    ["지마켓", ...f.slice(1)],
+    ["옥션", "other", ...f.slice(2)],
+    ["옥션", "seller", "A10", "판매중"],
+  ])
+    assert.deepEqual(await run([sheetFile([header, test])]), []);
+  assert.deepEqual(await run([a], { ...v, rows: [{ ...esm, option: true }] }), []);
+  assert.deepEqual(await run([a], { ...v, rows: [esm, esm] }), []);
+  assert.deepEqual(await run([a], { ...v, rows: [{ ...esm, group: "excluded" }] }), []);
+  assert.deepEqual(await run([b], { ...v, rows: [{ ...gs, id: "79" }] }), []);
+  assert.deepEqual(await run([sheetFile([header, f], minute - 1)]), []);
+  await assert.rejects(run([sheetFile([header, f], minute - 86500000)]));
+  assert.throws(() => parseSellerSheet(sheetFile([header, f], minute, "<f>1</f>").bytes));
+  assert.throws(() => parseSellerSheet(sheetFile([[...header, "ID"], f]).bytes));
+  assert.equal(v.rows[0].status, undefined);
+});
+test("a Sellpa login redirect and terminated Tobizon and Sellius numbers are never stock confirmation", () => {
+  for (const [mall, c, html, expected] of [
+    [
+      "SMALL_00188",
+      "SEL_1753072495",
+      '<title>오류안내 페이지 | 셀리어스</title><script>alert("현재 판매가능한 상품이 아닙니다.");</script><noscript><div id="validation_check"><p class="cbg">현재 판매가능한 상품이 아닙니다.</p></div></noscript>',
+      "ended",
+    ],
+    [
+      "SMALL_00116",
+      "HS02518409",
+      '<meta http-equiv="refresh" content="0;URL=./?menuType=intro&mode=login">',
+      "members",
+    ],
+    ["SMALL_00179", "DS01514846", "<script>var msg='판매중인 상품이 아닙니다.';</script>", "ended"],
+  ]) {
+    const l = { ...base, mall, code: c },
+      obs = stockListingPage(l, html, stockListingUrl(l), new Date(minute).toISOString());
+    assert.equal(obs.listing, expected);
+    assert.equal(obs.onSale, undefined);
+    assert.equal(obs.state, "unavailable");
+  }
 });

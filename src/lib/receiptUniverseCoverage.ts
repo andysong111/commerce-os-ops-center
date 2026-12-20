@@ -8,6 +8,7 @@ import type {
 export function storefrontWork(
   links: StorefrontLink[],
   observations: Map<string, StorefrontObservation>,
+  productUrl = marketProductUrl,
 ) {
   const blocked = new Map<string, string>();
   const attempts = new Map<string, number>();
@@ -35,7 +36,7 @@ export function storefrontWork(
     if (o.holdMarket) blocked.set(link.mall, o.reason ?? "접근 제한");
   }
   const deferred = (l: StorefrontLink) =>
-    !receiptMarketInUse(l.mall) ? unusedReceiptMarketReason : !marketProductUrl(l)
+    !receiptMarketInUse(l.mall) ? unusedReceiptMarketReason : !productUrl(l)
       ? "해당 마켓 계정의 판매자 자료 필요"
       : blocked.has(l.mall)
         ? "이번 조회 보류 · " + blocked.get(l.mall)

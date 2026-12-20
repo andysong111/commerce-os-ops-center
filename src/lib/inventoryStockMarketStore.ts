@@ -1,8 +1,9 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { sellerLookup } from "./inventoryStockMarketLabels";
 import { createSupabaseAdminClient } from "./supabase/admin";
 import { SHOPLING_STOCK_STATUS_SYNC_OPERATION_TYPE as sync } from "./inventoryStockControl";
 import { readReceiptMarkets } from "./receiptUniverseMarkets";
-import { readReceiptStorefront } from "./receiptMarketObservation";
+import { readStockListing } from "./inventoryStockMarketEvidence";
 import { shoplingReadConfigFromEnv } from "./shopling/shoplingReadClient";
 import { readShoplingStockVariants } from "./shopling/shoplingOptionStatus";
 import { stockMarketPlan, type StockPlan } from "./inventoryStockMarketPlan";
@@ -54,7 +55,7 @@ type Lease = { lock: string; expires: number; holds: Record<string, number> };
 const readers: StockReaders = {
   links: (keys) => readReceiptMarkets(shoplingReadConfigFromEnv(process.env), keys),
   variants: readShoplingStockVariants,
-  read: readReceiptStorefront,
+  read: readStockListing,
 };
 const base = (op: string, source: string, correlation: string) => ({
   operation_type: op,
@@ -168,7 +169,11 @@ async function acquire(db: Db) {
   const initial: Lease = { lock: randomUUID(), expires: 0, holds: {} };
   const cur = async () =>
     rows<{ result_snapshot: Lease }>(
-      await db.from(table).select("result_snapshot").eq("operation_type", lease).eq("source_event_id", source),
+      await db
+        .from(table)
+        .select("result_snapshot")
+        .eq("operation_type", lease)
+        .eq("source_event_id", source),
     )[0]?.result_snapshot;
   let previous = await cur();
   if (!previous) {
@@ -221,6 +226,15 @@ function present(
   prior?: number,
 ): MarketView {
   const data = plan ? stockMarketRows(plan, audit) : [deliveryCheck(h)];
+  const linked = new Map(audit.links.map((l) => [l.id, l]));
+  for (const row of data) {
+    const link = linked.get(row.id);
+    if (!link || !link.code || row.group === "excluded" || row.cause === "changed") continue;
+    const account = link.mall === "SMALL_00130" && link.account === "andy801" ? "LO10021509" : link.account;
+    row.sellerMatch = createHash("sha256")
+      .update(sellerLookup(row.mall, account, link.code))
+      .digest("hex");
+  }
   const complete = audit.products.length === plan?.products.length;
   const current = plan ? nextMarketStep(plan, audit, now) : { kind: "held" as const };
   const resume =
@@ -257,7 +271,11 @@ export async function updateMarketBoard(db: Db, c: MarketCommand, io: StockReade
     if (!h || h.id !== c.id) throw Error("MARKET_STALE");
     const source = idOf(h.id);
     const saved = rows<{ result_snapshot: Saved }>(
-      await db.from(table).select("result_snapshot").eq("operation_type", follow).eq("source_event_id", source),
+      await db
+        .from(table)
+        .select("result_snapshot")
+        .eq("operation_type", follow)
+        .eq("source_event_id", source),
     )[0]?.result_snapshot;
     if (c.revision !== (saved?.revision ?? 0)) throw Error("MARKET_STALE");
     const original = rows<{ input_snapshot: unknown }>(
@@ -353,16 +371,14 @@ export async function updateMarketBoard(db: Db, c: MarketCommand, io: StockReade
           .eq("operation_type", follow)
           .eq("source_event_id", source)
           .eq("result_snapshot->>revision", c.revision)
-      : db
-          .from(table)
-          .upsert(
-            {
-              ...base(follow, source, "stock-market:" + h.barcode),
-              ...payload,
-              input_snapshot: { source: h.id },
-            },
-            { onConflict: "source_event_id", ignoreDuplicates: true },
-          );
+      : db.from(table).upsert(
+          {
+            ...base(follow, source, "stock-market:" + h.barcode),
+            ...payload,
+            input_snapshot: { source: h.id },
+          },
+          { onConflict: "source_event_id", ignoreDuplicates: true },
+        );
     if (rows(await write.select("id")).length !== 1) throw Error("MARKET_STALE");
     return view;
   } finally {
