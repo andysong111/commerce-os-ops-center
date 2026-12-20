@@ -108,8 +108,8 @@ function receiptGroups(expected: string[]) {
   return groups;
 }
 
-function originalStockSubmit(proof: Record<string, unknown>, kind: string, query: string) {
-  return proof.productKind === kind && proof.goodsKeyQuery === query && proof.desiredStatus === "ON_SALE" &&
+export function originalStockSubmit(proof: Record<string, unknown>, kind: string, query: string, desired: "ON_SALE" | "SOLD_OUT" = "ON_SALE") {
+  return proof.productKind === kind && proof.goodsKeyQuery === query && proof.desiredStatus === desired &&
     Number.isSafeInteger(proof.popupTabId) && Number(proof.popupTabId) > 0 &&
     Number.isSafeInteger(proof.popupFrameId) && Number(proof.popupFrameId) >= 0 &&
     proof.submitDispatchMethod === "ORIGINAL_SHOPLING_FUNCTION" && proof.shoplingSubmitInvoked === true &&
@@ -117,7 +117,7 @@ function originalStockSubmit(proof: Record<string, unknown>, kind: string, query
     typeof proof.receiptKey === "string" && proof.receiptKey === proof.assignmentOwnerKey && proof.receiptKey.endsWith(":" + kind + ":" + query);
 }
 
-function boundToStockChild(key: string, kind: string, query: string, child: string) {
+export function boundToStockChild(key: string, kind: string, query: string, child: string) {
   const binding = key.slice(0, -(":" + kind + ":" + query).length);
   const execution = binding.slice(child.length + 1);
   return binding.startsWith(child + ":") && (execution === child || /^\d{13}-[a-z0-9]+$/.test(execution));

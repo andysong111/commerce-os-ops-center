@@ -626,7 +626,7 @@ export function StockSyncOperationalQueuePanel({ initialPayload }: { initialPayl
         <div>
           <span className="text-xs font-black tracking-[0.12em] text-sky-800">OPERATION QUEUE · B-CODE → SHOPLING · SERIAL</span>
           <h2 className="mt-1 text-xl font-black text-slate-950">실제 운영 재고상태 자동 큐</h2>
-          <p className="mt-2 max-w-5xl text-sm leading-6 text-slate-600">Commerce OS 정확재고가 만든 syncNeeded와 사용자가 B코드로 명시한 품절·판매중 지시를 실행 대상으로 사용합니다. B코드를 1건씩 순차 처리하고, 각 B코드의 Shopling A21 처리화면 시작이 확인되면 Commerce OS 책임을 종결한 뒤 다음 건을 배정합니다. 마켓별 최종 결과는 Shopling에서 계속 처리합니다.</p>
+          <p className="mt-2 max-w-5xl text-sm leading-6 text-slate-600">Commerce OS 정확재고가 만든 syncNeeded와 사용자가 B코드로 명시한 품절·판매중 지시를 실행 대상으로 사용합니다. B코드를 1건씩 순차 처리하고, 각 B코드의 Shopling A21 접수 확인 후 다음 건을 배정합니다. 재고 화면의 마켓 반영 점검에서 전송 결과와 판매글을 계속 확인합니다.</p>
         </div>
         <div className="flex flex-wrap gap-2 text-xs font-black">
           <span className={`rounded-full border px-3 py-1.5 ${extensionReady ? "border-emerald-300 bg-emerald-50 text-emerald-800" : "border-amber-300 bg-amber-50 text-amber-900"}`}>{extensionReady ? `확장 연결됨${extensionVersion ? ` · v${extensionVersion}` : ""}` : "확장 연결 대기"}</span>

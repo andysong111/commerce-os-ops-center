@@ -1072,7 +1072,7 @@ function InventoryStockoutGenericPanel() {
               : 0;
           if (marketFailures > 0) {
             setSyncNotice(
-              `${job.barcode} Shopling ${job.desiredStatus === "SOLD_OUT" ? "품절" : "판매중"} 전송 접수 완료 · 마켓별 최종 결과는 Shopling에서 계속 처리됩니다.`,
+              `${job.barcode} Shopling ${job.desiredStatus === "SOLD_OUT" ? "품절" : "판매중"} 전송 접수 완료 · 마켓별 최종 결과는 Shopling에서 계속 처리됩니다. 아래 마켓 반영 점검에서 확인하세요.`,
             );
           } else if (result.outcome === "SUCCEEDED") {
             setSyncNotice(
@@ -1517,12 +1517,12 @@ function InventoryStockoutGenericPanel() {
         >
           <p className="text-base font-black">
             {directRunProgress.status === "COMPLETED" && directRunResultDetails.some((detail) => detail.code === "HF99_ENDED_ONLY_NO_TRANSMISSION")
-              ? `전체 작업 끝남 · 전송 접수 ${directRunResultDetails.filter((detail) => detail.outcome === "SUCCEEDED" && detail.code !== "HF99_ENDED_ONLY_NO_TRANSMISSION").length}건 · 판매종료 제외 ${directRunResultDetails.filter((detail) => detail.code === "HF99_ENDED_ONLY_NO_TRANSMISSION").length}건`
+              ? `전송 접수 ${directRunResultDetails.filter((detail) => detail.outcome === "SUCCEEDED" && detail.code !== "HF99_ENDED_ONLY_NO_TRANSMISSION").length}건 · 판매종료 제외 ${directRunResultDetails.filter((detail) => detail.code === "HF99_ENDED_ONLY_NO_TRANSMISSION").length}건`
               : shoplingDirectRunSummaryText(directRunProgress)}
           </p>
           <p className="mt-1 text-xs font-bold leading-5">
             {directRunProgress.status === "COMPLETED"
-              ? "전송을 실행한 건은 Shopling 처리화면 도달을 확인했습니다. 마켓별 최종 결과는 Shopling에서 확인할 수 있습니다."
+              ? "전송한 건은 Shopling 처리화면 도달을 확인했습니다. 아래 마켓 반영 점검에서 전송 결과와 판매글을 확인합니다. 점검이 진행되는 동안 다시 전송하지 마세요."
               : directRunProgress.status === "COMPLETED_WITH_EXCEPTIONS"
                 ? "모든 B코드의 전송 시도는 끝났습니다. 성공·마켓 경고·실패 원인은 바로 아래 이번 실행 상세에서 확인할 수 있습니다."
               : directRunProgress.status === "STOPPED"
