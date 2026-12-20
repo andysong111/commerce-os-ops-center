@@ -95,7 +95,8 @@ try {
       await page.getByRole("button", { name: /전체 2건 저장·적용 시작/ }).click();
       await page.waitForFunction((complete) => {
         const el = document.querySelector('[data-testid="shopling-direct-run-summary"]');
-        return complete ? el?.textContent?.includes("2/2건") && el?.textContent?.includes("전체 작업 끝남")
+        return complete ? el?.textContent?.includes("Shopling 전송 접수 완료 2/2건")
+          && el.textContent.includes("마켓 반영 점검") && !el.textContent.includes("전체 작업 끝남")
           : el?.textContent?.includes("확인 필요") || el?.textContent?.includes("작업 중단");
       }, complete, { timeout: 20_000 });
       const dispatches = await page.evaluate(() => window.stockDispatches);
@@ -112,7 +113,10 @@ try {
         await page.getByPlaceholder(direction === "ON_SALE" ? /BAA1-1/ : /BBD3-1/).fill(barcodes.join("\n"));
         await page.getByRole("button", {name: /전체 2건 저장·적용 시작/}).click();
         await page.waitForFunction(() => window.stockDispatches.length === 2 &&
-          document.querySelector('[data-testid="shopling-direct-run-summary"]')?.textContent?.includes("전체 작업 끝남"));
+          document.querySelector('[data-testid="shopling-direct-run-summary"]')?.textContent?.includes("Shopling 전송 접수 완료 2/2건"));
+        const summary = await page.getByTestId("shopling-direct-run-summary").textContent();
+        assert.match(summary, /마켓 반영 점검/);
+        assert.doesNotMatch(summary, /전체 작업 끝남/);
         assert.deepEqual(events.filter(([,state]) => state === "STARTED").map(([barcode]) => barcode), barcodes);
         assert.deepEqual(events.filter(([,state]) => state === "SUCCEEDED").map(([barcode]) => barcode), barcodes);
       }
