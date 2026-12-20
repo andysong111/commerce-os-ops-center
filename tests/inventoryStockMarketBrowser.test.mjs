@@ -215,11 +215,12 @@ test("stock panel in Chrome: independent results, manual review persists across 
     JSON.stringify(mock) +
     ";" +
     `
+    const login={...item,id:"y",barcode:"BAC3-2",issue:"샵플링 로그인 필요",rows:[{id:"33",mall:"도매의신",code:"4493860",offer:"판매중 노출",group:"auto",cause:"mismatch",listing:"selling",result:"미조회"}]};
     const actions=[];
     window.fetch=async(url,init)=>{
       if(url!=="/api/inventory-stock-control/market-check")throw Error("foreign endpoint");
-      if(init.method==="POST"){const body=JSON.parse(init.body);actions.push(body.action);item.rows[0].mark={state:body.state,at:new Date().toISOString()};item.revision++;}
-      return {ok:true,json:async()=>({ok:true,items:[item],item})};
+      if(init.method==="POST"){const body=JSON.parse(init.body);actions.push(body.action);if(body.action==="recheck"&&body.id==="y"){login.revision++;login.issue="";return {ok:true,json:async()=>({ok:true,item:login})};}item.rows[0].mark={state:body.state,at:new Date().toISOString()};item.revision++;}
+      return {ok:true,json:async()=>({ok:true,items:[item,login],item})};
     };
     const wait=()=>new Promise(r=>setTimeout(r,160));
     const rootNode=document.querySelector("main");
@@ -227,18 +228,25 @@ test("stock panel in Chrome: independent results, manual review persists across 
     const root=await mount();
     const initial=rootNode.innerText.includes("마켓 인증 실패") && rootNode.innerText.includes("중복 전송 주의");
     const pick=label=>[...rootNode.querySelectorAll("button")].find(b=>b.textContent.includes(label)).click();
-    pick("반영 확인");await wait();const filtered=rootNode.innerText.includes("옥션")&&!rootNode.innerText.includes("셀링콕");
+    const risk=rootNode.innerText.includes("판매글 상태 불일치 1건") && rootNode.innerText.includes("A21 미조회");
+    pick("불일치만 보기");await wait();const only=rootNode.querySelector("tbody").innerText.includes("4493860")&&rootNode.querySelectorAll("tbody tr").length===1;
+    pick("로그인 후 조회 재개");await wait();const resumed=!rootNode.innerText.includes("로그인 후 조회 재개");
+    pick("반영 확인");await wait();const grid=rootNode.querySelector("tbody");
+    const filtered=grid.innerText.includes("옥션")&&!grid.innerText.includes("셀링콕")&&!grid.innerText.includes("도매의신")&&grid.rows.length===1;
     pick("직접 조치");await wait();
     const sel=rootNode.querySelector("tbody select");sel.value="reviewed";sel.dispatchEvent(new Event("change",{bubbles:true}));await wait();
     root.unmount();const remount=await mount();
     const hidden=!rootNode.querySelector("tbody");
     rootNode.querySelector("input[type=checkbox]").click();await wait();
     const reviewed=rootNode.querySelector("tbody select").value;remount.unmount();
-    output.textContent=JSON.stringify({actions,initial,filtered,hidden,reviewed});
+    output.textContent=JSON.stringify({actions,initial,filtered,hidden,reviewed,risk,only,resumed});
   `;
   const result = await chromeTest(source, "<main></main>");
   assert.deepEqual(result, {
-    actions: ["mark"],
+    actions: ["recheck", "mark"],
+    risk: true,
+    only: true,
+    resumed: true,
     initial: true,
     filtered: true,
     hidden: true,

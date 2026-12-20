@@ -39,13 +39,36 @@ export const reasons = {
   stale: ["이번 전송과 대조 불가", "최종 시각·작업 종류 또는 표시 상태가 이번 지시와 맞지 않습니다."],
   pending: ["전송 결과 대기", "대기가 길어지고 있습니다. 샵플링 전송 내역을 확인하세요."],
   unavailable: ["A21 조회 필요", "샵플링 로그인과 확장 버전을 확인한 뒤 다시 조회하세요."],
-  mismatch: ["판매글 상태 불일치", "판매자센터에서 현재 판매 가능 여부를 먼저 확인하세요."],
+  mismatch: [
+    "판매글 상태 불일치",
+    "판매자센터의 상품번호·옵션과 판매 상태를 확인하세요. 기존 글에 상태만 수정한 뒤 재조회하세요. 일괄 재전송은 보류하세요.",
+  ],
+  members: [
+    "회원 조회 필요",
+    "판매자센터에서 해당 상품번호를 조회하세요. 로그인 전 안내 문구는 재고 근거로 사용하지 않습니다.",
+  ],
+  notListed: [
+    "구번호 검색 결과 없음",
+    "현재 상품번호와 판매자 계정을 대조하세요. 검색 결과가 없다는 이유로 삭제·재등록하지 마세요.",
+  ],
+  publicOnly: [
+    "구매 화면 확인",
+    "구매 화면의 표시입니다. 판매자·옵션 또는 전송 근거를 확인하기 전에는 완료로 집계하지 않습니다.",
+  ],
   unknown: ["판매글 증거 부족", "판매자와 상품번호·옵션이 같은 판매글을 판매자센터에서 확인하세요."],
   blocked: ["접속 제한", "같은 마켓의 자동 조회를 멈췄습니다. 제한이 풀린 뒤 다시 조회하세요."],
   inactive: ["운영 제외", "운영 제외 이력을 유지합니다. 자동 전송·복원 대상에서 제외합니다."],
-  changed: ["연결·상태 변경", "현재 상품과 기존 지시를 대조하세요. 다른 상품에 기존 결과를 적용하지 않습니다."],
+  changed: [
+    "연결·상태 변경",
+    "현재 상품과 기존 지시를 대조하세요. 다른 상품에 기존 결과를 적용하지 않습니다.",
+  ],
   empty: ["연동 없음", "상품에 연결된 마켓을 확인하세요. 판매글 존재 여부와 소유권 확인이 먼저입니다."],
   matched: ["반영 확인", "마켓 전송 결과와 판매글 상태가 일치합니다."],
   waiting: ["조회 중", "창을 열어 두면 자동으로 이어서 확인합니다."],
 } as const;
 export type Cause = keyof typeof reasons;
+
+// One canonical lookup string for the server and the browser. No seller ID in the public view.
+export function sellerLookup(mall: string, account: string, code: string) {
+  return JSON.stringify(["stock-sheet-v1", mall.trim(), account.trim(), code.trim()]);
+}

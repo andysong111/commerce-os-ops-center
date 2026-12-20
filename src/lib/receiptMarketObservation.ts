@@ -21,6 +21,10 @@ export type StorefrontObservation = {
   minimumQuantity?: number;
   notPurchasable?: true;
   soldOut?: true;
+  // Buyer-facing signals alone never satisfy price checks or prove an option was changed.
+  listing?: "selling" | "sold" | "ended" | "missing" | "members" | "disputed";
+  supplier?: string;
+  supplierStatus?: "selling" | "sold" | "ended";
   options?: { name: string; available: boolean; surcharge: number; soldOut?: true }[];
 };
 const money = (v: unknown) =>

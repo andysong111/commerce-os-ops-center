@@ -1,6 +1,10 @@
 import { storefrontWork } from "./receiptUniverseCoverage";
+import { stockListingUrl } from "./inventoryStockMarketEvidence";
 import { readMarketSlice } from "./receiptUniverseMarketReads";
-import type { StorefrontLink as Link, StorefrontObservation as Observation } from "./receiptMarketObservation";
+import type {
+  StorefrontLink as Link,
+  StorefrontObservation as Observation,
+} from "./receiptMarketObservation";
 import type { ShoplingOptionVariant } from "./shopling/shoplingOptionStatus";
 import { matchStockProduct, type StockPlan } from "./inventoryStockMarketPlan";
 import {
@@ -132,7 +136,7 @@ export async function advanceMarketAudit(
       }
     // Keep previous evidence for reads which don't fit this slice.
     const prior = new Map([...obs].filter(([id]) => !due.has(id)));
-    const { queues } = storefrontWork(a.links, prior);
+    const { queues } = storefrontWork(a.links, prior, stockListingUrl);
     const active = queues.map((q) => ({ ...q, links: q.links.filter((l) => due.has(l.id)) }));
     await readMarketSlice(
       active,

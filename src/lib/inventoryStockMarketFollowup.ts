@@ -2,8 +2,11 @@ import { receiptMarketInUse } from "./receiptMarketUsage";
 import { receiptMarketAccounts } from "./productGroupMarketRegistry";
 import { retiringDomeAccount } from "./receiptSharedPolicy";
 import { shoplingCatalogMarkets } from "./receiptUniverseMallCatalog";
-import { marketProductUrl } from "./receiptUniverseMarketOffer";
-import type { StorefrontLink as Link, StorefrontObservation as Observation } from "./receiptMarketObservation";
+import { domesinSearch, stockListingUrl } from "./inventoryStockMarketEvidence";
+import type {
+  StorefrontLink as Link,
+  StorefrontObservation as Observation,
+} from "./receiptMarketObservation";
 import { optionValue, type StockProduct, type StockPlan } from "./inventoryStockMarketPlan";
 
 import type { Cause } from "./inventoryStockMarketLabels";
@@ -30,6 +33,11 @@ export type MarketRow = {
   result: string;
   sale: string;
   offer: string;
+  listing?: Observation["listing"];
+  supplierStatus?: Observation["supplierStatus"];
+  filters?: { selling: string; stopped: string };
+  option?: boolean;
+  sellerMatch?: string;
   note: string;
   checked?: string;
   sent?: number;
@@ -119,7 +127,9 @@ export function transmission(
   if (audit.listError)
     return { result: /로그인|확장/.test(audit.listError) ? "미조회" : "미확인", cause: "unavailable" };
   if (!row)
-    return audit.listAt ? { result: "목록 없음", cause: "absent" } : { result: "미조회", cause: "unavailable" };
+    return audit.listAt
+      ? { result: "목록 없음", cause: "absent" }
+      : { result: "미조회", cause: "unavailable" };
   const leg = p.legs.at(-1)!;
   // Shopling exposes only the latest operation and KST minute, not a per-leg transaction id.
   if (
@@ -178,16 +188,24 @@ export function stockMarketRows(plan: StockPlan, a: MarketAudit): MarketRow[] {
         o = obs.get(l.id),
         value = observedStock(o, p);
       const tx = transmission(p, r, a),
-        address = marketProductUrl(l);
+        address = stockListingUrl(l);
       const tries = a.attempts[l.id] ?? 0;
       const checkable = !!address && !excluded(l) && !p.issue && !held.has(l.mall);
       const match = value !== undefined && value === (plan.target === "ON_SALE");
+      const listing = o?.listing;
+      const signalConflict =
+        listing === "disputed" ||
+        (!p.optionId &&
+          (plan.target === "SOLD_OUT" ? listing === "selling" : listing === "sold" || listing === "ended"));
       const observedAt = Date.parse(o?.checkedAt ?? "");
       const early = !!o && !!r && observedAt < r.time;
       const temporary =
         !!o &&
         !o.holdMarket &&
-        (early || (value !== undefined && !match) || /응답 미확인|응답 5\d\d|시간 초과/.test(o.reason ?? ""));
+        (early ||
+          signalConflict ||
+          (value !== undefined && !match) ||
+          /응답 미확인|응답 5\d\d|시간 초과/.test(o.reason ?? ""));
       const next =
         checkable && !o ? 0 : checkable && temporary && tries < 3 ? observedAt + delay(tries) : undefined;
       const manualFailure =
@@ -199,15 +217,21 @@ export function stockMarketRows(plan: StockPlan, a: MarketAudit): MarketRow[] {
           ? "changed"
           : !l.code
             ? "noCode"
-            : manualFailure
-              ? tx.cause!
-              : value !== undefined && !match
-                ? "mismatch"
+            : signalConflict || (value !== undefined && !match)
+              ? "mismatch"
+              : manualFailure
+                ? tx.cause!
                 : !o && checkable
                   ? "waiting"
                   : (!o && held.has(l.mall)) || o?.holdMarket
                     ? "blocked"
-                    : (tx.cause ?? (match && !early ? "matched" : "unknown"));
+                    : listing === "members"
+                      ? "members"
+                      : listing === "missing"
+                        ? "notListed"
+                        : listing && value === undefined
+                          ? "publicOnly"
+                          : (tx.cause ?? (match && !early ? "matched" : "unknown"));
 
       const autoList = !!a.listNext && !!tx.cause && !manualFailure;
       const group: Group =
@@ -234,11 +258,27 @@ export function stockMarketRows(plan: StockPlan, a: MarketAudit): MarketRow[] {
         cause,
         result: tx.result,
         sale: r?.sale ?? "",
+        listing,
+        option: !!p.optionId,
+        supplierStatus: o?.supplierStatus,
+        filters:
+          l.mall === "SMALL_00190" && /^[1-9]\d{4,11}$/.test(l.code) && o?.supplier && listing
+            ? { selling: domesinSearch("TS1" + l.code, 0), stopped: domesinSearch("TS1" + l.code, 1) }
+            : undefined,
         offer:
           value === undefined
-            ? o?.notPurchasable
-              ? "구매 불가 · 원인 미확인"
-              : "미확인"
+            ? listing
+              ? {
+                  selling: "판매중 노출",
+                  sold: "품절 표시",
+                  ended: "판매 중단 표시",
+                  members: "회원 확인 필요",
+                  missing: "검색 결과 없음",
+                  disputed: "결과 상충",
+                }[listing] + (p.optionId ? " · 옵션 미확인" : "")
+              : o?.notPurchasable
+                ? "구매 불가 · 원인 미확인"
+                : "미확인"
             : value
               ? "판매중"
               : "품절",

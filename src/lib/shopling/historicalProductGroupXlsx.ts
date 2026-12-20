@@ -66,7 +66,7 @@ function columnIndex(reference: string) {
 type ParsedCell = { col: number; value: string };
 type ParsedRow = { row: number; cells: ParsedCell[] };
 
-function parseSharedStrings(entries: Record<string, Uint8Array>) {
+export function parseSharedStrings(entries: Record<string, Uint8Array>) {
   const raw = entries["xl/sharedStrings.xml"];
   if (!raw) return [] as string[];
   const xml = strFromU8(raw);
@@ -75,7 +75,7 @@ function parseSharedStrings(entries: Record<string, Uint8Array>) {
   );
 }
 
-function parseWorksheet(xml: string, shared: string[]) {
+export function parseWorksheet(xml: string, shared: string[]) {
   const rows: ParsedRow[] = [];
   for (const rowMatch of xml.matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>/gi)) {
     const rowNo = Number(rowMatch[1].match(/\br="(\d+)"/i)?.[1] ?? rows.length + 1);

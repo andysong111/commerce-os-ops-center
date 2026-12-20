@@ -177,6 +177,7 @@ export function publicOfferObservation(
 export async function readPublicOffer(
   link: StorefrontLink,
   address: string,
+  interpret = publicOfferObservation,
 ): Promise<StorefrontObservation> {
   const unknown = (
     reason: string,
@@ -219,7 +220,13 @@ export async function readPublicOffer(
         );
       }
       const reader = res.body.getReader(),
-        decoder = new TextDecoder();
+        decoder = new TextDecoder(
+          /euc[-_]kr|cp949|ks_c_5601/i.test(
+            res.headers.get("content-type") || "",
+          )
+            ? "euc-kr"
+            : "utf-8",
+        );
       let html = "",
         size = 0;
       while (true) {
@@ -232,7 +239,7 @@ export async function readPublicOffer(
         }
         html += decoder.decode(part.value, { stream: true });
       }
-      return publicOfferObservation(
+      return interpret(
         link,
         html + decoder.decode(),
         url.href,
