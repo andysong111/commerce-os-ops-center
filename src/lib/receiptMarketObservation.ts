@@ -20,7 +20,8 @@ export type StorefrontObservation = {
   stock?: number;
   minimumQuantity?: number;
   notPurchasable?: true;
-  options?: { name: string; available: boolean; surcharge: number }[];
+  soldOut?: true;
+  options?: { name: string; available: boolean; surcharge: number; soldOut?: true }[];
 };
 const money = (v: unknown) =>
   /^-?\d+$/.test(String(v ?? "")) && Number.isSafeInteger(Number(v))
@@ -88,6 +89,7 @@ export function domeObservation(
       name: o.name,
       available: String(o.hid) === "0" && String(o.dom) === "1" && quantity > 0,
       surcharge: amount,
+      ...(String(o.hid) === "0" && String(o.dom) === "1" && quantity === 0 ? {soldOut:true as const} : {}),
     });
   }
   return {
@@ -99,6 +101,8 @@ export function domeObservation(
     stock,
     ...(Number(qty.domeMoq) > 0 && money(qty.domeMoq) !== null ? { minimumQuantity: Number(qty.domeMoq) } : {}),
     options,
+    ...(basis.status === "품절" || (basis.status === "판매중" && record(data.channel).dome === true && stock === 0)
+      ? {soldOut: true as const} : {}),
     onSale:
       basis.status === "판매중" &&
       record(data.channel).dome === true &&

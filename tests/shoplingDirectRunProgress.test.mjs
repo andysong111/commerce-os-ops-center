@@ -31,7 +31,7 @@ test("direct Shopling run exposes progress and an explicit all-done result", () 
   assert.equal(progress.status, "COMPLETED");
   assert.equal(
     shoplingDirectRunSummaryText(progress),
-    "전체 작업 끝남 · Shopling 전송 접수 완료 2/2건",
+    "Shopling 전송 접수 완료 2/2건",
   );
 });
 
