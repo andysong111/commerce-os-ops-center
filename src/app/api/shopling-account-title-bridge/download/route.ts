@@ -1,4 +1,4 @@
-import { registrationGuardSource } from "@/lib/shoplingRegistrationCoverage";
+import { registrationGuardSource } from "../../../../lib/shoplingRegistrationCoverage.ts";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { strToU8, zipSync } from "fflate";

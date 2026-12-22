@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { getMarketsForProductGroup } from "./productGroupMarketRegistry";
+import { getMarketsForProductGroup } from "./productGroupMarketRegistry.ts";
 
 export const registrationTargets = {
   wholesale1: { profile: "도매1", mall: "SMALL_00177", basic: "13253", shipping: "9373", prefix: "DM1" },
