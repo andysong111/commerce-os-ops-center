@@ -16,6 +16,16 @@ import { inspectStoredProduct } from "../src/lib/receiptCorrectionPreview.ts";
 import { correctionDecision, policyMarketResult } from "../src/lib/receiptCorrectionExecution.ts";
 import { receiptMarketAccounts } from "../src/lib/productGroupMarketRegistry.ts";
 
+test("온채널 판매글은 숫자 상품번호로만 열고 기존 SSG 주소는 유지한다", () => {
+  assert.equal(marketProductUrl({mall:"SMALL_00177",code:"12210097"}),
+    "https://www.onch3.co.kr/dbcenter_renewal/dbcenter_view.html?num=12210097");
+  for (const code of ["", "0", "CH-123", "123&num=4", "012345", "111111111111111"]) {
+    assert.equal(marketProductUrl({mall:"SMALL_00177", code}), "");
+  }
+  assert.equal(marketProductUrl({mall:"SMALL_00019",code:"123456"}),
+    "https://shinsegaemall.ssg.com/item/itemView.ssg?itemId=123456");
+});
+
 test("저장된 차시 대조에서 대기 상품을 한 번 분류하고 반영·제외 계정은 남은 목록에서 뺀다",()=>{
   const row=(key,kind)=>({r:{link:{key}},kind});
   const entries=[row("A","반영 일치"),row("A","정책 확인"),row("A","제외"),row("B","확정 변경"),row("C","판매처 확인")];

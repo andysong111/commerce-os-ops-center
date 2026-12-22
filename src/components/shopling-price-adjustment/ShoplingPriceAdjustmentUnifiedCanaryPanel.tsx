@@ -1,4 +1,5 @@
 "use client";
+import { SHOPLING_PRICE_MODIFY_MALL_COUNT } from "@/lib/shoplingPriceMarkets";
 
 import { useMemo, useState } from "react";
 import { useShoplingPriceAdjustmentApi } from "@/components/shopling-price-adjustment/ShoplingPriceAdjustmentAuthProvider";
@@ -145,7 +146,7 @@ export function ShoplingPriceAdjustmentUnifiedCanaryPanel() {
       `goods_key: ${input.goods_key}\n` +
       `기본 판매가: ${won(input.expected_current_sell_price)} → ${won(candidate.target?.sell_price)}\n` +
       optionMessage +
-      `24개 쇼핑몰 가격정책도 함께 적용합니다.\n\n` +
+      `${SHOPLING_PRICE_MODIFY_MALL_COUNT}개 쇼핑몰 가격정책도 함께 적용합니다.\n\n` +
       `옵션 추가금이 있으면 판매가와 같은 조정률로 자동 변경합니다. 계속하시겠습니까?`,
     )) return;
 
@@ -249,7 +250,7 @@ function UnifiedResult({ summary }: { summary: UnifiedSummary }) {
     <p className="mt-4 text-sm font-semibold">옵션 추가금: {amountText(summary.current?.option_amounts)} → {amountText(summary.target?.option_amounts)}{summary.verified?.option_amounts ? ` · 재조회 ${amountText(summary.verified.option_amounts)}` : ""}</p>
     {summary.verified && <p className="mt-2 text-sm font-semibold">재조회: 판매가 {won(summary.verified.sell_price)} · 소비자가 {won(summary.verified.consumer_price)} · 원가 {won(summary.verified.purchase_price)}</p>}
     {summary.error && <p className="mt-4 rounded-lg bg-white p-3 text-sm font-semibold text-red-900">{summary.error}</p>}
-    {success && <p className="mt-4 font-bold text-emerald-900">기본가격과 필요한 옵션 추가금, 24개 쇼핑몰 가격을 함께 반영했습니다. 같은 입력을 다시 실행하지 마세요.</p>}
+    {success && <p className="mt-4 font-bold text-emerald-900">기본가격과 필요한 옵션 추가금, {SHOPLING_PRICE_MODIFY_MALL_COUNT}개 쇼핑몰 가격을 함께 반영했습니다. 같은 입력을 다시 실행하지 마세요.</p>}
   </div>;
 }
 

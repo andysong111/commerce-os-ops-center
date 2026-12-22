@@ -1,4 +1,5 @@
 "use client";
+import { SHOPLING_PRICE_MODIFY_MALL_COUNT } from "@/lib/shoplingPriceMarkets";
 
 import { useMemo, useState } from "react";
 import { useShoplingPriceAdjustmentApi } from "@/components/shopling-price-adjustment/ShoplingPriceAdjustmentAuthProvider";
@@ -130,7 +131,7 @@ export function ShoplingPriceAdjustmentOptionCanaryPanel() {
       `goods_key: ${input.goods_key}\n` +
       `기본 판매가: ${won(input.expected_current_sell_price)} → ${won(candidate.target?.sell_price)}\n` +
       `옵션 추가금: ${amountText(candidate.current?.option_amounts)} → ${amountText(candidate.target?.option_amounts)}\n` +
-      `24개 쇼핑몰 가격정책도 함께 적용합니다.\n\n` +
+      `${SHOPLING_PRICE_MODIFY_MALL_COUNT}개 쇼핑몰 가격정책도 함께 적용합니다.\n\n` +
       `옵션 상태·재고·바코드·자체관리코드는 변경하지 않습니다. 계속하시겠습니까?`,
     )) return;
     setCanaryRunning(true);
@@ -175,7 +176,7 @@ export function ShoplingPriceAdjustmentOptionCanaryPanel() {
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div>
         <h2 className="text-xl font-bold text-slate-950">옵션 추가금 실제 변경 카나리</h2>
-        <p className="mt-2 text-sm leading-6 text-slate-600">읽기 전용 결과에서 옵션 추가금이 실제로 변하는 첫 상품 1개를 선택해 기본가격·옵션 추가금·24개 쇼핑몰 가격을 검증합니다.</p>
+        <p className="mt-2 text-sm leading-6 text-slate-600">읽기 전용 결과에서 옵션 추가금이 실제로 변하는 첫 상품 1개를 선택해 기본가격·옵션 추가금·{SHOPLING_PRICE_MODIFY_MALL_COUNT}개 쇼핑몰 가격을 검증합니다.</p>
       </div>
       <span className="rounded-full bg-orange-100 px-3 py-1 text-sm font-bold text-orange-900">실제 옵션가격 변경</span>
     </div>
@@ -220,7 +221,7 @@ function OptionCanaryResult({ summary }: { summary: OptionCanarySummary }) {
     </dl>
     <p className="mt-4 text-sm font-semibold">옵션 추가금: {amountText(summary.current?.option_amounts)} → {amountText(summary.target?.option_amounts)} · 재조회 {amountText(summary.verified?.option_amounts)}</p>
     {summary.error && <p className="mt-4 rounded-lg bg-white p-3 text-sm font-semibold text-red-900">{summary.error}</p>}
-    {success && <p className="mt-4 font-bold text-emerald-900">옵션 추가금·기본가격·24개 쇼핑몰 가격 카나리를 통과했습니다. 같은 입력을 재실행하지 마세요.</p>}
+    {success && <p className="mt-4 font-bold text-emerald-900">옵션 추가금·기본가격·{SHOPLING_PRICE_MODIFY_MALL_COUNT}개 쇼핑몰 가격 카나리를 통과했습니다. 같은 입력을 재실행하지 마세요.</p>}
   </div>;
 }
 

@@ -1,4 +1,5 @@
 "use client";
+import { SHOPLING_PRICE_MODIFY_MALL_COUNT } from "@/lib/shoplingPriceMarkets";
 
 import Link from "next/link";
 import { ChangeEvent, useCallback, useEffect, useMemo, useState } from "react";
@@ -414,7 +415,7 @@ export function ShoplingPriceModifySimpleAutoRunner() {
         </button>
         {unfinishedAutoExists && <p className="mt-3 rounded-lg bg-amber-50 p-3 text-center text-sm font-semibold text-amber-900">기존 자동 작업을 먼저 계속 실행하거나 실패 상품만 다시 실행하세요. 더 이상 진행하지 않을 작업은 고급 관리에서 보관한 뒤 새 작업을 시작할 수 있습니다.</p>}
         {!unfinishedAutoExists && <p className="mt-3 text-center text-sm text-slate-600">먼저 10개를 시험 실행합니다. 모두 성공하면 나머지를 자동 처리하며, 실패하거나 전송 상태가 불확실하면 즉시 멈춥니다.</p>}
-        <details className="mt-4 text-sm text-slate-600"><summary className="cursor-pointer font-semibold">상세 보기</summary><p className="mt-2">입력 방식: {selection.label} · 원본 {preview.originalCount.toLocaleString("ko-KR")}개 · 예상 쇼핑몰 수정 행 {(preview.validCount * 24).toLocaleString("ko-KR")}개</p></details>
+        <details className="mt-4 text-sm text-slate-600"><summary className="cursor-pointer font-semibold">상세 보기</summary><p className="mt-2">입력 방식: {selection.label} · 원본 {preview.originalCount.toLocaleString("ko-KR")}개 · 예상 쇼핑몰 수정 행 {(preview.validCount * SHOPLING_PRICE_MODIFY_MALL_COUNT).toLocaleString("ko-KR")}개</p></details>
       </div>}
     </section>
 

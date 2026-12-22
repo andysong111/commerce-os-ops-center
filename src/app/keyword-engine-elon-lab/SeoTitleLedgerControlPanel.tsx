@@ -5,7 +5,7 @@ import {
   KEYWORD_ELON_V2_STORAGE_KEY,
   type KeywordElonLabSession,
 } from "@/lib/keywordEngineElonLabV2";
-import { PRODUCT_GROUP_MARKET_REGISTRY } from "@/lib/productGroupMarketRegistry";
+import { PRODUCT_GROUP_MARKET_REGISTRY, EXPECTED_MALL_TITLE_COUNT } from "@/lib/productGroupMarketRegistry";
 import {
   buildKeywordElonSeoModelPackage,
   type KeywordElonSeoModelPackage,
@@ -220,7 +220,7 @@ export default function SeoTitleLedgerControlPanel() {
       setLedger(found ?? null);
       if (found?.target_inventory_count) {
         setRounds(
-          Math.max(1, Math.round(found.target_inventory_count / 29)),
+          Math.max(1, Math.round(found.target_inventory_count / EXPECTED_MALL_TITLE_COUNT)),
         );
       }
     } catch {
@@ -241,7 +241,7 @@ export default function SeoTitleLedgerControlPanel() {
     setBusy(true);
     setError("");
     setMessage(
-      `${rounds}회분 · ${rounds * 29}개 목표로 미사용 상품명 재고를 제조하고 있습니다…`,
+      `${rounds}회분 · ${rounds * EXPECTED_MALL_TITLE_COUNT}개 목표로 미사용 상품명 재고를 제조하고 있습니다…`,
     );
     try {
       const response = await fetch("/api/seo-title-ledger", {
@@ -305,7 +305,7 @@ export default function SeoTitleLedgerControlPanel() {
   if (!output) return null;
 
   const available = ledger?.available_count ?? 0;
-  const target = rounds * 29;
+  const target = rounds * EXPECTED_MALL_TITLE_COUNT;
 
   return (
     <section className="mx-auto mb-6 max-w-[1500px] px-5 text-slate-900">
@@ -374,7 +374,7 @@ export default function SeoTitleLedgerControlPanel() {
               {Array.from({ length: 20 }, (_, index) => index + 1).map(
                 (value) => (
                   <option key={value} value={value}>
-                    전체몰 {value}회분 · {value * 29}개
+                    전체몰 {value}회분 · {value * EXPECTED_MALL_TITLE_COUNT}개
                   </option>
                 ),
               )}

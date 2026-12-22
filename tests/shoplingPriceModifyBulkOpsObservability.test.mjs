@@ -23,7 +23,8 @@ async function importOpsModule() {
     fileName: "shoplingPriceModifyBulkInput.ts",
   }).outputText;
   const inputUrl = `data:text/javascript;base64,${Buffer.from(inputOutput).toString("base64")}`;
-  const opsSource = (await read("src/lib/shoplingPriceModifyBulkOps.ts")).replace('"@/lib/shoplingPriceModifyBulkInput"', JSON.stringify(inputUrl));
+  const opsSource = (await read("src/lib/shoplingPriceModifyBulkOps.ts")).replace('"@/lib/shoplingPriceModifyBulkInput"', JSON.stringify(inputUrl))
+    .replace('"./shoplingPriceMarkets.ts"', JSON.stringify(new URL("../src/lib/shoplingPriceMarkets.ts", import.meta.url).href));
   const opsOutput = ts.transpileModule(opsSource, {
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
     fileName: "shoplingPriceModifyBulkOps.ts",
@@ -99,7 +100,7 @@ test("actual 20,000 parser and planner benchmark returns exact safe counts", () 
     duplicate_count: 0,
     invalid_count: 0,
     planned_chunk_count: 401,
-    estimated_mall_rows: 480_000,
+    estimated_mall_rows: 500_000,
   });
 });
 

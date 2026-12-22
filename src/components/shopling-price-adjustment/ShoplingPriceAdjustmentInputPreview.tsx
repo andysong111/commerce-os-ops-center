@@ -1,4 +1,5 @@
 "use client";
+import { SHOPLING_PRICE_MODIFY_MALL_COUNT } from "@/lib/shoplingPriceMarkets";
 
 import { ChangeEvent, useEffect, useMemo, useState } from "react";
 import {
@@ -418,7 +419,7 @@ export function ShoplingPriceAdjustmentInputPreview() {
       `실제 샵플링 가격을 변경합니다.\n\n` +
       `goods_key: ${input.goods_key}\n` +
       `기본 판매가: ${won(input.expected_current_sell_price)} → ${won(targetSell)}\n` +
-      `24개 쇼핑몰 가격정책도 함께 적용합니다.\n` +
+      `${SHOPLING_PRICE_MODIFY_MALL_COUNT}개 쇼핑몰 가격정책도 함께 적용합니다.\n` +
       `옵션 추가금은 변경하지 않습니다.\n\n` +
       `실행 직전 현재가와 옵션 서명이 달라졌으면 자동 차단됩니다. 계속하시겠습니까?`,
     )) return;
@@ -522,7 +523,7 @@ export function ShoplingPriceAdjustmentInputPreview() {
 
     <section className="rounded-2xl border border-indigo-200 bg-white p-6 shadow-sm">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div><h2 className="text-xl font-bold text-slate-950">공식 API 현재가·옵션 읽기 전용 카나리</h2><p className="mt-2 text-sm leading-6 text-slate-600">선택된 계획의 첫 10개만 조회하여 현재 판매가, 옵션 추가금, 변경 예정가와 24개 쇼핑몰 가격 계획을 만듭니다.</p></div>
+        <div><h2 className="text-xl font-bold text-slate-950">공식 API 현재가·옵션 읽기 전용 카나리</h2><p className="mt-2 text-sm leading-6 text-slate-600">선택된 계획의 첫 10개만 조회하여 현재 판매가, 옵션 추가금, 변경 예정가와 {SHOPLING_PRICE_MODIFY_MALL_COUNT}개 쇼핑몰 가격 계획을 만듭니다.</p></div>
         <span className="rounded-full bg-indigo-100 px-3 py-1 text-sm font-bold text-indigo-900">조회 전용</span>
       </div>
       <div className="mt-5 flex flex-wrap gap-3">
@@ -540,7 +541,7 @@ export function ShoplingPriceAdjustmentInputPreview() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold text-slate-950">단일 상품 실제 가격 변경 카나리</h2>
-          <p className="mt-2 text-sm leading-6 text-slate-600">읽기 전용 계획의 첫 상품 1개만 기본 가격과 24개 쇼핑몰 가격정책에 실제 반영합니다. 옵션 추가금 변경이 필요한 상품은 자동 차단합니다.</p>
+          <p className="mt-2 text-sm leading-6 text-slate-600">읽기 전용 계획의 첫 상품 1개만 기본 가격과 {SHOPLING_PRICE_MODIFY_MALL_COUNT}개 쇼핑몰 가격정책에 실제 반영합니다. 옵션 추가금 변경이 필요한 상품은 자동 차단합니다.</p>
         </div>
         <span className="rounded-full bg-red-100 px-3 py-1 text-sm font-bold text-red-900">실제 가격 변경</span>
       </div>
@@ -623,7 +624,7 @@ function WriteCanaryResult({ summary }: { summary: CanarySummary }) {
     </dl>
     {summary.verified && <p className="mt-4 text-sm font-semibold">재조회: 판매가 {won(summary.verified.sell_price)} · 소비자가 {won(summary.verified.consumer_price)} · 원가 {won(summary.verified.purchase_price)}</p>}
     {summary.error && <p className="mt-4 rounded-lg bg-white p-3 text-sm font-semibold text-red-900">{summary.error}</p>}
-    {success && <p className="mt-4 font-bold text-emerald-900">단일 상품 기본가격·24개 쇼핑몰 가격 카나리를 통과했습니다. 같은 입력을 다시 실행하지 말고 다음 단계로 진행하세요.</p>}
+    {success && <p className="mt-4 font-bold text-emerald-900">단일 상품 기본가격·{SHOPLING_PRICE_MODIFY_MALL_COUNT}개 쇼핑몰 가격 카나리를 통과했습니다. 같은 입력을 다시 실행하지 말고 다음 단계로 진행하세요.</p>}
   </div>;
 }
 

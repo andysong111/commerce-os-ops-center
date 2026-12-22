@@ -1,3 +1,4 @@
+import { SHOPLING_PRICE_MODIFY_MALL_COUNT } from "./shoplingPriceMarkets.ts";
 import {
   parseShoplingPriceBulkPaste,
   plannedShoplingPriceBulkChunkCount,
@@ -131,12 +132,12 @@ export function runShoplingPriceBulkLocalBenchmark(now: () => number = () => per
   const parsed = parseShoplingPriceBulkPaste(input);
   const chunkCount = plannedShoplingPriceBulkChunkCount(parsed.validCount);
   const elapsedMs = Math.max(0, now() - started);
-  const estimatedMallRows = parsed.validCount * 24;
+  const estimatedMallRows = parsed.validCount * SHOPLING_PRICE_MODIFY_MALL_COUNT;
   const passed = parsed.validCount === 20_000
     && parsed.duplicateCount === 0
     && parsed.invalidCount === 0
     && chunkCount === 401
-    && estimatedMallRows === 480_000;
+    && estimatedMallRows === 20_000 * SHOPLING_PRICE_MODIFY_MALL_COUNT;
 
   return {
     passed,

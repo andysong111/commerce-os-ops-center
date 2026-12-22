@@ -56,7 +56,7 @@ test("SEO Run 클라우드는 상품간 3개 병렬, 같은 상품 회차는 순
   assert.match(client, /excludedMallTitles: exclusions/);
   assert.match(client, /FINAL RESULT · 검색어 10개/);
   assert.match(client, /Shopling 일괄 대량등록/);
-  assert.match(client, /상품명·쇼핑몰 29개·회차 정보 펼치기/);
+  assert.match(client, /상품명·쇼핑몰 \{EXPECTED_MALL_TITLE_COUNT\}개·회차 정보 펼치기/);
   assert.match(client, /operation: "patch_item"/);
 });
 
@@ -73,7 +73,7 @@ test("bulk final API는 회차 seed와 과거 상품명 제외목록을 fresh co
   assert.match(fresh, /SEO_RUN_EXACT_TITLE_REUSE/);
   assert.match(fresh, /SEO_RUN_REORDER_ONLY_REUSE/);
   assert.match(engine, /searchKeywords\.length !== 10/);
-  assert.match(engine, /mallTitles\.length !== 29/);
+  assert.match(engine, /mallTitles\.length !== EXPECTED_MALL_TITLE_COUNT/);
 });
 
 test("검색어 부족은 AI+결정형 후보를 STEP4 안전필터에 통과시켜 정확히 10개로 보충한다", async () => {
@@ -150,7 +150,7 @@ test("SEO 대량등록은 6개 goods_key 후처리의 pending/failed 상태를 �
   assert.match(page, /SeoBulkMallSeoRecoveryBridge/);
   assert.match(recovery, /CHECK_INTERVAL_MS = 6000/);
   assert.match(recovery, /EXPECTED_GOODS_KEY_COUNT = 6/);
-  assert.match(recovery, /EXPECTED_MALL_TITLE_COUNT = 29/);
+  assert.match(recovery, /EXPECTED_MALL_TITLE_COUNT.*from .*productGroupMarketRegistry/);
   assert.match(recovery, /\/api\/product-launch-tracker\/shopling-mall-seo/);
 });
 

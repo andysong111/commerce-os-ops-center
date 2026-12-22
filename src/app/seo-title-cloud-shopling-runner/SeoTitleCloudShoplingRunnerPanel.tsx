@@ -322,7 +322,7 @@ export default function SeoTitleCloudShoplingRunnerPanel() {
       const status = text(result.status);
       const phase = text(result.phase);
       if (status === "pending" || phase === "queued" || phase === "in_progress") {
-        setMessage("SEO 상품명 재고 29개를 쇼핑몰별 상품명에 반영 중입니다.");
+        setMessage(`SEO 상품명 재고 ${SHOPLING_MALL_TITLE_COUNT}개를 쇼핑몰별 상품명에 반영 중입니다.`);
         continue;
       }
       if (status === "success") {
@@ -341,7 +341,7 @@ export default function SeoTitleCloudShoplingRunnerPanel() {
                 status: "success",
                 requestId,
                 itemCount: SHOPLING_MALL_TITLE_COUNT,
-                message: "SEO Cloud 쇼핑몰별 상품명 29개 반영 완료",
+                message: `SEO Cloud 쇼핑몰별 상품명 ${SHOPLING_MALL_TITLE_COUNT}개 반영 완료`,
                 completedAt: new Date().toISOString(),
                 updatedAt: new Date().toISOString(),
               },
@@ -349,7 +349,7 @@ export default function SeoTitleCloudShoplingRunnerPanel() {
             },
           }),
         });
-        setMessage("쇼핑몰별 상품명 29개와 공통 검색어 10개 반영이 완료되었습니다.");
+        setMessage(`쇼핑몰별 상품명 ${SHOPLING_MALL_TITLE_COUNT}개와 공통 검색어 10개 반영이 완료되었습니다.`);
         return;
       }
       if (status === "error") {
@@ -367,7 +367,7 @@ export default function SeoTitleCloudShoplingRunnerPanel() {
     if (!confirmed) return;
     setBusy(true);
     setError("");
-    setMessage("SEO 상품명 재고 29개를 선택 상품에 저장 중입니다.");
+    setMessage(`SEO 상품명 재고 ${SHOPLING_MALL_TITLE_COUNT}개를 선택 상품에 저장 중입니다.`);
     try {
       await persistSeoFinal({ allowRegistered: true });
       const started = await requestJson<{
@@ -426,7 +426,7 @@ export default function SeoTitleCloudShoplingRunnerPanel() {
             );
           }
           if (requestId && mallSeoStatus === "pending") {
-            setMessage("6채널 등록 완료 · 쇼핑몰별 상품명 29개 자동 반영을 이어서 확인 중입니다.");
+            setMessage(`6채널 등록 완료 · 쇼핑몰별 상품명 ${SHOPLING_MALL_TITLE_COUNT}개 자동 반영을 이어서 확인 중입니다.`);
             await pollMallSeo(requestId);
             return;
           }
@@ -460,18 +460,18 @@ export default function SeoTitleCloudShoplingRunnerPanel() {
     }
     if (!ready) {
       setError(
-        "SEO FINAL이 아직 등록 기준을 충족하지 못했습니다. 상품명 6개, 쇼핑몰별 상품명 29개, 검색어 10개를 먼저 확정하세요.",
+        `SEO FINAL이 아직 등록 기준을 충족하지 못했습니다. 상품명 6개, 쇼핑몰별 상품명 ${SHOPLING_MALL_TITLE_COUNT}개, 검색어 10개를 먼저 확정하세요.`,
       );
       return;
     }
     const confirmed = window.confirm(
-      "현재 SEO FINAL과 쇼핑몰별 상품명 29개를 확정 저장하고 Shopling에 도매1~소매2 상품 6개를 실제 등록할까요?\n\n6개 등록 성공 후 29개 쇼핑몰 상품명과 검색어도 자동으로 이어집니다.\n이미 goods_key가 있는 상품은 중복 등록하지 않습니다.",
+      `현재 SEO FINAL과 쇼핑몰별 상품명 ${SHOPLING_MALL_TITLE_COUNT}개를 확정 저장하고 Shopling에 도매1~소매2 상품 6개를 실제 등록할까요?\n\n6개 등록 성공 후 ${SHOPLING_MALL_TITLE_COUNT}개 쇼핑몰 상품명과 검색어도 자동으로 이어집니다.\n이미 goods_key가 있는 상품은 중복 등록하지 않습니다.`,
     );
     if (!confirmed) return;
 
     setBusy(true);
     try {
-      setMessage("SEO FINAL과 쇼핑몰별 상품명 재고 29개를 저장 중입니다.");
+      setMessage(`SEO FINAL과 쇼핑몰별 상품명 재고 ${SHOPLING_MALL_TITLE_COUNT}개를 저장 중입니다.`);
       await persistSeoFinal();
       setMessage("기존 Shopling 상품 업로드 엔진을 호출하는 중입니다.");
       const started = await requestJson<{
@@ -509,7 +509,7 @@ export default function SeoTitleCloudShoplingRunnerPanel() {
             SEO 확정값으로 Shopling 6채널 + 쇼핑몰별 상품명 실제 등록
           </h2>
           <p className="mt-2 max-w-4xl text-sm leading-6 text-slate-600">
-            카테고리·가격·옵션·바코드·상세페이지·이미지는 기존 Shopling 업로드 엔진을 재사용하고, SEO Cloud가 만든 29개 쇼핑몰별 상품명 재고와 검색어 10개를 각 mall_key에 자동 반영합니다.
+            카테고리·가격·옵션·바코드·상세페이지·이미지는 기존 Shopling 업로드 엔진을 재사용하고, SEO Cloud가 만든 {SHOPLING_MALL_TITLE_COUNT}개 쇼핑몰별 상품명 재고와 검색어 10개를 각 mall_key에 자동 반영합니다.
           </p>
         </div>
         <div className="flex flex-wrap gap-2 text-xs font-black">
@@ -573,7 +573,7 @@ export default function SeoTitleCloudShoplingRunnerPanel() {
 
       <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
         <p className="max-w-3xl text-xs leading-5 text-slate-500">
-          신규 등록은 6개 기준상품 생성 후 29개 쇼핑몰별 상품명까지 자동으로 이어집니다. 이미 6개 goods_key가 생성된 상품은 오른쪽 후적용 버튼으로 상품명만 복구할 수 있습니다.
+          신규 등록은 6개 기준상품 생성 후 {SHOPLING_MALL_TITLE_COUNT}개 쇼핑몰별 상품명까지 자동으로 이어집니다. 이미 6개 goods_key가 생성된 상품은 오른쪽 후적용 버튼으로 상품명만 복구할 수 있습니다.
         </p>
         <div className="flex flex-wrap gap-2">
           <button
@@ -582,7 +582,7 @@ export default function SeoTitleCloudShoplingRunnerPanel() {
             disabled={busy || !ready || !launchItemId}
             className="rounded-xl border border-violet-300 bg-white px-5 py-3 text-sm font-black text-violet-800 disabled:cursor-not-allowed disabled:border-slate-200 disabled:text-slate-400"
           >
-            기존 6개에 쇼핑몰별 상품명 29개 후적용
+            기존 6개에 쇼핑몰별 상품명 {SHOPLING_MALL_TITLE_COUNT}개 후적용
           </button>
           <button
             type="button"

@@ -1,4 +1,5 @@
 "use client";
+import { EXPECTED_MALL_TITLE_COUNT } from "@/lib/productGroupMarketRegistry";
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -303,7 +304,7 @@ export default function ShoplingSeoDispatchCenterV2() {
             <p className="text-xs font-black uppercase tracking-[0.18em] text-violet-700">COMMERCE OS · SHOPLING SEO DISPATCH</p>
             <h1 className="mt-2 text-3xl font-black">샵플링 SEO 출고센터</h1>
             <p className="mt-2 max-w-4xl text-sm leading-6 text-slate-600">
-              SEO 상품명 재고 원장에서 상품그룹별 제목을 중복 없이 예약하고, 기존 샵플링 goods_key와 29개 쇼핑몰ID에 연결한 실행계획을 만듭니다.
+              SEO 상품명 재고 원장에서 상품그룹별 제목을 중복 없이 예약하고, 기존 샵플링 goods_key와 {EXPECTED_MALL_TITLE_COUNT}개 쇼핑몰ID에 연결한 실행계획을 만듭니다.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -379,11 +380,11 @@ export default function ShoplingSeoDispatchCenterV2() {
                   <label className="text-sm font-black">
                     이번 전체몰 출고 횟수
                     <select value={selectedRounds} onChange={(event) => setRounds((current) => ({ ...current, [ledger.ledger_id]: Number(event.target.value) }))} className="mt-2 block rounded-xl border border-slate-300 bg-white px-4 py-3">
-                      {Array.from({ length: 20 }, (_, index) => index + 1).map((value) => <option key={value} value={value}>{value}회 · 상품명 {value * 29}개</option>)}
+                      {Array.from({ length: 20 }, (_, index) => index + 1).map((value) => <option key={value} value={value}>{value}회 · 상품명 {value * EXPECTED_MALL_TITLE_COUNT}개</option>)}
                     </select>
                   </label>
                   <div className="flex-1 text-xs leading-5 text-slate-600">
-                    전송 전 예상 잔량: <strong>{Math.max(0, number(ledger.available_count) - selectedRounds * 29).toLocaleString()}개</strong><br />
+                    전송 전 예상 잔량: <strong>{Math.max(0, number(ledger.available_count) - selectedRounds * EXPECTED_MALL_TITLE_COUNT).toLocaleString()}개</strong><br />
                     목표재고까지 보충 필요: <strong>{number(ledger.replenishment_needed_count).toLocaleString()}개</strong>
                   </div>
                   <div className="flex flex-wrap gap-2">

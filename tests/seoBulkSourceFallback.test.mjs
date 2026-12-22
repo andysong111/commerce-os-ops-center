@@ -541,7 +541,7 @@ test("normal worker wiring, checkpoint resume, FINAL guards and independent regi
   assert.doesNotMatch(bulk, /if \(!text\(input.sourceUrl\)\) throw/);
   assert.doesNotMatch(handoff, /const missingLinks/);
   assert.match(bulk, /searchKeywords.length !== 10/);
-  assert.match(bulk, /mallTitles.length !== 29/);
+  assert.match(bulk, /mallTitles.length !== EXPECTED_MALL_TITLE_COUNT/);
   assert.match(worker, /filterKeywordElonProhibitedKeywords/);
   assert.doesNotMatch(worker, /queue_registration/);
   assert.match(readFileSync("src/app/seo-bulk-cloud/SeoBulkDurableRunCloudClient.tsx", "utf8"), /씨드 출처:/);

@@ -47,6 +47,8 @@ export function marketProductUrl(l: StorefrontLink): string {
     /^\d+$/.test(l.code)
   )
     return "https://store.kakao.com/ssjshop/products/" + l.code;
+  if (l.mall === "SMALL_00177" && /^[1-9]\d{0,13}$/.test(l.code))
+    return "https://www.onch3.co.kr/dbcenter_renewal/dbcenter_view.html?num=" + l.code;
   if (l.mall === "SMALL_00180" && /^AZ\d+$/.test(l.code))
     return "https://www.domeatoz.com/product/" + Number(l.code.slice(2));
   return routes[l.mall] ? routes[l.mall] + l.code : "";

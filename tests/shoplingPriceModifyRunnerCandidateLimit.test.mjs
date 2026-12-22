@@ -1,11 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { zipSync, strToU8 } from "fflate";
-import { importTranspiledTypeScript } from "./transpileTypeScript.mjs";
 
-const { fetchShoplingPriceModifyActionsResult } = await importTranspiledTypeScript(
-  new URL("../src/lib/shoplingPriceModifyRunner.ts", import.meta.url),
-);
+const { fetchShoplingPriceModifyActionsResult } = await import("../src/lib/shoplingPriceModifyRunner.ts");
 
 const ENV_KEYS = [
   "SHOPLING_PRICE_MODIFY_ENABLED",

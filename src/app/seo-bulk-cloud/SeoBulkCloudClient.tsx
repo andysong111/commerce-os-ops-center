@@ -1,4 +1,5 @@
 "use client";
+import { EXPECTED_MALL_TITLE_COUNT } from "@/lib/productGroupMarketRegistry";
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -708,7 +709,7 @@ export default function SeoBulkCloudClient() {
             "FINAL 상품명",
           );
 
-          updateRow(row.id, { generationMessage: "FINAL · 검색어 10개/쇼핑몰 29개 조립 중…" });
+          updateRow(row.id, { generationMessage: `FINAL · 검색어 10개/쇼핑몰 ${EXPECTED_MALL_TITLE_COUNT}개 조립 중…` });
           const composedBody = await requestJson<{
             ok?: boolean;
             result?: unknown;
@@ -734,10 +735,10 @@ export default function SeoBulkCloudClient() {
           if (
             !seoFinal ||
             seoFinal.searchKeywords.length !== 10 ||
-            seoFinal.mallTitles.length !== 29
+            seoFinal.mallTitles.length !== EXPECTED_MALL_TITLE_COUNT
           ) {
             throw new Error(
-              `FINAL RESULT 검증 실패 · 검색어 ${seoFinal?.searchKeywords.length ?? 0}/10 · 쇼핑몰명 ${seoFinal?.mallTitles.length ?? 0}/29`,
+              `FINAL RESULT 검증 실패 · 검색어 ${seoFinal?.searchKeywords.length ?? 0}/10 · 쇼핑몰명 ${seoFinal?.mallTitles.length ?? 0}/${EXPECTED_MALL_TITLE_COUNT}`,
             );
           }
 
@@ -1051,7 +1052,7 @@ export default function SeoBulkCloudClient() {
 
             <details className="mt-4 rounded-xl border border-slate-200 bg-slate-50">
               <summary className="cursor-pointer px-4 py-3 text-sm font-black text-slate-700">
-                상품명·쇼핑몰 29개·세부 실행정보 펼치기
+                상품명·쇼핑몰 {EXPECTED_MALL_TITLE_COUNT}개·세부 실행정보 펼치기
               </summary>
               <div className="border-t border-slate-200 p-4 text-sm">
                 {row.seoFinal ? (
@@ -1078,7 +1079,7 @@ export default function SeoBulkCloudClient() {
                       ))}
                     </div>
                     <div className="mt-4 font-black text-slate-700">
-                      쇼핑몰별 상품명 {row.seoFinal.mallTitles.length}/29
+                      쇼핑몰별 상품명 {row.seoFinal.mallTitles.length}/{EXPECTED_MALL_TITLE_COUNT}
                     </div>
                     <div className="mt-2 max-h-64 overflow-auto rounded-xl border border-slate-200 bg-white">
                       {row.seoFinal.mallTitles.map((mall, mallIndex) => (

@@ -10,6 +10,7 @@
   const MARKET_NAMES = [
     "카카오톡 스토어",
     "스마트스토어",
+    "온채널",
     "신세계몰",
     "도매창고",
     "오너클랜",
@@ -192,9 +193,11 @@
   function marketNameFromRow(row) {
     const cells = [...row.querySelectorAll(":scope > td")];
     const direct = text(cells[2]?.innerText || cells[2]?.textContent || "");
+    if (/^(?:신세계몰\s*\(SSG\)|SSG)$/i.test(direct)) return "신세계몰";
     if (direct && MARKET_NAMES.includes(direct)) return direct;
     const rowText = text(row.innerText || row.textContent || "");
-    return MARKET_NAMES.find((name) => rowText.includes(name)) || "";
+    const matches = MARKET_NAMES.filter((name) => rowText.includes(name));
+    return matches.length === 1 ? matches[0] : "";
   }
 
   function loginIdFromRow(row) {

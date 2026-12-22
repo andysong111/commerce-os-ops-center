@@ -1,24 +1,17 @@
 import { randomBytes } from "node:crypto";
 import { unzipSync } from "fflate";
+import { SHOPLING_PRICE_MODIFY_ALLOWED_MALLS, SHOPLING_PRICE_MODIFY_MALL_COUNT } from "./shoplingPriceMarkets.ts";
+export { SHOPLING_PRICE_MODIFY_ALLOWED_MALLS, SHOPLING_PRICE_MODIFY_MALL_COUNT };
 
 export const SHOPLING_PRICE_MODIFY_BATCH = "80";
-export const SHOPLING_PRICE_MODIFY_MALL_COUNT = 24;
 export const SHOPLING_PRICE_MODIFY_MAX_GOODS_KEY_COUNT = 50;
-export const SHOPLING_PRICE_MODIFY_MAX_TARGET_COUNT = 1200;
+export const SHOPLING_PRICE_MODIFY_MAX_TARGET_COUNT = SHOPLING_PRICE_MODIFY_MAX_GOODS_KEY_COUNT * SHOPLING_PRICE_MODIFY_MALL_COUNT;
 export const SHOPLING_PRICE_MODIFY_REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,120}$/;
 const GOODS_KEY_PATTERN = /^\d+$/;
 const ARTIFACT_NAME = "shopling-price-modify-result-summary";
 const EXACT_RESULT_MAX_PAGES = 2;
 const EXACT_RESULT_MAX_CANDIDATES = 20;
 
-export const SHOPLING_PRICE_MODIFY_ALLOWED_MALLS = [
-  ["SMALL_00001", "옥션"], ["SMALL_00002", "지마켓"], ["SMALL_00003", "11번가"], ["SMALL_00004", "스마트스토어"],
-  ["SMALL_00005", "GS SHOP"], ["SMALL_00012", "쿠팡"], ["SMALL_00014", "카페24(1.9)"], ["SMALL_00019", "신세계몰"],
-  ["SMALL_00069", "도매꾹"], ["SMALL_00071", "도매창고"], ["SMALL_00101", "카카오톡 스토어"], ["SMALL_00107", "오너클랜"],
-  ["SMALL_00112", "에이블리"], ["SMALL_00116", "셀파"], ["SMALL_00130", "롯데ON"], ["SMALL_00165", "셀링콕"],
-  ["SMALL_00168", "인큐텐"], ["SMALL_00179", "투비즈온"], ["SMALL_00180", "도매아토즈"], ["SMALL_00186", "AliExpress"],
-  ["SMALL_00188", "셀리어스"], ["SMALL_00190", "도매의신"], ["SMALL_00191", "TEMU"], ["SMALL_00194", "토스쇼핑"],
-] as const;
 const ALLOWED_MALL_KEYS = new Set<string>(SHOPLING_PRICE_MODIFY_ALLOWED_MALLS.map(([mallKey]) => mallKey));
 const ROUND_UP_UNITS = new Set([0, 1, 10, 100, 1000]);
 export type ShoplingPriceModifyPolicyOverride = { mall_key: string; multiplier: number; add: number; subtract: number; round_up_unit: number };

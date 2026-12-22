@@ -5,6 +5,11 @@ on:
     paths:
       - "src/lib/productGroupMarketRegistry.ts"
       - "src/lib/productTitleVariants.ts"
+      - "src/lib/shoplingPriceMarkets.ts"
+      - "src/lib/receiptUniverseMallCatalog.ts"
+      - "src/lib/seoMarketCapacityReadback.ts"
+      - "src/lib/internalChinaPriceGroupPolicy.ts"
+      - "tests/seoMarketCapacityReadback.test.mjs"
       - "tests/productGroupMarketRegistry.test.mjs"
       - ".github/workflows/product-group-market-registry-ci.yml"
   workflow_dispatch:
@@ -26,7 +31,7 @@ jobs:
       - name: Lint market registry
         run: npx eslint src/lib/productGroupMarketRegistry.ts src/lib/productTitleVariants.ts
       - name: Test product-group Shopling mall IDs
-        run: node --experimental-strip-types --test tests/productGroupMarketRegistry.test.mjs
+        run: node --experimental-strip-types --test tests/productGroupMarketRegistry.test.mjs tests/seoMarketCapacityReadback.test.mjs
       - name: Production build
         run: npm run build
         env:

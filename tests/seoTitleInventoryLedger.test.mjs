@@ -1,8 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import {
@@ -11,18 +8,7 @@ import {
 } from "../src/lib/keywordEngineElonLabSeoOutput.ts";
 
 async function importGenerator() {
-  const sourcePath = path.resolve("src/lib/seoTitleInventoryGenerator.ts");
-  const outputModuleUrl = pathToFileURL(
-    path.resolve("src/lib/keywordEngineElonLabSeoOutput.ts"),
-  ).href;
-  const source = (await readFile(sourcePath, "utf8")).replace(
-    /from\s+["']@\/lib\/keywordEngineElonLabSeoOutput["']/,
-    `from ${JSON.stringify(outputModuleUrl)}`,
-  );
-  const directory = await mkdtemp(path.join(os.tmpdir(), "seo-title-generator-"));
-  const temporaryPath = path.join(directory, "seoTitleInventoryGenerator.ts");
-  await writeFile(temporaryPath, source, "utf8");
-  return import(`${pathToFileURL(temporaryPath).href}?v=${Date.now()}`);
+  return import("../src/lib/seoTitleInventoryGenerator.ts");
 }
 
 function material(keyword, index) {
@@ -77,7 +63,7 @@ function occurrenceCount(title, modelName) {
   return count;
 }
 
-test("five-round inventory generates 145 globally unique 50-byte titles", async () => {
+test("five-round inventory generates 150 globally unique 50-byte titles", async () => {
   const {
     generateSeoTitleInventory,
     SEO_TITLE_FULL_MARKET_SIZE,
@@ -91,12 +77,12 @@ test("five-round inventory generates 145 globally unique 50-byte titles", async 
     rounds: 5,
   });
 
-  assert.equal(SEO_TITLE_FULL_MARKET_SIZE, 29);
-  assert.equal(result.targetCount, 145);
-  assert.equal(result.generatedCount, 145, result.warnings.join("\n"));
-  assert.equal(result.candidates.length, 145);
-  assert.equal(new Set(result.candidates.map((row) => row.titleFingerprint)).size, 145);
-  assert.equal(new Set(result.candidates.map((row) => row.semanticFingerprint)).size, 145);
+  assert.equal(SEO_TITLE_FULL_MARKET_SIZE, 30);
+  assert.equal(result.targetCount, 150);
+  assert.equal(result.generatedCount, 150, result.warnings.join("\n"));
+  assert.equal(result.candidates.length, 150);
+  assert.equal(new Set(result.candidates.map((row) => row.titleFingerprint)).size, 150);
+  assert.equal(new Set(result.candidates.map((row) => row.semanticFingerprint)).size, 150);
 
   for (const [group, quota] of Object.entries(SEO_TITLE_GROUP_QUOTAS)) {
     assert.equal(result.groupGenerated[group], quota * 5, `${group} inventory`);
@@ -119,7 +105,7 @@ test("previously issued title and semantic fingerprints are never generated agai
     extraMaterials: ["차량 액세서리", "자동차 인테리어", "실내 정리"],
     rounds: 1,
   });
-  assert.equal(first.generatedCount, 29, first.warnings.join("\n"));
+  assert.equal(first.generatedCount, 30, first.warnings.join("\n"));
 
   const second = generateSeoTitleInventory({
     modelName: "LED 재떨이",
@@ -129,7 +115,7 @@ test("previously issued title and semantic fingerprints are never generated agai
     existingTitleFingerprints: first.candidates.map((row) => row.titleFingerprint),
     existingSemanticFingerprints: first.candidates.map((row) => row.semanticFingerprint),
   });
-  assert.equal(second.generatedCount, 29, second.warnings.join("\n"));
+  assert.equal(second.generatedCount, 30, second.warnings.join("\n"));
   const firstTitles = new Set(first.candidates.map((row) => row.titleFingerprint));
   const firstSemantics = new Set(first.candidates.map((row) => row.semanticFingerprint));
   assert.equal(second.candidates.some((row) => firstTitles.has(row.titleFingerprint)), false);

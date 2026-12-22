@@ -1,3 +1,4 @@
+import { EXPECTED_MALL_TITLE_COUNT } from "@/lib/productGroupMarketRegistry";
 import type { CommerceModule } from "@/lib/moduleRegistry";
 
 export const legacySeoBulkCloudModule: CommerceModule = {
@@ -12,7 +13,7 @@ export const legacySeoBulkCloudModule: CommerceModule = {
   inputType:
     "상품출시 진행관리 이전상품, Product Master 모델번호→Shopling goods_key 연결, Shopling 기존 상품명·사이트검색어, 선택적 1688 링크",
   outputType:
-    "이전상품 전용 SEO FINAL 상품명 29개·검색어 10개와 Shopling 6채널 신규 등록",
+    `이전상품 전용 SEO FINAL 상품명 ${EXPECTED_MALL_TITLE_COUNT}개·검색어 10개와 Shopling 6채널 신규 등록`,
   historySupport: true,
   externalProject: false,
   note:

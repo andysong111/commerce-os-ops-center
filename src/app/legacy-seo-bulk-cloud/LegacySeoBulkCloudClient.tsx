@@ -1,4 +1,5 @@
 "use client";
+import { EXPECTED_MALL_TITLE_COUNT } from "@/lib/productGroupMarketRegistry";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -151,7 +152,7 @@ function normalizeSeoFinal(value: unknown): SeoFinal | null {
       title: text(row.title),
     }))
     .filter((row) => row.title);
-  if (searchKeywords.length !== 10 || mallTitles.length !== 29) return null;
+  if (searchKeywords.length !== 10 || mallTitles.length !== EXPECTED_MALL_TITLE_COUNT) return null;
   return { searchKeywords, mallTitles };
 }
 
@@ -731,7 +732,7 @@ export default function LegacySeoBulkCloudClient() {
                       <div className="text-xs font-semibold text-slate-500">FINAL</div>
                       <div className="mt-1 text-xs leading-5 text-slate-700">
                         {final
-                          ? `상품명 29개 · 검색어 ${final.searchKeywords.join(", ")}`
+                          ? `상품명 ${EXPECTED_MALL_TITLE_COUNT}개 · 검색어 ${final.searchKeywords.join(", ")}`
                           : job.status === "failed"
                             ? job.error_message || "생성 실패"
                             : "생성 중"}

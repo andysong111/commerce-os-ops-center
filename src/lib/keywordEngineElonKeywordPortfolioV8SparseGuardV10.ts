@@ -1,3 +1,4 @@
+import { EXPECTED_MALL_TITLE_COUNT } from "./productGroupMarketRegistry.ts";
 import {
   buildKeywordElonTitleKeywordReservoirV8 as buildKeywordElonTitleKeywordReservoirV8Base,
   rankKeywordElonDirectKeywordsV8,
@@ -16,7 +17,7 @@ export type {
   KeywordElonTitleKeywordReservoirV8,
 };
 
-const TITLE_RESERVOIR_CAPACITY_V11 = 29;
+const TITLE_RESERVOIR_CAPACITY_V11 = EXPECTED_MALL_TITLE_COUNT;
 const SAME_MALL_MIN_TITLE_MATERIALS_V11 = 4;
 const SEARCH_TERM_BYTE_LIMIT = 30;
 const SEARCH_KEYWORD_LIMIT = 10;
@@ -87,7 +88,7 @@ export function buildKeywordElonTitleKeywordReservoirV8(input: {
   );
   // The external Shopling search field is ten terms, but the internal title material
   // reservoir must not discard good verified terms merely because there are more than
-  // ten. Preserve every eligible direct keyword up to the 29-market portfolio size.
+  // ten. Preserve every eligible direct keyword up to the full market portfolio size.
   const reservoirLimit = Math.min(
     TITLE_RESERVOIR_CAPACITY_V11,
     Math.max(requestedLimit, eligible.length),

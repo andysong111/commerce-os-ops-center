@@ -76,7 +76,7 @@ test("UI exposes one-product write only after readonly plan and blocks option ch
     "이 1개 실제 가격 변경 테스트",
     "실제 변경 결과 가져오기",
     "옵션 추가금 변경이 필요한 상품",
-    "24개 쇼핑몰 가격정책",
+    "\\$\\{SHOPLING_PRICE_MODIFY_MALL_COUNT\\}개 쇼핑몰 가격정책",
     "sameNumberArray",
     "expected_option_signature",
   ]) assert.match(ui, new RegExp(phrase));

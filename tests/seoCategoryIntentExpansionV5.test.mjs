@@ -125,7 +125,7 @@ test("좋은 동의어·형태 재료를 우선하고 상황형 카테고리 인
   assert.ok(keywordElonLongTitleLengthPenalty(42) < keywordElonLongTitleLengthPenalty(34));
 });
 
-test("29개 쇼핑몰 상품명은 FINAL anchor를 유지하며 44~50B 긴 제목과 우수 확장재료를 우선한다", () => {
+test("30개 쇼핑몰 상품명은 FINAL anchor를 유지하며 44~50B 긴 제목과 우수 확장재료를 우선한다", () => {
   const pool = buildPool();
   const result = composeKeywordElonSafeMallTitles({
     markets: PRODUCT_GROUP_MARKET_REGISTRY,
@@ -135,8 +135,8 @@ test("29개 쇼핑몰 상품명은 FINAL anchor를 유지하며 44~50B 긴 제�
     context: CONTEXT,
   });
 
-  assert.equal(result.rows.length, 29);
-  assert.equal(result.uniqueTitleCount, 29);
+  assert.equal(result.rows.length, 30);
+  assert.equal(result.uniqueTitleCount, 30);
   assert.ok(result.warnings.includes("SEO_MALL_TITLE_SOURCE:LONG_TITLE_PRIORITY_V6"));
   const expansionByKey = new Map(
     pool.map((row) => [keywordElonSeoCanonical(row.keyword), row]),
@@ -185,7 +185,7 @@ test("29개 쇼핑몰 상품명은 FINAL anchor를 유지하며 44~50B 긴 제�
   assert.ok(totalBytes / result.rows.length >= 41, `average=${totalBytes / result.rows.length}`);
 });
 
-test("새 SEO run은 과거 29개를 제외하고 단순 어순변경이 아닌 새 상품명을 우선한다", () => {
+test("새 SEO run은 과거 30개를 제외하고 단순 어순변경이 아닌 새 상품명을 우선한다", () => {
   const pool = buildPool();
   const first = composeFreshKeywordElonMallTitles({
     markets: PRODUCT_GROUP_MARKET_REGISTRY,
@@ -209,7 +209,7 @@ test("새 SEO run은 과거 29개를 제외하고 단순 어순변경이 아닌 
   const exactReuse = second.rows.filter((row) =>
     firstCanonical.has(keywordElonSeoCanonical(row.title)),
   ).length;
-  assert.equal(second.rows.length, 29);
+  assert.equal(second.rows.length, 30);
   assert.equal(exactReuse, 0, `exactReuse=${exactReuse}`);
   assert.ok(
     second.warnings.some(
@@ -218,17 +218,17 @@ test("새 SEO run은 과거 29개를 제외하고 단순 어순변경이 아닌 
   );
 });
 
-test("145개 추가등록 재고도 긴 제목 정책·FINAL anchor·확장 우선순위를 공유한다", () => {
+test("150개 추가등록 재고도 긴 제목 정책·FINAL anchor·확장 우선순위를 공유한다", () => {
   const pool = buildPool();
   const result = generateFinalKeywordOnlySeoTitleInventory({
     finalKeywords: FINAL,
     titleExpansionPool: pool,
     rounds: 5,
   });
-  assert.equal(result.generatedCount, 145);
+  assert.equal(result.generatedCount, 150);
   assert.equal(
     new Set(result.candidates.map((row) => row.titleFingerprint)).size,
-    145,
+    150,
   );
   assert.ok(result.expansionMaterialCount >= 10);
   assert.ok(

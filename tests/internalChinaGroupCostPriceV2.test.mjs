@@ -118,7 +118,7 @@ test("group-aware increase and decrease use the current group floor", () => {
 });
 
 test("group mall sets and special mall policies are preserved", () => {
-  assert.equal(INTERNAL_PRICE_GROUP_MALLS["도매1"].length, 10);
+  assert.equal(INTERNAL_PRICE_GROUP_MALLS["도매1"].length, 11);
   assert.equal(INTERNAL_PRICE_GROUP_MALLS["도매2"].length, 4);
   assert.equal(INTERNAL_PRICE_GROUP_MALLS["도매3"].length, 4);
   assert.equal(INTERNAL_PRICE_GROUP_MALLS["도매4"].length, 1);
