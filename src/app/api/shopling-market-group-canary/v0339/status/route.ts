@@ -134,7 +134,7 @@ export async function POST(request: Request) {
 
   const ledger = await supabase
     .from(LEDGER_TABLE)
-    .select("goods_key,status,market_status,claim_run_id,claimed_at,submit_armed_at,completed_at,reason_code,message,updated_at")
+    .select("goods_key,status,market_status,claim_run_id,claimed_at,submit_armed_at,completed_at,reason_code,message,updated_at,registration_review")
     .eq("owner_id", ownerId)
     .in("goods_key", keys)
     .limit(6);
@@ -154,6 +154,8 @@ export async function POST(request: Request) {
       completedAt: text(row.completed_at),
       reasonCode: text(row.reason_code),
       message: text(row.message),
+      registrationState: text(record(row.registration_review).state),
+      categoryNote: text(record(row.registration_review).note),
       updatedAt: text(row.updated_at),
     };
   });

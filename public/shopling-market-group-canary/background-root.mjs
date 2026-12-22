@@ -45,7 +45,7 @@ async function requestJson(endpoint, payload) {
       body: JSON.stringify(payload),
       credentials: "omit",
       cache: "no-store",
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(payload.action === "report" ? 60000 : 15000),
     });
     const body = await response.json().catch(() => null);
     if (!response.ok || body?.ok !== true) {

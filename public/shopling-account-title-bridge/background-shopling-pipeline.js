@@ -38,7 +38,7 @@ async function pipeApi(body) {
       body: JSON.stringify({ bridge: PIPE_BRIDGE_VERSION, ...body }),
       credentials: "omit",
       cache: "no-store",
-      signal: AbortSignal.timeout(12000),
+      signal: AbortSignal.timeout(body.action === "report" ? 60000 : 12000),
     });
     const payload = await response.json().catch(() => null);
     if (!response.ok || payload?.ok !== true) {
@@ -257,6 +257,12 @@ async function pipeCompleteTask(run, task, outcome, detail = {}) {
     task.outcome = "confirm";
     task.reasonCode = "durable_report_failed";
     task.message = `Shopling 작업은 종료됐지만 Commerce OS 원장 기록을 확인하지 못했습니다. 자동 재작업은 차단됩니다. ${pipeText(report?.message || report?.error)}`;
+    run.confirmNeeded += 1;
+  } else if (report.outcome === "confirm_needed" && outcome !== "confirm") {
+    task.status = "confirm";
+    task.outcome = "confirm";
+    task.reasonCode = "registration_link_check";
+    task.message = pipeText(report.message) || "원래 접수의 마켓 연동을 확인하세요. 재전송하지 않습니다.";
     run.confirmNeeded += 1;
   } else if (outcome === "sent") {
     task.status = "completed";

@@ -400,8 +400,31 @@
     }) || null;
   }
 
-  async function continueIdChoice(token, context) {
+  async function continueIdChoice(token, context, direct = false) {
     const select = profileSelect();
+    const coverage = globalThis.shoplingRegistrationCoverage;
+    if (!coverage) {
+      await reportResult(token, "confirm", "missing_market_rules", "최신 상품등록 확장 설치가 필요합니다.", false);
+      return;
+    }
+    if (coverage.applies(context)) {
+      const boxes = () => dataRowsWithCheckboxes().map(e => e.checkbox);
+      const selected = (direct || (select && text(select.options[select.selectedIndex]?.textContent) === context.profile)) &&
+        await coverage.choose(context, boxes(), true);
+      const button = nearestButton(document, /^선택$/);
+      if (!selected || !button) {
+        await reportResult(token, "confirm", "market_scope_incomplete", context.profile + " 판매계정 누락·중복 또는 선택 불가. 저장검색을 확인하세요.", false);
+        return;
+      }
+      const staged = await reportStage(token, "mall-ids-selected", context.profile + " 판매계정 " + selected.selectedCount + "개 확인");
+      if (!staged?.ok || !button.isConnected || (!direct && text(select.options[select.selectedIndex]?.textContent) !== context.profile) ||
+          !(await coverage.choose(context, boxes(), false))) {
+        await reportResult(token, "confirm", "market_scope_changed", "선택 계정이 변경되어 중단했습니다.", false);
+        return;
+      }
+      clickElement(button);
+      return;
+    }
     if (!select || !setSelectByPattern(select, new RegExp(`^${context.profile}$`))) {
       await reportResult(token, "confirm", "saved_profile_missing", `${context.profile} 저장 검색관리를 찾지 못했습니다.`, false);
       return;
@@ -439,6 +462,11 @@
   }
 
   async function handleIdChoiceWorker(token, context) {
+    const guard = globalThis.shoplingRegistrationCoverage;
+    if (guard?.applies(context) && await guard.choose(context, dataRowsWithCheckboxes().map(e => e.checkbox), "probe")) {
+      await continueIdChoice(token, context, true);
+      return;
+    }
     const select = await waitFor(() => profileSelect(), 12000);
     if (!select) {
       await reportResult(token, "confirm", "saved_profile_select_missing", "저장 검색관리 선택창을 찾지 못했습니다.", false);
@@ -493,6 +521,11 @@
   }
 
   async function handlePreProdChoiceWorker(token, context) {
+    const verifyTemplates = globalThis.shoplingRegistrationCoverage?.templates;
+    if (!verifyTemplates || !(await verifyTemplates(context, document, true))) {
+      await reportResult(token, "confirm", "market_templates_incomplete", context.profile + " 판매계정·기본정보·배송정보 확인 필요", false);
+      return;
+    }
     const mapping = applyMappingSelections();
     if (!mapping.ok) {
       await reportResult(token, "confirm", "mapping_controls_missing", `쇼핑몰 연동 정보 ${mapping.missing.join(", ")} 항목을 정확히 찾지 못했습니다.`, false);
@@ -512,6 +545,10 @@
     const staged = await reportStage(token, "submitted", `${context.ptnGoodsCd} 송신 잠금 후 상품등록송신 클릭`);
     if (!staged?.ok) {
       await reportResult(token, "confirm", "submitted_stage_rejected", "송신 잠금 상태 검증에 실패해 상품등록송신을 클릭하지 않았습니다.", false);
+      return;
+    }
+    if (!sendButton.isConnected || !(await verifyTemplates(context, document, false))) {
+      await reportResult(token, "confirm", "market_templates_changed", "송신 직전 판매계정 또는 양식이 변경되어 중단했습니다.", false);
       return;
     }
     clickElement(sendButton);

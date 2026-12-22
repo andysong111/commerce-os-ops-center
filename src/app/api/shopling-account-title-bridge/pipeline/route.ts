@@ -1,7 +1,9 @@
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import { reviewMarketReport } from "@/lib/shoplingRegistrationReadback";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 const BRIDGE_VERSION = "v0.5.0";
 const MAX_GROUPS = 50;
@@ -281,6 +283,37 @@ export async function POST(request: Request) {
       return json({ ok: true, recorded: true, released: true, goodsKey, outcome: "canary_released", reasonCode: failureReasonCode, message: failureMessage });
     }
 
+    if (outcome === "sent" || outcome === "already_registered") {
+      const claim = await supabase.from("shopling_market_pipeline_ledger")
+        .select("owner_id,goods_key,launch_item_id,product_group_key,profile,ptn_goods_cd,market_status,submit_armed_at")
+        .eq("goods_key", goodsKey).eq("claim_run_id", runId).eq("status", "claimed").maybeSingle();
+      const row = record(claim.data);
+      const task = taskFromLedgerRow(row);
+      if (claim.error || !task || !row.owner_id ||
+          (outcome === "sent" && (row.market_status !== "submit_armed" || !row.submit_armed_at))) {
+        return json({ok:false, error:"registration_claim_mismatch"},409);
+      }
+      let registryVerified = false;
+      if (task.productGroupKey === "wholesale1") {
+        const registry = await supabase.from("shopling_product_group_registry")
+          .select("goods_key").eq("owner_id",row.owner_id).eq("goods_key",goodsKey)
+          .eq("launch_item_id",task.launchItemId).eq("product_group_key",task.productGroupKey)
+          .eq("ptn_goods_cd",task.ptnGoodsCd).eq("shopling_status","success").maybeSingle();
+        registryVerified = !registry.error && record(registry.data).goods_key === goodsKey;
+      }
+      const check = await reviewMarketReport({...task,registryVerified,profile:text(row.profile)}, {
+        outcome, reasonCode:text(payload.reasonCode).slice(0,120), message:text(payload.message).slice(0,1000),
+      });
+      if (check) {
+        const result = await supabase.rpc("record_shopling_registration_review", {
+          p_owner:row.owner_id, p_run_id:runId, p_goods_key:goodsKey, p_group:task.productGroupKey,
+          p_partner:task.ptnGoodsCd, p_outcome:check.outcome, p_reason_code:check.reasonCode,
+          p_message:check.message, p_review:check.review,
+        });
+        if (result.error || result.data !== true) return json({ok:false,error:"registration_review_not_recorded"},409);
+        return json({ ok:true, recorded:true, goodsKey, outcome:check.outcome, reviewState:check.review.state, message:check.message });
+      }
+    }
     const result = await supabase.rpc("report_shopling_market_pipeline_task", {
       p_run_id: runId,
       p_goods_key: goodsKey,

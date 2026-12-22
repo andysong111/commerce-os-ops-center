@@ -33,9 +33,14 @@ const field = (name: string, value: string) =>
 export async function readReceiptMarkets(
   config: ShoplingReadConfig,
   keys: string[],
+  target?: { mall: string; account: string },
 ) {
+  if (target && (keys.length !== 1 || !PRODUCT_GROUP_MARKET_REGISTRY.some(
+    m => m.mallKey === target.mall && m.accountIdLabel === target.account,
+  ))) throw Error("등록 연동 조회 범위 확인 필요");
   const targets = keys.flatMap((key) =>
-    receiptLinkMarkets.map((m) => field("goods_key", key) + field("mall_key", m)),
+    (target ? [target.mall] : receiptLinkMarkets).map((m) => field("goods_key", key) + field("mall_key", m)
+      + (target ? field("mall_login_id", target.account) : "")),
   );
   const body =
     '<?xml version="1.0" encoding="UTF-8"?><reqst><apiGetMallGoodsCd>' +
@@ -49,7 +54,7 @@ export async function readReceiptMarkets(
     body,
     {
       headers: { "content-type": "application/xml; charset=utf-8" },
-      timeoutMs: 30000,
+      timeoutMs: target ? 9000 : 30000,
     },
   );
   if (!result.ok) throw Error("샵플링 마켓 계정 조회 실패");
@@ -78,11 +83,12 @@ export async function readReceiptMarkets(
     if (
       !keys.includes(r.goods_key) ||
       !receiptLinkMarkets.includes(r.mall_key) ||
+      (target && (r.mall_key !== target.mall || (r.mall_login_id && r.mall_login_id !== target.account))) ||
       r.code !== "000"
     )
       throw Error("조회한 상품·마켓과 응답이 다릅니다.");
     seen.add(r.goods_key + "|" + r.mall_key);
-    if (!r.link_seq && !r.mall_goods_cd && !r.mall_login_id) continue;
+    if (!r.link_seq && !r.mall_goods_cd && (!r.mall_login_id || target)) continue;
     if (!/^\d+$/.test(r.link_seq) || !r.mall_login_id || ids.has(r.link_seq))
       throw Error("샵플링 연동번호 또는 계정 확인 필요");
     ids.add(r.link_seq);
