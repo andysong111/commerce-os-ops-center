@@ -1,3 +1,4 @@
+import { EXPECTED_MALL_TITLE_COUNT, issuedMallTitleCount } from "@/lib/productGroupMarketRegistry";
 import { NextRequest } from "next/server";
 import {
   fetchKeywordShoplingDirectApplyResult,
@@ -14,7 +15,6 @@ import {
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const EXPECTED_MALL_TITLE_COUNT = 29;
 const MAX_AUTO_RETRY_COUNT = 2;
 
 type UnknownRecord = Record<string, unknown>;
@@ -29,12 +29,12 @@ function text(value: unknown) {
   return String(value ?? "").trim();
 }
 
-function completeMallSeoResult(result: UnknownRecord) {
+function completeMallSeoResult(result: UnknownRecord, expected: number) {
   const summary = record(result.summary);
   return (
     text(result.status) === "success" &&
     summary.direct_apply_completed === true &&
-    Number(summary.title_apply_success_count ?? 0) >= EXPECTED_MALL_TITLE_COUNT
+    Number(summary.title_apply_success_count ?? 0) === expected
   );
 }
 
@@ -100,17 +100,19 @@ export async function POST(request: NextRequest) {
     const currentStatus = text(current.status);
     const currentRequestId = text(current.requestId);
 
-    if (currentStatus === "success" && Number(current.itemCount ?? 0) >= EXPECTED_MALL_TITLE_COUNT) {
+    if (currentStatus === "success") {
+      const issuedCount = issuedMallTitleCount(current.itemCount);
       return Response.json({
         ok: true,
         status: "success",
         requestId: currentRequestId,
-        itemCount: Number(current.itemCount ?? EXPECTED_MALL_TITLE_COUNT),
-        message: "쇼핑몰별 상품명 29개 반영이 이미 완료되었습니다.",
+        itemCount: issuedCount,
+        message: `쇼핑몰별 상품명 ${issuedCount}개 반영이 이미 완료되었습니다.`,
       });
     }
 
     if (["pending", "running"].includes(currentStatus) && currentRequestId) {
+      const issuedCount = issuedMallTitleCount(current.itemCount);
       const actual = record(
         await fetchKeywordShoplingDirectApplyResult(currentRequestId),
       );
@@ -119,19 +121,19 @@ export async function POST(request: NextRequest) {
           ok: true,
           status: "pending",
           requestId: currentRequestId,
-          itemCount: Number(current.itemCount ?? EXPECTED_MALL_TITLE_COUNT),
+          itemCount: issuedCount,
           runUrl: text(actual.runUrl),
           message: "기존 쇼핑몰별 상품명 반영 작업이 아직 진행 중입니다.",
         });
       }
-      if (completeMallSeoResult(actual)) {
+      if (completeMallSeoResult(actual, issuedCount)) {
         const now = new Date().toISOString();
         item.mallSeoApply = {
           ...current,
           status: "success",
           requestId: currentRequestId,
-          itemCount: EXPECTED_MALL_TITLE_COUNT,
-          message: "SEO Cloud 쇼핑몰별 상품명 29개 반영 완료",
+          itemCount: issuedCount,
+          message: `SEO Cloud 쇼핑몰별 상품명 ${issuedCount}개 반영 완료`,
           completedAt: now,
           updatedAt: now,
         };
@@ -148,10 +150,19 @@ export async function POST(request: NextRequest) {
           ok: true,
           status: "success",
           requestId: currentRequestId,
-          itemCount: EXPECTED_MALL_TITLE_COUNT,
+          itemCount: issuedCount,
           runUrl: text(actual.runUrl),
-          message: "쇼핑몰별 상품명 29개와 공통 검색어 10개 반영을 확인했습니다.",
+          message: `쇼핑몰별 상품명 ${issuedCount}개와 공통 검색어 10개 반영을 확인했습니다.`,
         });
+      }
+
+      if (issuedCount !== EXPECTED_MALL_TITLE_COUNT || text(actual.status) === "success") {
+        return Response.json({
+          ok: false,
+          code: "SHOPLING_MALL_SEO_RECEIPT_REVIEW",
+          message: "이전 상품명 작업과 현재 대상 수가 다릅니다. 재전송 전에 기존 접수를 확인하세요.",
+          requestId: currentRequestId,
+        }, { status: 409 });
       }
 
       const now = new Date().toISOString();
@@ -159,7 +170,7 @@ export async function POST(request: NextRequest) {
         ...current,
         status: "failed",
         requestId: currentRequestId,
-        itemCount: Number(current.itemCount ?? EXPECTED_MALL_TITLE_COUNT),
+        itemCount: issuedCount,
         message:
           text(actual.message) ||
           "기존 쇼핑몰별 상품명 반영 작업이 종료됐지만 완전 성공을 확인하지 못했습니다.",
@@ -203,7 +214,7 @@ export async function POST(request: NextRequest) {
       previousRequestId: currentRequestId || text(current.requestId),
       itemCount: started.plan.length,
       retryCount: isRetry ? retryCount + 1 : retryCount,
-      message: "SEO Cloud 상품명 재고 29개를 쇼핑몰별로 반영 중입니다.",
+      message: `SEO Cloud 상품명 재고 ${EXPECTED_MALL_TITLE_COUNT}개를 쇼핑몰별로 반영 중입니다.`,
       startedAt: now,
       updatedAt: now,
     };
@@ -225,8 +236,8 @@ export async function POST(request: NextRequest) {
       retryCount: Number(record(item.mallSeoApply).retryCount ?? 0),
       runUrl: started.runUrl || started.githubActionsUrl || "",
       message: isRetry
-        ? "중단된 기존 작업을 정리하고 쇼핑몰별 상품명 29개 자동 재시도를 시작했습니다."
-        : "쇼핑몰별 상품명 29개와 공통 검색어 10개 반영을 시작했습니다.",
+        ? `중단된 기존 작업을 정리하고 쇼핑몰별 상품명 ${EXPECTED_MALL_TITLE_COUNT}개 자동 재시도를 시작했습니다.`
+        : `쇼핑몰별 상품명 ${EXPECTED_MALL_TITLE_COUNT}개와 공통 검색어 10개 반영을 시작했습니다.`,
     });
   } catch (error) {
     return Response.json(

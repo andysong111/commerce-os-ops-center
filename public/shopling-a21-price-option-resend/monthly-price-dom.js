@@ -18,11 +18,11 @@ function collectMonthlyPricePage(goodsKey) {
 
   const names = {
     SMALL_00001: ["옥션"], SMALL_00002: ["지마켓", "G마켓"], SMALL_00003: ["11번가"], SMALL_00004: ["스마트스토어", "네이버스마트스토어"],
-    SMALL_00005: ["GS SHOP", "GS샵"], SMALL_00012: ["쿠팡"], SMALL_00014: ["카페24", "Cafe24"], SMALL_00019: ["신세계몰"],
+    SMALL_00005: ["GS SHOP", "GS샵"], SMALL_00012: ["쿠팡"], SMALL_00014: ["카페24", "Cafe24"], SMALL_00019: ["신세계몰(SSG)", "신세계몰", "SSG"],
     SMALL_00069: ["도매꾹"], SMALL_00071: ["도매창고"], SMALL_00101: ["카카오톡스토어", "카카오스토어"], SMALL_00107: ["오너클랜", "오늘클렌"],
     SMALL_00112: ["에이블리"], SMALL_00116: ["셀파"], SMALL_00130: ["롯데ON", "롯데온"], SMALL_00165: ["셀링콕"],
-    SMALL_00168: ["인터파크"], SMALL_00179: ["투비즈온"], SMALL_00180: ["도매아토즈"], SMALL_00188: ["셀러어스", "셀리어스"],
-    SMALL_00190: ["도매의신"], SMALL_00194: ["토스쇼핑"],
+    SMALL_00168: ["인터파크", "인큐텐"], SMALL_00177: ["온채널"], SMALL_00179: ["투비즈온"], SMALL_00180: ["도매아토즈"], SMALL_00188: ["셀러어스", "셀리어스"],
+    SMALL_00186: ["AliExpress"], SMALL_00190: ["도매의신"], SMALL_00191: ["TEMU"], SMALL_00194: ["토스쇼핑"],
   };
   const text = (value) => String(value ?? "").normalize("NFKC").replace(/\s+/g, " ").trim();
   const compact = (value) => text(value).replace(/\s+/g, "").toLowerCase();
@@ -46,7 +46,7 @@ function collectMonthlyPricePage(goodsKey) {
       const cells = [...row.querySelectorAll(":scope > th, :scope > td")];
       const labels = cells.map((cell) => compact(cell.textContent));
       const sell = labels.findIndex((s) => /^(판매가|판매가격)(\(원\))?$/.test(s));
-      const buy = labels.findIndex((s) => /^(매입가|매입가격|원가)(\(원\))?$/.test(s));
+      const buy = labels.findIndex((s) => /^(매입가|매입가격|매입가\(원가\)|원가)(\(원\))?$/.test(s));
       const list = labels.findIndex((s) => /^(소비자가|소비자가격)(\(원\))?$/.test(s));
       if (sell >= 0 && buy >= 0 && list >= 0) {
         mapping = { row, sell, buy, list };
@@ -125,11 +125,11 @@ function collectMonthlyRegisteredMarketPage(goodsKey) {
 
   const names = {
     SMALL_00001: ["옥션"], SMALL_00002: ["지마켓", "G마켓"], SMALL_00003: ["11번가"], SMALL_00004: ["스마트스토어", "네이버스마트스토어"],
-    SMALL_00005: ["GS SHOP", "GS샵"], SMALL_00012: ["쿠팡"], SMALL_00014: ["카페24", "Cafe24"], SMALL_00019: ["신세계몰"],
+    SMALL_00005: ["GS SHOP", "GS샵"], SMALL_00012: ["쿠팡"], SMALL_00014: ["카페24", "Cafe24"], SMALL_00019: ["신세계몰(SSG)", "신세계몰", "SSG"],
     SMALL_00069: ["도매꾹"], SMALL_00071: ["도매창고"], SMALL_00101: ["카카오톡스토어", "카카오스토어"], SMALL_00107: ["오너클랜", "오늘클렌"],
     SMALL_00112: ["에이블리"], SMALL_00116: ["셀파"], SMALL_00130: ["롯데ON", "롯데온"], SMALL_00165: ["셀링콕"],
-    SMALL_00168: ["인터파크"], SMALL_00179: ["투비즈온"], SMALL_00180: ["도매아토즈"], SMALL_00188: ["셀러어스", "셀리어스"],
-    SMALL_00190: ["도매의신"], SMALL_00194: ["토스쇼핑"],
+    SMALL_00168: ["인터파크", "인큐텐"], SMALL_00177: ["온채널"], SMALL_00179: ["투비즈온"], SMALL_00180: ["도매아토즈"], SMALL_00188: ["셀러어스", "셀리어스"],
+    SMALL_00186: ["AliExpress"], SMALL_00190: ["도매의신"], SMALL_00191: ["TEMU"], SMALL_00194: ["토스쇼핑"],
   };
   const text = (value) => String(value ?? "").normalize("NFKC").replace(/\s+/g, " ").trim();
   const compact = (value) => text(value).replace(/\s+/g, "").toLowerCase();

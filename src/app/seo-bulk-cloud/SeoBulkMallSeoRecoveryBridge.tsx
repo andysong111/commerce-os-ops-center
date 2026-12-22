@@ -1,4 +1,5 @@
 "use client";
+import { EXPECTED_MALL_TITLE_COUNT, issuedMallTitleCount } from "@/lib/productGroupMarketRegistry";
 
 import { useEffect } from "react";
 
@@ -8,7 +9,6 @@ const MALL_SEO_API = "/api/product-launch-tracker/shopling-mall-seo";
 const CHECK_INTERVAL_MS = 6000;
 const MAX_CONCURRENCY = 3;
 const EXPECTED_GOODS_KEY_COUNT = 6;
-const EXPECTED_MALL_TITLE_COUNT = 29;
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -104,15 +104,13 @@ export default function SeoBulkMallSeoRecoveryBridge() {
           if (disposed) return;
           try {
             const item = await readItem(itemId);
-            if (
-              goodsKeyCount(item) !== EXPECTED_GOODS_KEY_COUNT ||
-              mallTitleCount(item) !== EXPECTED_MALL_TITLE_COUNT
-            ) {
-              return;
-            }
             const mallSeo = record(item.mallSeoApply);
             const status = text(mallSeo.status);
             if (!["pending", "running", "failed"].includes(status)) return;
+            const count = status === "failed"
+              ? EXPECTED_MALL_TITLE_COUNT
+              : issuedMallTitleCount(mallSeo.itemCount);
+            if (goodsKeyCount(item) !== EXPECTED_GOODS_KEY_COUNT || mallTitleCount(item) !== count) return;
 
             await requestJson(MALL_SEO_API, {
               method: "POST",

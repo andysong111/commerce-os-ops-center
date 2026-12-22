@@ -1,3 +1,4 @@
+import { EXPECTED_MALL_TITLE_COUNT, issuedMallTitleCount } from "@/lib/productGroupMarketRegistry";
 import { createSupabaseAdminHeaders } from "@/lib/supabase/admin";
 import {
   verifiedMallPricesFromResult,
@@ -29,7 +30,6 @@ import {
 
 const MAX_ITEMS_PER_PULSE = 3;
 const MAX_POSTPROCESS_RETRIES = 2;
-const EXPECTED_MALL_TITLE_COUNT = 29;
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -54,13 +54,13 @@ function numeric(value: unknown) {
   return Number.isFinite(number) ? number : 0;
 }
 
-function completeMallSeoResult(value: unknown) {
+function completeMallSeoResult(value: unknown, expected: number) {
   const result = record(value);
   const summary = record(result.summary);
   return (
     text(result.status) === "success" &&
     summary.direct_apply_completed === true &&
-    numeric(summary.title_apply_success_count) >= EXPECTED_MALL_TITLE_COUNT
+    numeric(summary.title_apply_success_count) === expected
   );
 }
 
@@ -209,25 +209,33 @@ async function advanceMallSeo(item: UnknownRecord, now: string) {
   if (currentStatus === "success") return false;
 
   if (["pending", "running"].includes(currentStatus) && requestId) {
+    let issuedCount: number;
+    try {
+      issuedCount = issuedMallTitleCount(current.itemCount);
+    } catch {
+      // An unverified previous request must not trigger a new dispatch.
+      return false;
+    }
     const actual = await fetchKeywordShoplingDirectApplyResult(requestId);
-    if (completeMallSeoResult(actual)) {
+    if (completeMallSeoResult(actual, issuedCount)) {
       item.mallSeoApply = {
         ...current,
         status: "success",
         requestId,
-        itemCount: EXPECTED_MALL_TITLE_COUNT,
-        message: "SEO Cloud 쇼핑몰별 상품명 29개와 검색어 10개 반영 완료",
+        itemCount: issuedCount,
+        message: `SEO Cloud 쇼핑몰별 상품명 ${issuedCount}개와 검색어 10개 반영 완료`,
         completedAt: now,
         updatedAt: now,
       };
       return true;
     }
+    if (issuedCount !== EXPECTED_MALL_TITLE_COUNT) return false;
     if (terminalMallSeoFailure(actual)) {
       item.mallSeoApply = {
         ...current,
         status: "failed",
         requestId,
-        itemCount: EXPECTED_MALL_TITLE_COUNT,
+        itemCount: issuedCount,
         message: text(record(actual).message) || "쇼핑몰별 상품명 반영 결과를 확인하세요.",
         failedAt: now,
         updatedAt: now,
@@ -238,8 +246,8 @@ async function advanceMallSeo(item: UnknownRecord, now: string) {
       ...current,
       status: "pending",
       requestId,
-      itemCount: EXPECTED_MALL_TITLE_COUNT,
-      message: "쇼핑몰별 상품명 29개와 검색어 10개 반영 결과를 기다리고 있습니다.",
+      itemCount: issuedCount,
+      message: `쇼핑몰별 상품명 ${issuedCount}개와 검색어 10개 반영 결과를 기다리고 있습니다.`,
       updatedAt: now,
     };
     return true;
@@ -257,7 +265,7 @@ async function advanceMallSeo(item: UnknownRecord, now: string) {
       previousRequestId: requestId,
       itemCount: dispatch.plan.length,
       retryCount: currentStatus === "failed" ? retryCount + 1 : retryCount,
-      message: "상품등록 후 누락된 쇼핑몰별 상품명 29개와 검색어 10개 반영을 시작했습니다.",
+      message: `상품등록 후 누락된 쇼핑몰별 상품명 ${EXPECTED_MALL_TITLE_COUNT}개와 검색어 10개 반영을 시작했습니다.`,
       startedAt: now,
       updatedAt: now,
     };

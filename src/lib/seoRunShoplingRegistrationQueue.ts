@@ -1,3 +1,4 @@
+import { EXPECTED_MALL_TITLE_COUNT, hasCurrentMallTitleTargets } from "@/lib/productGroupMarketRegistry";
 import { randomUUID } from "node:crypto";
 import { createSupabaseAdminHeaders } from "@/lib/supabase/admin";
 import { reconcileProductLaunchNormalizedAfterLegacyItems } from "@/lib/productLaunchTrackerNormalizedLegacyReconcile";
@@ -31,7 +32,6 @@ const UPLOAD_JOB_TABLE = "product_launch_upload_jobs";
 const DEFAULT_MAX_STARTS = 5;
 const DEFAULT_MAX_MONITORS = 100;
 const MAX_TRANSIENT_RETRIES = 3;
-const EXPECTED_MALL_TITLE_COUNT = 29;
 
 const CHANNEL_SUFFIX: Record<string, string> = {
   wholesale1: "a",
@@ -110,7 +110,7 @@ function normalizeSeoFinal(value: unknown) {
       title: text(row.title),
     }))
     .filter((row) => row.title);
-  if (searchKeywords.length !== 10 || mallTitles.length !== EXPECTED_MALL_TITLE_COUNT) {
+  if (searchKeywords.length !== 10 || !hasCurrentMallTitleTargets(mallTitles)) {
     return null;
   }
   return {
@@ -392,7 +392,7 @@ async function startRegistrationRun(
     if (itemIndex < 0) throw new Error("서버 저장본에서 출시 상품을 찾지 못했습니다.");
 
     const seoFinal = normalizeSeoFinal(run.result_payload);
-    if (!seoFinal) throw new Error(`${run.model_number}: FINAL RESULT 10개/29개가 완성되지 않았습니다.`);
+    if (!seoFinal) throw new Error(`${run.model_number}: FINAL RESULT 10개/${EXPECTED_MALL_TITLE_COUNT}개가 완성되지 않았습니다.`);
 
     let item = await withSavedLaunchDispatch({ ...items[itemIndex] },run.owner_id);
     const previousSnapshot = record(currentPayload.previous);

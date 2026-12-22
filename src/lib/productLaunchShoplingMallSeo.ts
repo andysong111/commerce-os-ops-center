@@ -1,4 +1,4 @@
-import { PRODUCT_GROUP_MARKET_REGISTRY } from "@/lib/productGroupMarketRegistry";
+import { PRODUCT_GROUP_MARKET_REGISTRY, hasCurrentMallTitleTargets } from "@/lib/productGroupMarketRegistry";
 import {
   dispatchKeywordShoplingDirectApply,
   KEYWORD_SHOPLING_DIRECT_APPLY_CONFIRMATION,
@@ -91,6 +91,14 @@ export function buildProductLaunchMallSeoPlan(
       throw new Error(`쇼핑몰별 상품명 대상이 중복되었습니다: ${target}`);
     }
     titleByTarget.set(target, title);
+  }
+
+  if (!hasCurrentMallTitleTargets(mallTitles.map((row) => ({
+    productGroup: text(row.productGroup),
+    mallKey: text(row.mallKey),
+    accountIdLabel: text(row.accountIdLabel),
+  })))) {
+    throw new Error("쇼핑몰별 상품명 대상과 현재 상품그룹·판매 계정이 일치하지 않습니다.");
   }
 
   const plan = PRODUCT_GROUP_MARKET_REGISTRY.map((market) => {

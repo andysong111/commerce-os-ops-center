@@ -1,4 +1,6 @@
-import { inferProductGroupFromPtnGoodsCd, type ProductGroupInference } from "./productGroup";
+import { INTERNAL_PRICE_GROUP_MALLS, type InternalPriceGroup } from "./internalChinaPriceGroupPolicy.ts";
+import { SHOPLING_PRICE_MODIFY_MALL_COUNT } from "./shoplingPriceMarkets.ts";
+import { inferProductGroupFromPtnGoodsCd, type ProductGroupInference } from "./productGroup.ts";
 
 export type ProductLaunchUploadRow = {
   row?: string | number;
@@ -433,7 +435,7 @@ export function buildGoodsKeyGroupJson(rows: ProductLaunchUploadRow[]) {
   return JSON.stringify(buildGoodsKeyProductGroupMap(rows));
 }
 
-export const FULL_PRICE_POLICY_MALL_COUNT = 24;
+export const FULL_PRICE_POLICY_MALL_COUNT = SHOPLING_PRICE_MODIFY_MALL_COUNT;
 
 export function expectedPriceModifyUpdateCount(goodsKeyProductGroupMap: Record<string, string>) {
   return Object.keys(goodsKeyProductGroupMap).length * FULL_PRICE_POLICY_MALL_COUNT;
@@ -455,8 +457,10 @@ export function expectedLaunchApplyCount(goodsKeys: string[], goodsKeyGroupMap: 
 }
 
 export function getMarketsForLaunchProductGroup(productGroup: string) {
-  const counts: Record<string, number> = { "도매1": 10, "도매2": 4, "도매3": 4, "도매4": 1, "소매1": 12, "소매2": 5 };
-  return counts[productGroup.trim()] ?? 0;
+  const group = productGroup.trim();
+  return Object.hasOwn(INTERNAL_PRICE_GROUP_MALLS, group)
+    ? INTERNAL_PRICE_GROUP_MALLS[group as InternalPriceGroup].length
+    : 0;
 }
 
 export function isGithubCredentialError(value: unknown) {

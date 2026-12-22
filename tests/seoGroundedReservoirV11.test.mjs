@@ -232,7 +232,7 @@ test("V11 희소 보충어는 기준 하향이 아니라 기존 STEP4+V10 안전
   assert.match(recovery, /FORBIDDEN_SYNTHETIC_FRAGMENTS/);
 });
 
-test("V11은 AAA442형 희소 키워드에서도 29개를 만들고 커버리지는 전체 포트폴리오에서 보장한다", () => {
+test("V11은 AAA442형 희소 키워드에서도 30개를 만들고 커버리지는 전체 포트폴리오에서 보장한다", () => {
   const finalKeywords = ["받침대", "받침대4개"];
   const result = composeFreshKeywordElonMallTitles({
     markets: PRODUCT_GROUP_MARKET_REGISTRY,
@@ -248,14 +248,14 @@ test("V11은 AAA442형 희소 키워드에서도 29개를 만들고 커버리지
     variationSeed: "aaa442-v11-regression",
   });
 
-  assert.equal(result.rows.length, 29);
+  assert.equal(result.rows.length, 30);
   assert.equal(sameMallTitlesAreUnique(result.rows), true);
   assert.equal(portfolioCovers(result.rows, finalKeywords), true);
   assert.equal(result.keywordCoverageCount, finalKeywords.length);
   assert.equal(result.keywordCoverageTotal, finalKeywords.length);
 });
 
-test("V11은 AAA481형 복수 최종키워드를 각 1행 몰에 모두 강요하지 않고 29행 전체에서 빠짐없이 쓴다", () => {
+test("V11은 AAA481형 복수 최종키워드를 각 1행 몰에 모두 강요하지 않고 30행 전체에서 빠짐없이 쓴다", () => {
   const finalKeywords = [
     "스트라이프버킷햇",
     "벙거지버킷햇",
@@ -275,7 +275,7 @@ test("V11은 AAA481형 복수 최종키워드를 각 1행 몰에 모두 강요�
     variationSeed: "aaa481-v11-portfolio-coverage",
   });
 
-  assert.equal(result.rows.length, 29);
+  assert.equal(result.rows.length, 30);
   assert.equal(sameMallTitlesAreUnique(result.rows), true);
   assert.equal(portfolioCovers(result.rows, finalKeywords), true);
 });
@@ -295,7 +295,7 @@ test("V11은 AAA488형 단일 핵심어도 검증된 modelName 조각으로 같�
     variationSeed: "aaa488-v11-regression",
   });
 
-  assert.equal(result.rows.length, 29);
+  assert.equal(result.rows.length, 30);
   assert.equal(sameMallTitlesAreUnique(result.rows), true);
   assert.equal(portfolioCovers(result.rows, ["커버"]), true);
 });

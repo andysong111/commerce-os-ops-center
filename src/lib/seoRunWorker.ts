@@ -1,3 +1,4 @@
+import { EXPECTED_MALL_TITLE_COUNT } from "@/lib/productGroupMarketRegistry";
 import { loadSeoBulkShoplingSource } from "@/lib/seoBulkShoplingSource";
 import { normalizeSeoBulkCollectionMode, seoBulkSourceLabel } from "@/lib/seoBulkSourceFallback";
 import {
@@ -215,7 +216,7 @@ async function composeFinalWithRecovery(input: KeywordElonBulkComposeInput) {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (
-      !/FINAL 검색어가 10개가 아닙니다|상품명용 우수 키워드가 부족합니다|검증 키워드만으로 .*상품명 .*만들 수 없습니다|쇼핑몰별 상품명이 29개가 아닙니다/.test(
+      !/FINAL 검색어가 10개가 아닙니다|상품명용 우수 키워드가 부족합니다|검증 키워드만으로 .*상품명 .*만들 수 없습니다|쇼핑몰별 상품명이 \d+개가 아닙니다/.test(
         message,
       )
     ) {
@@ -479,7 +480,7 @@ async function executeStage(
       stage: "compose_final",
       stage_index: 7,
       progress_percent: 88,
-      message: "FINAL 기본 상품명 생성 완료 · 검색어 10개/쇼핑몰 29개 조립 대기",
+      message: `FINAL 기본 상품명 생성 완료 · 검색어 10개/쇼핑몰 ${EXPECTED_MALL_TITLE_COUNT}개 조립 대기`,
       checkpoint_payload: { ...state, titleResult },
     });
   }

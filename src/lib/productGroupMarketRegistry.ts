@@ -20,6 +20,7 @@ export const PRODUCT_GROUP_MARKET_REGISTRY: ProductGroupMarketAccount[] = [
   ["도매1","a",wholesale,"오너클랜","B2B쇼핑몰","SMALL_00107","2010022841"],
   ["도매1","a",wholesale,"셀파","B2B쇼핑몰","SMALL_00116","andy8010"],
   ["도매1","a",wholesale,"투비즈온","B2B쇼핑몰","SMALL_00179","andy801"],
+  ["도매1","a",wholesale,"온채널","B2B쇼핑몰","SMALL_00177","andy8010@naver.com"],
   ["도매2","b",wholesale,"도매꾹","B2B쇼핑몰","SMALL_00069","buzz1237"],
   ["도매2","b",wholesale,"오너클랜","B2B쇼핑몰","SMALL_00107","2010024263"],
   ["도매2","b",wholesale,"셀파","B2B쇼핑몰","SMALL_00116","andy80101"],
@@ -33,7 +34,7 @@ export const PRODUCT_GROUP_MARKET_REGISTRY: ProductGroupMarketAccount[] = [
   ["소매1","e",retail,"스마트스토어","오픈마켓","SMALL_00004","andy8010@naver.com"],
   ["소매1","e",retail,"GS SHOP","홈쇼핑","SMALL_00005","1053784"],
   ["소매1","e",retail,"쿠팡","오픈마켓","SMALL_00012","andy801"],
-  ["소매1","e",retail,"신세계몰","종합몰","SMALL_00019","andy8010@naver.com"],
+  ["소매1","e",retail,"신세계몰(SSG)","종합몰","SMALL_00019","andy8010@naver.com"],
   ["소매1","e",retail,"카카오톡 스토어","오픈마켓","SMALL_00101","andy8010@navercom 동네일등"],
   ["소매1","e",retail,"에이블리","전문몰","SMALL_00112","andy8010@naver.com"],
   ["소매1","e",retail,"롯데ON","오픈마켓","SMALL_00130","andy801"],
@@ -65,4 +66,37 @@ export function getMarketsForGroupSuffix(groupSuffix: string): ProductGroupMarke
 
 export function getShoppingMallIdsForProductGroup(productGroup: string): string[] {
   return getMarketsForProductGroup(productGroup).map((account) => account.mallKey);
+}
+
+export const EXPECTED_MALL_TITLE_COUNT = PRODUCT_GROUP_MARKET_REGISTRY.length;
+
+export const SEO_TITLE_GROUP_QUOTAS = {
+  도매1: getMarketsForProductGroup("도매1").length,
+  도매2: getMarketsForProductGroup("도매2").length,
+  도매3: getMarketsForProductGroup("도매3").length,
+  도매4: getMarketsForProductGroup("도매4").length,
+  소매1: getMarketsForProductGroup("소매1").length,
+  소매2: getMarketsForProductGroup("소매2").length,
+} as const;
+
+// Issued requests keep their original scope even after a registry change.
+// Only newly constructed plans may use today's list of accounts.
+export function issuedMallTitleCount(value: unknown): number {
+  const count = Number(value);
+  if (count === 29 || count === EXPECTED_MALL_TITLE_COUNT) return count;
+  throw new Error("기존 상품명 작업의 대상 수가 불명확합니다. 원래 접수를 확인하세요.");
+}
+
+export function hasCurrentMallTitleTargets(
+  rows: ReadonlyArray<{productGroup: string; mallKey: string; accountIdLabel?: string}>,
+) {
+  if (rows.length !== EXPECTED_MALL_TITLE_COUNT) return false;
+  const remaining = new Map(PRODUCT_GROUP_MARKET_REGISTRY.map(
+    (market) => [market.productGroup + ":" + market.mallKey, market.accountIdLabel],
+  ));
+  return rows.every((row) => {
+    const key = row.productGroup + ":" + row.mallKey;
+    if (row.accountIdLabel && remaining.get(key) !== row.accountIdLabel) return false;
+    return remaining.delete(key);
+  }) && remaining.size === 0;
 }

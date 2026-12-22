@@ -1,4 +1,5 @@
 "use client";
+import { SHOPLING_PRICE_MODIFY_MALL_COUNT } from "@/lib/shoplingPriceMarkets";
 
 import { ChangeEvent, useCallback, useEffect, useRef, useState } from "react";
 import { ShoplingPriceModifyBulkErrorPanel } from "@/components/shopling-price-modify-runner/ShoplingPriceModifyBulkErrorPanel";
@@ -480,7 +481,7 @@ export function ShoplingPriceModifyBulkInputPreview() {
         ["유효 goods_key 수", preview.validCount],
         ["중복 제거 수", preview.duplicateCount],
         ["invalid 수", preview.invalidCount],
-        ["예상 쇼핑몰 가격 수정 행 수", preview.validCount * 24],
+        ["예상 쇼핑몰 가격 수정 행 수", preview.validCount * SHOPLING_PRICE_MODIFY_MALL_COUNT],
         ["카나리 크기", Math.min(preview.validCount, 10)],
         ["일반 청크 크기", 50],
         ["총 청크 수", plannedShoplingPriceBulkChunkCount(preview.validCount)],

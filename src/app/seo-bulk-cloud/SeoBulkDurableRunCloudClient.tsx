@@ -1,4 +1,5 @@
 "use client";
+import { EXPECTED_MALL_TITLE_COUNT } from "@/lib/productGroupMarketRegistry";
 
 import Link from "next/link";
 import { seoBulkSourceLabel } from "@/lib/seoBulkSourceFallback";
@@ -182,7 +183,7 @@ function normalizeSeoFinal(value: unknown): SeoFinal | null {
       title: text(row.title),
     }))
     .filter((row) => row.title);
-  if (searchKeywords.length !== 10 || mallTitles.length !== 29) return null;
+  if (searchKeywords.length !== 10 || mallTitles.length !== EXPECTED_MALL_TITLE_COUNT) return null;
   return {
     productName: text(source.productName),
     groupProductNames: Object.fromEntries(
@@ -1014,7 +1015,7 @@ export default function SeoBulkDurableRunCloudClient() {
 
               <details className="mt-4 rounded-xl border border-slate-200 bg-slate-50">
                 <summary className="cursor-pointer px-4 py-3 text-sm font-black text-slate-700">
-                  상품명·쇼핑몰 29개·서버 체크포인트 정보 펼치기
+                  상품명·쇼핑몰 {EXPECTED_MALL_TITLE_COUNT}개·서버 체크포인트 정보 펼치기
                 </summary>
                 <div className="border-t border-slate-200 p-4 text-sm">
                   <div className="grid gap-3 md:grid-cols-3">
@@ -1058,7 +1059,7 @@ export default function SeoBulkDurableRunCloudClient() {
                           ))}
                       </div>
                       <div className="mt-5 font-black text-slate-700">
-                        쇼핑몰별 상품명 29/29
+                        쇼핑몰별 상품명 {EXPECTED_MALL_TITLE_COUNT}/{EXPECTED_MALL_TITLE_COUNT}
                       </div>
                       <div className="mt-2 max-h-80 overflow-auto rounded-lg border border-slate-200 bg-white">
                         {seoFinal.mallTitles.map((row, titleIndex) => (

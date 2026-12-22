@@ -1,3 +1,4 @@
+import { EXPECTED_MALL_TITLE_COUNT } from "@/lib/productGroupMarketRegistry";
 import type { CommerceModule } from "@/lib/moduleRegistry";
 
 export const keywordEngineElonLabModule: CommerceModule = {
@@ -12,7 +13,7 @@ export const keywordEngineElonLabModule: CommerceModule = {
   inputType:
     "상품출시 진행관리에서 선택한 1~50개 상품, 1688 중국 원본 링크",
   outputType:
-    "상품별 FINAL 검색어 10개, 도매·소매 기준 상품명 6개, 쇼핑몰별 상품명 29개, Shopling 일괄등록 결과",
+    `상품별 FINAL 검색어 10개, 도매·소매 기준 상품명 6개, 쇼핑몰별 상품명 ${EXPECTED_MALL_TITLE_COUNT}개, Shopling 일괄등록 결과`,
   historySupport: true,
   externalProject: false,
   note:

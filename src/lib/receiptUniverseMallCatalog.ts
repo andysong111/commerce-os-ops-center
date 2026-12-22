@@ -18,7 +18,7 @@ export const shoplingCatalogMarkets: Readonly<Record<string, string>> = {
   SMALL_00016: "고도몰",
   SMALL_00017: "인터파크(OM)",
   SMALL_00018: "롯데닷컴",
-  SMALL_00019: "신세계몰",
+  SMALL_00019: "신세계몰(SSG)",
   SMALL_00020: "이마트몰",
   SMALL_00021: "AK MALL",
   SMALL_00022: "하프클럽",
@@ -132,6 +132,8 @@ export const shoplingCatalogMarkets: Readonly<Record<string, string>> = {
   SMALL_00172: "쇼피(KRSC)",
   SMALL_00173: "올웨이즈",
   SMALL_00174: "보고플레이",
+  // Shopling A15/A17, 2026-12-22. Not yet listed in the archived API manual.
+  SMALL_00177: "온채널",
   SMALL_00179: "투비즈온",
   SMALL_00180: "도매아토즈",
   SMALL_00188: "셀리어스",

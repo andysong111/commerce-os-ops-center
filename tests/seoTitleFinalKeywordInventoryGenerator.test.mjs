@@ -20,17 +20,17 @@ const KEYWORDS = [
   "발판",
 ];
 
-test("확장 재료가 없어도 FINAL 키워드는 유지하고 145개 긴 상품명 재고를 우선 생성한다", () => {
+test("확장 재료가 없어도 FINAL 키워드는 유지하고 150개 긴 상품명 재고를 우선 생성한다", () => {
   const result = generateFinalKeywordOnlySeoTitleInventory({
     finalKeywords: KEYWORDS,
     rounds: 5,
   });
 
-  assert.equal(result.targetCount, 145);
-  assert.equal(result.generatedCount, 145);
+  assert.equal(result.targetCount, 150);
+  assert.equal(result.generatedCount, 150);
   assert.equal(
     new Set(result.candidates.map((row) => row.titleFingerprint)).size,
-    145,
+    150,
   );
   assert.ok(
     result.warnings.includes(

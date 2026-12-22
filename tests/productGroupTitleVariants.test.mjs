@@ -8,7 +8,7 @@ function source(productGroup = "도매1") { return { goodsKey: "G1", productGrou
 function row(productGroup = "도매1", goodsKey = "G1") { return { ...source(productGroup), goodsKey, mallKey: "SMALL_00004", originalTitle: "미니 스텐 수납 정리 주방 세트", recommendedTitle: "미니 스텐 수납 정리 주방 세트 게임패드 컨트롤러", originalSiteSrch: "미니, 수납", recommendedSiteSrch: "미니, 스텐, 수납, 정리, 주방, 세트, 깔끔, 게임패드, 컨트롤러, 조이스틱", editedTitle: "미니 스텐 수납 정리 주방 세트 게임패드 컨트롤러", editedSiteSrch: "미니, 스텐, 수납, 정리, 주방, 세트, 깔끔, 게임패드, 컨트롤러, 조이스틱", editedMallKey: "SMALL_00004", reviewStatus: "approved", classification: "manual_review", sourceRowIndex: 1, ptnGoodsCd: "PTN", groupSuffix: productGroup === "도매4" ? "d" : productGroup === "소매1" ? "e" : "a", productGroupStatus: "ok", blockReason: "", warningFlags: "", manualCandidateKeywords: "" }; }
 
 const EXPECTED_AUTOMATED_MALL_IDS = {
-  도매1: ["SMALL_00014", "SMALL_00069", "SMALL_00107", "SMALL_00116", "SMALL_00179"],
+  도매1: ["SMALL_00014", "SMALL_00069", "SMALL_00107", "SMALL_00116", "SMALL_00179", "SMALL_00177"],
   도매2: ["SMALL_00069", "SMALL_00107", "SMALL_00116"],
   도매3: ["SMALL_00069", "SMALL_00107", "SMALL_00116"],
   도매4: ["SMALL_00069"],
@@ -50,7 +50,7 @@ test("group and mall title variants are differentiated and safe", () => {
 });
 
 test("apply plan expansion counts, blocking, and duplicate goods/mall removal", () => {
-  assert.equal(buildExpandedGroupMarketApplyItems([row("도매1")], true).items.length, 5);
+  assert.equal(buildExpandedGroupMarketApplyItems([row("도매1")], true).items.length, 6);
   assert.equal(buildExpandedGroupMarketApplyItems([row("도매2")], true).items.length, 3);
   assert.equal(buildExpandedGroupMarketApplyItems([row("도매3")], true).items.length, 3);
   assert.equal(buildExpandedGroupMarketApplyItems([row("소매1")], true).items.length, 12);

@@ -1,3 +1,4 @@
+import { EXPECTED_MALL_TITLE_COUNT } from "@/lib/productGroupMarketRegistry";
 import { NextRequest } from "next/server";
 import { createSupabaseAdminHeaders } from "@/lib/supabase/admin";
 import { dispatchProductLaunchMallSeo } from "@/lib/productLaunchShoplingMallSeo";
@@ -477,7 +478,7 @@ async function startMallSeoApply(
       status: "pending",
       requestId: dispatch.requestId,
       itemCount: dispatch.plan.length,
-      message: "상품등록 완료 후 SEO Cloud 쇼핑몰별 상품명 29개 반영을 시작했습니다.",
+      message: `상품등록 완료 후 SEO Cloud 쇼핑몰별 상품명 ${EXPECTED_MALL_TITLE_COUNT}개 반영을 시작했습니다.`,
       startedAt: completedAt,
       updatedAt: completedAt,
     };

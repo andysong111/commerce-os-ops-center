@@ -1,3 +1,4 @@
+import { EXPECTED_MALL_TITLE_COUNT, hasCurrentMallTitleTargets } from "@/lib/productGroupMarketRegistry";
 import { normalizeProductLaunchOptionNames } from "@/lib/productLaunchOptionNames";
 import { randomUUID } from "node:crypto";
 import { createSupabaseAdminHeaders } from "@/lib/supabase/admin";
@@ -21,7 +22,6 @@ import type { SeoRunJobRow } from "@/lib/seoRunJobServer";
 import { wakeOpsDispatchTask } from "@/lib/opsAdaptiveDispatcher";
 
 const UPLOAD_JOB_TABLE = "product_launch_upload_jobs";
-const EXPECTED_MALL_TITLE_COUNT = 29;
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -76,7 +76,7 @@ function normalizeSeoFinal(value: unknown) {
       title: text(row.title),
     }))
     .filter((row) => row.title);
-  if (searchKeywords.length !== 10 || mallTitles.length !== EXPECTED_MALL_TITLE_COUNT) {
+  if (searchKeywords.length !== 10 || !hasCurrentMallTitleTargets(mallTitles)) {
     return null;
   }
   return {
@@ -161,7 +161,7 @@ export async function startLegacySeoShoplingRegistration(
   }
   const seoFinal = normalizeSeoFinal(run.result_payload);
   if (!seoFinal) {
-    throw new Error(`${run.model_number}: FINAL RESULT 10개/29개가 완성되지 않았습니다.`);
+    throw new Error(`${run.model_number}: FINAL RESULT 10개/${EXPECTED_MALL_TITLE_COUNT}개가 완성되지 않았습니다.`);
   }
 
   await patchLegacySeoRegistrationStatus(context, [run.run_id], {

@@ -1,4 +1,5 @@
 "use client";
+import { EXPECTED_MALL_TITLE_COUNT } from "@/lib/productGroupMarketRegistry";
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -232,7 +233,7 @@ function normalizeSeoFinal(value: unknown): SeoFinal | null {
       title: text(row.title),
     }))
     .filter((row) => row.title);
-  if (searchKeywords.length !== 10 || mallTitles.length !== 29) return null;
+  if (searchKeywords.length !== 10 || mallTitles.length !== EXPECTED_MALL_TITLE_COUNT) return null;
   return {
     productName: text(source.productName),
     groupProductNames: Object.fromEntries(
@@ -578,7 +579,7 @@ export default function SeoBulkRunCloudClient() {
       });
       const titleResult = requireObject<KeywordElonTitleResult>(titleBody.titleResult, "FINAL 상품명");
 
-      updateRun(row.runId, { generationMessage: "FINAL · 검색어 10개/쇼핑몰 29개 조립 중…" });
+      updateRun(row.runId, { generationMessage: `FINAL · 검색어 10개/쇼핑몰 ${EXPECTED_MALL_TITLE_COUNT}개 조립 중…` });
       const composed = await requestJson<{ ok?: boolean; result?: unknown }>(KEYWORD_API, {
         method: "POST",
         body: JSON.stringify({
@@ -599,7 +600,7 @@ export default function SeoBulkRunCloudClient() {
       });
       const result = record(composed.result);
       const seoFinal = normalizeSeoFinal(record(result).seoFinal);
-      if (!seoFinal) throw new Error("FINAL RESULT 검증 실패 · 검색어 10개/쇼핑몰명 29개 조건을 만족하지 못했습니다.");
+      if (!seoFinal) throw new Error(`FINAL RESULT 검증 실패 · 검색어 10개/쇼핑몰명 ${EXPECTED_MALL_TITLE_COUNT}개 조건을 만족하지 못했습니다.`);
       const patch: Partial<RunRow> = {
         item,
         generationStatus: "ready",
@@ -916,7 +917,7 @@ export default function SeoBulkRunCloudClient() {
               ) : null}
 
               <details className="mt-4 rounded-xl border border-slate-200 bg-slate-50">
-                <summary className="cursor-pointer px-4 py-3 text-sm font-black text-slate-700">상품명·쇼핑몰 29개·회차 정보 펼치기</summary>
+                <summary className="cursor-pointer px-4 py-3 text-sm font-black text-slate-700">상품명·쇼핑몰 {EXPECTED_MALL_TITLE_COUNT}개·회차 정보 펼치기</summary>
                 <div className="border-t border-slate-200 p-4 text-sm">
                   <div className="grid gap-3 md:grid-cols-2">
                     <div><span className="font-black text-slate-600">회차 ID</span><div className="mt-1 break-all text-xs">{row.runId}</div></div>
@@ -933,7 +934,7 @@ export default function SeoBulkRunCloudClient() {
                           </div>
                         ))}
                       </div>
-                      <div className="mt-4 font-black text-slate-700">쇼핑몰별 상품명 {row.seoFinal.mallTitles.length}/29</div>
+                      <div className="mt-4 font-black text-slate-700">쇼핑몰별 상품명 {row.seoFinal.mallTitles.length}/{EXPECTED_MALL_TITLE_COUNT}</div>
                       <div className="mt-2 max-h-64 overflow-auto rounded-xl border border-slate-200 bg-white">
                         {row.seoFinal.mallTitles.map((mall, mallIndex) => (
                           <div key={`${row.runId}-${mallIndex}`} className="grid gap-1 border-b border-slate-100 px-3 py-2 last:border-b-0 md:grid-cols-[220px_1fr]">

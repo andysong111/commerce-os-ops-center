@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 
 import { composeKeywordElonSafeMallTitles } from "@/lib/keywordEngineElonMallTitleSafeComposer";
-import { PRODUCT_GROUP_MARKET_REGISTRY } from "@/lib/productGroupMarketRegistry";
+import { PRODUCT_GROUP_MARKET_REGISTRY, EXPECTED_MALL_TITLE_COUNT } from "@/lib/productGroupMarketRegistry";
 
 const BATCH_STORAGE_KEY = "commerceOs.seoBulkCloud.batch.v1";
 const NORMALIZED_API = "/api/product-launch-tracker/normalized-optimized";
@@ -120,7 +120,7 @@ async function repairItem(itemId: string) {
   const modelName = text(seoFinal.productName);
   const searchKeywords = stringList(seoFinal.searchKeywords, 20);
   const mallTitles = readMallTitles(seoFinal.mallTitles);
-  if (!modelName || searchKeywords.length !== 10 || mallTitles.length !== 29) return false;
+  if (!modelName || searchKeywords.length !== 10 || mallTitles.length !== EXPECTED_MALL_TITLE_COUNT) return false;
 
   const composed = composeKeywordElonSafeMallTitles({
     markets: PRODUCT_GROUP_MARKET_REGISTRY,

@@ -54,20 +54,20 @@ function rejectsCode(callback, code) {
   assert.throws(callback, (error) => error?.code === code);
 }
 
-test("the Commerce OS registry resolves to 29 unique market accounts", () => {
-  assert.equal(SEO_MARKET_CAPACITY_ACCOUNTS.length, 29);
+test("the Commerce OS registry resolves to 30 unique market accounts", () => {
+  assert.equal(SEO_MARKET_CAPACITY_ACCOUNTS.length, 30);
   assert.equal(
     new Set(
       SEO_MARKET_CAPACITY_ACCOUNTS.map((account) => account.marketAccountKey),
     ).size,
-    29,
+    30,
   );
 });
 
-test("a full verified snapshot prepares all 29 rows", () => {
+test("a full verified snapshot prepares all 30 rows", () => {
   const snapshot = prepareSeoMarketCapacitySnapshot(payload(), NOW);
-  assert.equal(snapshot.rows.length, 29);
-  assert.equal(snapshot.suppliedCount, 29);
+  assert.equal(snapshot.rows.length, 30);
+  assert.equal(snapshot.suppliedCount, 30);
   assert.equal(snapshot.missingCount, 0);
   assert.ok(snapshot.rows.every((row) => row.observation_status === "verified"));
 });
@@ -80,12 +80,12 @@ test("a partial collector result fills every missing account as unknown", () => 
     payload({ observations: supplied }),
     NOW,
   );
-  assert.equal(snapshot.rows.length, 29);
+  assert.equal(snapshot.rows.length, 30);
   assert.equal(snapshot.suppliedCount, 2);
-  assert.equal(snapshot.missingCount, 27);
+  assert.equal(snapshot.missingCount, 28);
   assert.equal(
     snapshot.rows.filter((row) => row.observation_status === "unknown").length,
-    27,
+    28,
   );
 });
 
@@ -219,7 +219,7 @@ test("exact readback verifies identity, values and snapshot time", () => {
   const rows = storedRows(snapshot);
   assert.deepEqual(verifySeoMarketCapacitySnapshotReadback(snapshot, rows), {
     ok: true,
-    matchedCount: 29,
+    matchedCount: 30,
     reasonCode: "CAPACITY_READBACK_VERIFIED",
   });
 
@@ -227,4 +227,18 @@ test("exact readback verifies identity, values and snapshot time", () => {
   const mismatch = verifySeoMarketCapacitySnapshotReadback(snapshot, rows);
   assert.equal(mismatch.ok, false);
   assert.equal(mismatch.reasonCode, "CAPACITY_READBACK_VALUE_MISMATCH");
+});
+
+test("an empty account is retained without inventing a listing limit", () => {
+  const account = SEO_MARKET_CAPACITY_ACCOUNTS.find(a => a.marketCode === "SMALL_00177");
+  assert.equal(account.marketName, "온채널");
+  const snapshot = prepareSeoMarketCapacitySnapshot(payload({ observations: [
+    observation(account, { activeListingCount: 0, inFlightCount: 0 }),
+  ] }), NOW);
+  const found = snapshot.rows.find((r) => r.market_account_key === account.marketAccountKey);
+  assert.equal(found.active_listing_count, 0);
+  assert.equal(found.observation_status, "verified");
+  const missing = snapshot.rows.find((r) => r.market_account_key !== account.marketAccountKey);
+  assert.equal(missing.maximum_listing_count, null);
+  assert.equal(missing.observation_status, "unknown");
 });

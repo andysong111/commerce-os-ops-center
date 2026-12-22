@@ -1,4 +1,5 @@
 "use client";
+import { EXPECTED_MALL_TITLE_COUNT } from "@/lib/productGroupMarketRegistry";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -171,8 +172,8 @@ function buildSeoFinal(detail: UnknownRecord, executionPlan: UnknownRecord[]) {
   if (commonSearchKeywords.length !== 10) {
     throw new Error("상품명 원장의 공통 검색어가 정확히 10개가 아닙니다.");
   }
-  if (executionPlan.length !== 29) {
-    throw new Error(`상품명 재고 출고 수량이 29개가 아닙니다. 현재 ${executionPlan.length}개`);
+  if (executionPlan.length !== EXPECTED_MALL_TITLE_COUNT) {
+    throw new Error(`상품명 재고 출고 수량이 ${EXPECTED_MALL_TITLE_COUNT}개가 아닙니다. 현재 ${executionPlan.length}개`);
   }
 
   const groupProductNames: Record<string, string> = {};
@@ -271,7 +272,7 @@ export default function SeoBulkInventoryReregisterBridge() {
 
     setProgress((current) => ({
       ...current,
-      [target.id]: { status: "running", message: "상품명 재고 29개 예약 중" },
+      [target.id]: { status: "running", message: `상품명 재고 ${EXPECTED_MALL_TITLE_COUNT}개 예약 중` },
     }));
 
     const ledger = await findLedger(target.id, target.modelNumber);
@@ -279,7 +280,7 @@ export default function SeoBulkInventoryReregisterBridge() {
     const detail = await readLedgerDetail(ledgerId);
     const stats = record(detail.stats);
     if (Number(stats.full_market_rounds_available ?? 0) < 1) {
-      throw new Error(`${model}: 추가등록 가능한 상품명 재고 1회차(29개)가 부족합니다.`);
+      throw new Error(`${model}: 추가등록 가능한 상품명 재고 1회차(${EXPECTED_MALL_TITLE_COUNT}개)가 부족합니다.`);
     }
 
     const reserved = await requestJson<{
@@ -323,7 +324,7 @@ export default function SeoBulkInventoryReregisterBridge() {
       const seoFinal = buildSeoFinal(record(detail), executionPlan);
       setProgress((current) => ({
         ...current,
-        [target.id]: { status: "running", message: "새 상품명 29개 적용 · 추가등록 준비" },
+        [target.id]: { status: "running", message: `새 상품명 ${EXPECTED_MALL_TITLE_COUNT}개 적용 · 추가등록 준비` },
       }));
       await patchItem(
         target.id,
@@ -394,7 +395,7 @@ export default function SeoBulkInventoryReregisterBridge() {
       );
       setProgress((current) => ({
         ...current,
-        [target.id]: { status: "success", message: "새 6채널 추가등록 완료 · 재고 29개 사용처리" },
+        [target.id]: { status: "success", message: `새 6채널 추가등록 완료 · 재고 ${EXPECTED_MALL_TITLE_COUNT}개 사용처리` },
       }));
     } catch (runError) {
       const detailMessage = runError instanceof Error ? runError.message : "추가등록 실패";
@@ -440,7 +441,7 @@ export default function SeoBulkInventoryReregisterBridge() {
   const runAll = useCallback(async () => {
     if (!eligible.length || running) return;
     const confirmed = window.confirm(
-      `${eligible.length}개 기등록 상품을 다시 Shopling에 추가등록합니다.\n\n각 상품마다 상품명 재고 29개를 새로 사용하고 새 6채널 goods_key를 생성합니다. Shopling 등록 후 실제 마켓 판매상품으로 전송되는 운영 흐름이므로 중복 판매상품이 생성됩니다.\n\n계속하시겠습니까?`,
+      `${eligible.length}개 기등록 상품을 다시 Shopling에 추가등록합니다.\n\n각 상품마다 상품명 재고 ${EXPECTED_MALL_TITLE_COUNT}개를 새로 사용하고 새 6채널 goods_key를 생성합니다. Shopling 등록 후 실제 마켓 판매상품으로 전송되는 운영 흐름이므로 중복 판매상품이 생성됩니다.\n\n계속하시겠습니까?`,
     );
     if (!confirmed) return;
     setRunning(true);
@@ -472,7 +473,7 @@ export default function SeoBulkInventoryReregisterBridge() {
             SEO 상품명 재고 · 기등록 상품 추가등록
           </div>
           <div className="mt-1 text-sm font-bold text-slate-700">
-            현재 묶음에 이미 Shopling 6채널 등록된 상품 {eligible.length}개 · 추가등록 시 상품당 재고 29개를 새로 사용합니다.
+            현재 묶음에 이미 Shopling 6채널 등록된 상품 {eligible.length}개 · 추가등록 시 상품당 재고 {EXPECTED_MALL_TITLE_COUNT}개를 새로 사용합니다.
           </div>
         </div>
         <button

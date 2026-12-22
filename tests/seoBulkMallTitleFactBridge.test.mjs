@@ -29,7 +29,7 @@ test("SEO bulk 상품명은 FACT 브리지 없이 검증 상품명 재료를 먼
   assert.match(bulk, /SEO_KEYWORD_POLICY:TITLE_FIRST_SEARCH_COMPLEMENT_V8/);
   assert.match(bulk, /titleKeywords.length < 2/);
   assert.match(bulk, /searchKeywords.length !== 10/);
-  assert.match(bulk, /mallTitles.length !== 29/);
+  assert.match(bulk, /mallTitles.length !== EXPECTED_MALL_TITLE_COUNT/);
   assert.match(bulk, /blockedKeys: input.blockedKeys/);
   assert.ok(bulk.indexOf("const mallComposition =") < bulk.indexOf("const searchSelection ="));
   assert.match(bulk, /TITLE_MALL_NAME_POLICY:INTENT_PORTFOLIO_V7/);

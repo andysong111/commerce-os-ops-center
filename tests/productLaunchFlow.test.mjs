@@ -304,7 +304,7 @@ test("ProductLaunchFlow builds goods_key group mapping for price modify", () => 
   assert.equal(buildGoodsKeyGroupJson(uploadRows), JSON.stringify(expected));
 });
 
-test("price board count uses goodsKeys.length times 24", () => {
+test("price board count uses goodsKeys.length times 25", () => {
   const uploadRows = [
     { goods_key: "121207", ptn_goods_cd: "BASE-1a" },
     { goods_key: "121208", ptn_goods_cd: "BASE-1b" },
@@ -314,8 +314,8 @@ test("price board count uses goodsKeys.length times 24", () => {
     { goods_key: "121212", ptn_goods_cd: "BASE-1f" },
   ];
   const mapping = buildGoodsKeyProductGroupMap(uploadRows);
-  assert.equal(expectedPriceModifyUpdateCount(mapping), uploadRows.length * 24);
-  assert.equal(expectedPriceModifyUpdateCount(mapping), 144);
+  assert.equal(expectedPriceModifyUpdateCount(mapping), uploadRows.length * 25);
+  assert.equal(expectedPriceModifyUpdateCount(mapping), 150);
 });
 
 test("ProductLaunchFlow price modify dispatch contains goods_key_group_json and summary copy", async () => {
@@ -423,7 +423,7 @@ test("embedded launch coverage requires every launched goods_key before apply", 
   assert.equal(isSafeLaunchTitle("안전한 원본 상품명"), true);
 });
 
-test("full launch market sanity expects 36 expanded apply items", () => {
+test("full launch market sanity expects 37 expanded apply items", () => {
   const uploadRows = [
     { goods_key: "1", ptn_goods_cd: "BASE-1a" },
     { goods_key: "2", ptn_goods_cd: "BASE-1b" },
@@ -433,7 +433,7 @@ test("full launch market sanity expects 36 expanded apply items", () => {
     { goods_key: "6", ptn_goods_cd: "BASE-1f" },
   ];
   const goodsKeys = dedupeGoodsKeysForPriceModify(uploadRows);
-  assert.equal(expectedLaunchApplyCount(goodsKeys, buildGoodsKeyGroupMap(uploadRows)), 36);
+  assert.equal(expectedLaunchApplyCount(goodsKeys, buildGoodsKeyGroupMap(uploadRows)), 37);
 });
 
 

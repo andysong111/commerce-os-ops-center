@@ -112,7 +112,7 @@ export function composeFreshKeywordElonMallTitles(input: {
 
   // Sparse products should not fail merely because unrelated marketplaces reuse
   // a safe title. Same-mall uniqueness stays hard. Keyword coverage, however,
-  // belongs to the WHOLE 29-row portfolio; requiring every one-row mall group to
+  // belongs to the whole market portfolio; requiring every one-row mall group to
   // cover every final keyword is mathematically impossible and caused the V11 canary
   // failure. Distribute final keywords across mall groups, then assert total coverage.
   const groups = groupsByMallKey(input.markets);

@@ -22,10 +22,10 @@ const aaa491Keywords = [
 ];
 
 function assertStrictFinalOnly(result, keywords, blockedPattern) {
-  assert.equal(result.rows.length, 29);
+  assert.equal(result.rows.length, 30);
   assert.equal(result.keywordCoverageCount, keywords.length);
   assert.equal(result.keywordCoverageTotal, keywords.length);
-  assert.equal(result.uniqueTitleCount, 29);
+  assert.equal(result.uniqueTitleCount, 30);
   assert.equal(result.facts.length, 0);
   assert.ok(
     result.warnings.includes(
@@ -93,7 +93,7 @@ test("AAA491형 FINAL 10개는 그대로 두고 30~50B 중 긴 상품명을 우�
   );
 });
 
-test("AAA446형 FINAL 10개도 외부 재료 없이 긴 상품명 우선 fallback 29개를 만든다", () => {
+test("AAA446형 FINAL 10개도 외부 재료 없이 긴 상품명 우선 fallback 30개를 만든다", () => {
   const keywords = [
     "미니노트",
     "a7",

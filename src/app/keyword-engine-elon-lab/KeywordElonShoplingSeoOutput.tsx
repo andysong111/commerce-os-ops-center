@@ -1,4 +1,5 @@
 "use client";
+import { EXPECTED_MALL_TITLE_COUNT } from "@/lib/productGroupMarketRegistry";
 
 import { useEffect, useMemo, useState } from "react";
 
@@ -141,7 +142,7 @@ export default function KeywordElonShoplingSeoOutput() {
       .map((row) => [row.productGroup, row.marketName, row.mallKey, row.title].join("\t"))
       .join("\n");
     await navigator.clipboard.writeText(text);
-    setMessage("29개 쇼핑몰별 상품명을 표 형식으로 복사했습니다.");
+    setMessage(`${EXPECTED_MALL_TITLE_COUNT}개 쇼핑몰별 상품명을 표 형식으로 복사했습니다.`);
   }
 
   async function copyJson() {
@@ -197,7 +198,7 @@ export default function KeywordElonShoplingSeoOutput() {
             <div className="flex flex-wrap gap-2 text-xs font-black">
               <span className="rounded-full bg-white px-3 py-1 text-indigo-800 ring-1 ring-indigo-200">{MODEL_SOURCE_LABEL[readyOutput.modelNameSource]}</span>
               <span className="rounded-full bg-white px-3 py-1 text-indigo-800 ring-1 ring-indigo-200">{readyOutput.modelNameByteLength}bytes</span>
-              <span className="rounded-full bg-emerald-100 px-3 py-1 text-emerald-800">29개 제목 필수 포함</span>
+              <span className="rounded-full bg-emerald-100 px-3 py-1 text-emerald-800">{EXPECTED_MALL_TITLE_COUNT}개 제목 필수 포함</span>
             </div>
           </div>
         </div>
@@ -246,7 +247,7 @@ export default function KeywordElonShoplingSeoOutput() {
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="text-lg font-black">쇼핑몰별 상품명</h3>
-            <p className="mt-1 text-xs text-slate-500">모든 제목은 링크 기반 모델명 1회 + 확정 검색어 0~2개로 구성합니다. 29개를 억지로 모두 다르게 만들지 않고 상품그룹별 고품질 변형을 안정적으로 배분합니다.</p>
+            <p className="mt-1 text-xs text-slate-500">모든 제목은 링크 기반 모델명 1회 + 확정 검색어 0~2개로 구성합니다. {EXPECTED_MALL_TITLE_COUNT}개를 억지로 모두 다르게 만들지 않고 상품그룹별 고품질 변형을 안정적으로 배분합니다.</p>
           </div>
           <div className="flex flex-wrap gap-2">
             <button type="button" onClick={() => void copyTitles()} className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-black">상품명 표 복사</button>

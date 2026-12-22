@@ -74,7 +74,7 @@ test("검색어 필수 키워드는 최종 10칸에서 우선 보존되고 중�
   assert.equal(keywords.filter((keyword) => keyword === "조이스틱").length, 1);
 });
 
-test("AAA450의 43바이트를 넘는 필수 키워드 세 개를 29개 상품명에 나눠 쓰고 발굴 키워드를 활용한다", () => {
+test("AAA450의 43바이트를 넘는 필수 키워드 세 개를 30개 상품명에 나눠 쓰고 발굴 키워드를 활용한다", () => {
   const requiredTitleKeywords = ["MBTI키보드키링", "키보드키링", "클리커"];
   const discovered = ["키캡키링", "가방고리", "키보드스위치", "열쇠고리", "미니키링", "일자형"];
   const result = composeFreshKeywordElonMallTitles({
@@ -89,14 +89,14 @@ test("AAA450의 43바이트를 넘는 필수 키워드 세 개를 29개 상품�
     },
   });
 
-  assert.equal(result.rows.length, 29);
-  assert.equal(result.uniqueTitleCount, 29);
+  assert.equal(result.rows.length, 30);
+  assert.equal(result.uniqueTitleCount, 30);
   for (const row of result.rows) {
     assert.ok(Buffer.byteLength(row.title, "utf8") >= 30 && Buffer.byteLength(row.title, "utf8") <= 50, row.title);
   }
   for (const keyword of requiredTitleKeywords) {
     const rows = result.rows.filter((row) => row.keywordMaterials.includes(keyword));
-    assert.ok(rows.length > 1 && rows.length < 29, `${keyword}: ${rows.length}/29`);
+    assert.ok(rows.length > 1 && rows.length < 30, `${keyword}: ${rows.length}/30`);
     assert.ok(rows.every((row) => seoTitleIncludesRequiredKeyword(row.title, keyword)));
   }
   assert.ok(result.rows.some((row) =>
@@ -115,10 +115,10 @@ test("제목 필수 키워드 두 개를 각각 대부분의 마켓에 쓰면서
     modelName: "MBTI 키보드키링 일자형",
     context: { modelNumber: "AAA450", productName: "MBTI 키보드키링 일자형" },
   });
-  assert.equal(result.uniqueTitleCount, 29);
+  assert.equal(result.uniqueTitleCount, 30);
   for (const keyword of requiredTitleKeywords) {
     const count = result.rows.filter((row) => row.keywordMaterials.includes(keyword)).length;
-    assert.ok(count >= 22, `${keyword}: ${count}/29`);
+    assert.ok(count >= 22, `${keyword}: ${count}/30`);
   }
   assert.ok(result.rows.some((row) => row.keywordMaterials.some((keyword) => discovered.includes(keyword))));
   assert.ok(result.rows.every((row) => row.byteLength >= 30 && row.byteLength <= 50));
@@ -146,7 +146,7 @@ test("V11 희소 후보 복구는 몰마다 필수 키워드 일부를 배정하
   assert.ok(result.rows.some((row) => row.keywordMaterials.includes("여름패션")));
 });
 
-test("상품명 필수 키워드가 한 개면 29개 상품명 모두에 포함한다", () => {
+test("상품명 필수 키워드가 한 개면 30개 상품명 모두에 포함한다", () => {
   const requiredTitleKeywords = ["클리커"];
   const result = composeFreshKeywordElonMallTitles({
     markets: PRODUCT_GROUP_MARKET_REGISTRY,
@@ -155,7 +155,7 @@ test("상품명 필수 키워드가 한 개면 29개 상품명 모두에 포함�
     modelName: "MBTI 키보드키링 일자형",
     context: { modelNumber: "AAA450", productName: "MBTI 키보드키링 일자형" },
   });
-  assert.equal(result.rows.length, 29);
+  assert.equal(result.rows.length, 30);
   for (const row of result.rows) {
     assert.ok(row.keywordMaterials.includes("클리커"), row.title);
   }

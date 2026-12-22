@@ -9,7 +9,7 @@
   const MALLS = [
     ["SMALL_00101", "카카오톡 스토어", ["카카오톡스토어", "카카오 스토어"]],
     ["SMALL_00004", "스마트스토어", ["네이버 스마트스토어"]],
-    ["SMALL_00019", "신세계몰", ["신세계"]],
+    ["SMALL_00019", "신세계몰(SSG)", ["신세계몰", "신세계", "SSG"]],
     ["SMALL_00071", "도매창고", []],
     ["SMALL_00107", "오너클랜", ["오늘클렌"]],
     ["SMALL_00194", "토스쇼핑", ["토스 쇼핑"]],
@@ -24,11 +24,14 @@
     ["SMALL_00112", "에이블리", []],
     ["SMALL_00116", "셀파", []],
     ["SMALL_00165", "셀링콕", ["셀링콕"]],
-    ["SMALL_00168", "인터파크", []],
+    ["SMALL_00168", "인큐텐", ["인터파크"]],
+    ["SMALL_00177", "온채널", []],
     ["SMALL_00179", "투비즈온", []],
     ["SMALL_00180", "도매아토즈", []],
-    ["SMALL_00188", "셀러어스", []],
+    ["SMALL_00186", "AliExpress", []],
+    ["SMALL_00188", "셀리어스", ["셀러어스"]],
     ["SMALL_00190", "도매의신", []],
+    ["SMALL_00191", "TEMU", []],
   ];
 
   function text(value) {
@@ -72,17 +75,20 @@
 
   function mallIdentity(row) {
     const html = String(row.innerHTML || "");
-    const explicit = html.match(/SMALL_\d{5}/i)?.[0]?.toUpperCase() || "";
+    const codes = [...new Set(html.toUpperCase().match(/SMALL_\d{5}(?!\d)/g) || [])];
+    if (codes.length > 1) return { mallKey: "", mallName: "" };
+    const explicit = codes[0];
     if (explicit) {
       const known = MALLS.find(([key]) => key === explicit);
       return { mallKey: explicit, mallName: known?.[1] || explicit };
     }
     const rowText = canonical(row.innerText || row.textContent || "");
-    for (const [mallKey, mallName, aliases] of MALLS) {
-      const names = [mallName, ...aliases].map(canonical).filter(Boolean);
-      if (names.some((name) => rowText.includes(name))) return { mallKey, mallName };
-    }
-    return { mallKey: "", mallName: "" };
+    const matches = MALLS.filter(([, mallName, aliases]) =>
+      [mallName, ...aliases].map(canonical).some((name) => name && rowText.includes(name)),
+    );
+    return matches.length === 1
+      ? { mallKey: matches[0][0], mallName: matches[0][1] }
+      : { mallKey: "", mallName: "" };
   }
 
   function headerMapping(table) {

@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { zipSync, strToU8 } from "fflate";
-import { importTranspiledTypeScript } from "./transpileTypeScript.mjs";
 const {
   buildShoplingPriceModifyActionsRunsUrl,
   buildShoplingPriceModifyDispatchRequest,
@@ -13,7 +12,7 @@ const {
   parseShoplingPriceModifyRequestTimestamp,
   validateGoodsKeyGroupJson,
   validateShoplingPriceModifyPolicyOverrides,
-} = await importTranspiledTypeScript(new URL("../src/lib/shoplingPriceModifyRunner.ts", import.meta.url));
+} = await import("../src/lib/shoplingPriceModifyRunner.ts");
 
 const ENV_KEYS = ["SHOPLING_PRICE_MODIFY_ENABLED", "SHOPLING_PRICE_MODIFY_REPO", "SHOPLING_PRICE_MODIFY_WORKFLOW", "SHOPLING_PRICE_MODIFY_REF", "SHOPLING_PRICE_MODIFY_ACTIONS_TOKEN", "GITHUB_ACTIONS_TOKEN"];
 function withEnv(env, fn) {
@@ -256,7 +255,7 @@ test("result fetch matches request_id, returns pending, and latest fallback work
 
 test("UI source removes base price inputs and keeps automatic price policy copy", async () => {
   const { readFile } = await import("node:fs/promises");
-  const ui = await readFile(new URL("../src/components/shopling-price-modify-runner/ShoplingPriceModifyRunner.tsx", import.meta.url), "utf8");
+  const ui = await readFile(new URL("../src/components/shopling-price-modify-runner/ShoplingPriceModifyRunner.tsx", import.meta.url), "utf8") + await readFile(new URL("../src/lib/shoplingPriceMarkets.ts", import.meta.url), "utf8");
   for (const text of [
     "샵플링 goods_key",
     "가격설정 실행",
@@ -285,7 +284,7 @@ test("UI source removes base price inputs and keeps automatic price policy copy"
     "product_level_price_formula_applied",
     "mall_price_formula_applied",
     "소비자가 / 판매가 / 매입가(원가)를 상품출시 플로우와 같은 기준으로 자동 설정합니다",
-    "쇼핑몰별 가격정책은 그 다음 24개 쇼핑몰에 적용됩니다",
+    "쇼핑몰별 가격정책은 그 다음 {SHOPLING_PRICE_MODIFY_MALL_COUNT}개 쇼핑몰에 적용됩니다",
     "상품 기본 판매정보 반영 수",
     "상품 기본 판매정보 성공 수",
     "상품 기본 판매정보 실패 수",
@@ -327,7 +326,7 @@ test("UI source removes base price inputs and keeps automatic price policy copy"
     "쿠팡",
     "롯데ON",
     "TEMU",
-    "실제 가격설정 스크립트가 수정하는 24개 쇼핑몰만 표시합니다.",
+    "실제 가격설정 스크립트가 수정하는 {SHOPLING_PRICE_MODIFY_MALL_COUNT}개 쇼핑몰만 표시합니다.",
   ]) assert.ok(ui.includes(text), `Expected UI source to include ${text}`);
   for (const forbidden of [
     "기준 가격 입력",

@@ -36,7 +36,7 @@ import {
   buildKeywordElonTitleKeywordReservoirV8,
   selectKeywordElonComplementSearchKeywordsV8,
 } from "@/lib/keywordEngineElonKeywordPortfolioV8";
-import { PRODUCT_GROUP_MARKET_REGISTRY } from "@/lib/productGroupMarketRegistry";
+import { PRODUCT_GROUP_MARKET_REGISTRY, EXPECTED_MALL_TITLE_COUNT } from "@/lib/productGroupMarketRegistry";
 import {
   assertSeoRequiredKeywordsAllowed,
   mergeSeoRequiredTitleKeywords,
@@ -324,9 +324,9 @@ export function composeKeywordElonBulkFinal(
     variationSeed: text(input.variationSeed),
   });
   const mallTitles = mallComposition.rows;
-  if (mallTitles.length !== 29) {
+  if (mallTitles.length !== EXPECTED_MALL_TITLE_COUNT) {
     throw new Error(
-      `쇼핑몰별 상품명이 29개가 아닙니다. 현재 ${mallTitles.length}개`,
+      `쇼핑몰별 상품명이 ${EXPECTED_MALL_TITLE_COUNT}개가 아닙니다. 현재 ${mallTitles.length}개`,
     );
   }
   const missingTitleKeywords = missingSeoRequiredTitleKeywords(requiredKeywords.titleKeywords, mallTitles);

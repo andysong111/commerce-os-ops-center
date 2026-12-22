@@ -1,23 +1,17 @@
+import { EXPECTED_MALL_TITLE_COUNT, SEO_TITLE_GROUP_QUOTAS } from "./productGroupMarketRegistry.ts";
 import {
   KEYWORD_ELON_SEO_FORBIDDEN_TERMS,
   KEYWORD_ELON_SEO_NOISE_TERMS,
   KEYWORD_ELON_SEO_TITLE_BYTE_LIMIT,
   keywordElonSeoCanonical,
   keywordElonSeoUtf8Bytes,
-} from "@/lib/keywordEngineElonLabSeoOutput";
+} from "./keywordEngineElonLabSeoOutput.ts";
 
-export const SEO_TITLE_FULL_MARKET_SIZE = 29;
+export { SEO_TITLE_GROUP_QUOTAS };
+export const SEO_TITLE_FULL_MARKET_SIZE = EXPECTED_MALL_TITLE_COUNT;
 export const SEO_TITLE_DEFAULT_ROUNDS = 5;
 export const SEO_TITLE_MAX_ROUNDS = 50;
 
-export const SEO_TITLE_GROUP_QUOTAS = {
-  도매1: 5,
-  도매2: 3,
-  도매3: 3,
-  도매4: 1,
-  소매1: 12,
-  소매2: 5,
-} as const;
 
 export type SeoTitleProductGroup = keyof typeof SEO_TITLE_GROUP_QUOTAS;
 

@@ -77,14 +77,14 @@ function occurrenceCount(value, needle) {
   return needle ? value.split(needle).length - 1 : 0;
 }
 
-test("link-derived model name is included exactly once in all 29 mall titles", () => {
+test("link-derived model name is included exactly once in all 30 mall titles", () => {
   const output = build();
   assert.equal(output.status, "ready");
   assert.equal(output.modelName, "코 보정 테이프");
   assert.equal(output.modelNameSource, "core_product");
   assert.ok(output.modelNameByteLength <= KEYWORD_ELON_SEO_MODEL_NAME_BYTE_LIMIT);
-  assert.equal(output.modelNameCoverageCount, 29);
-  assert.equal(output.mallTitles.length, 29);
+  assert.equal(output.modelNameCoverageCount, 30);
+  assert.equal(output.mallTitles.length, 30);
   assert.equal(output.mallTitles.every((row) => row.byteLength <= KEYWORD_ELON_SEO_TITLE_BYTE_LIMIT), true);
   assert.equal(output.commonSearchKeywords.length, 10);
   assert.equal(/\s/.test(output.commonSearchLine), false);
@@ -143,7 +143,7 @@ test("generic core product is upgraded with a specific STEP 4 keyword", () => {
   assert.notEqual(output.modelName, "테이프");
   assert.ok(output.modelName.includes("콧볼축소"));
   assert.ok(output.modelName.includes("테이프"));
-  assert.equal(output.modelNameCoverageCount, 29);
+  assert.equal(output.modelNameCoverageCount, 30);
 });
 
 test("model noun is not repeated when a final keyword already contains it", () => {
@@ -165,7 +165,7 @@ test("model noun is not repeated when a final keyword already contains it", () =
     allowedKeys: rows.map((row) => row.searchKey),
   });
   assert.equal(output.modelName, "신발주걱");
-  assert.equal(output.modelNameCoverageCount, 29);
+  assert.equal(output.modelNameCoverageCount, 30);
   assert.equal(output.mallTitles.some((row) => /신발주걱.*신발주걱/.test(row.title)), false);
   assert.equal(output.mallTitles.some((row) => row.title.includes("휴대용 신발주걱")), true);
 });
@@ -210,7 +210,7 @@ test("group variant limits and preview-only UI remain enforced", () => {
     "utf8",
   );
   assert.match(component, /링크 기반 모델명/);
-  assert.match(component, /29개 제목 필수 포함/);
+  assert.match(component, /\{EXPECTED_MALL_TITLE_COUNT\}개 제목 필수 포함/);
   assert.match(component, /모델명 필수/);
   assert.match(component, /최대 50bytes/);
   assert.match(component, /콤마 구분/);

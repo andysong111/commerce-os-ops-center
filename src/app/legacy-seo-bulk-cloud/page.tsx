@@ -1,3 +1,4 @@
+import { EXPECTED_MALL_TITLE_COUNT } from "@/lib/productGroupMarketRegistry";
 import Link from "next/link";
 import LegacySeoBulkCloudClient from "./LegacySeoBulkCloudClient";
 import LegacySeoBulkListFetchShim from "./LegacySeoBulkListFetchShim";
@@ -64,7 +65,7 @@ export default function LegacySeoBulkCloudPage() {
           </div>
           <div className="rounded-xl border border-slate-200 bg-white p-4">
             <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">출력</div>
-            <div className="mt-1 font-semibold">V8 FINAL 29 + 10</div>
+            <div className="mt-1 font-semibold">V8 FINAL {EXPECTED_MALL_TITLE_COUNT} + 10</div>
             <p className="mt-1 text-xs leading-5 text-slate-500">
               금지키워드·정확성·수요 점수화는 현재 상품등록 SEO 엔진과 같은 로직을 재사용합니다.
             </p>

@@ -8,6 +8,7 @@ import {
 import { buildKeywordShoplingPayloadPreview } from "../src/lib/keywordReviewPayloadPreview.ts";
 import {
   PRODUCT_GROUP_MARKET_MALL_KEYS,
+  EXPECTED_MALL_TITLE_COUNT,
   getMarketsForProductGroup,
 } from "../src/lib/productGroupMarketRegistry.ts";
 
@@ -83,23 +84,23 @@ function assertBlockedGoods(result, goodsKey, reason) {
   assert.equal(result.eligibleItems.some((item) => item.goods_key === goodsKey), false);
 }
 
-test("도매1 정상 preview 10개가 모두 eligible", () => {
+test("도매1 자동등록 대상이 모두 사전 검사를 통과한다", () => {
   const result = preflight(previewForGroups(["도매1"]));
   assert.equal(result.summary.eligibleCount, mallKeys("도매1").length);
   assert.equal(result.summary.blockedCount, 0);
 });
 
-test("소매1 정상 preview 12개가 모두 eligible", () => {
+test("소매1 자동등록 대상이 모두 사전 검사를 통과한다", () => {
   const result = preflight(previewForGroups(["소매1"]));
   assert.equal(result.summary.eligibleCount, mallKeys("소매1").length);
   assert.equal(result.summary.blockedCount, 0);
 });
 
-test("여섯 상품그룹 정상 preview 합계 36개가 모두 eligible", () => {
+test("여섯 상품그룹 자동등록 대상이 모두 사전 검사를 통과한다", () => {
   const groups = ["도매1", "도매2", "도매3", "도매4", "소매1", "소매2"];
   const expected = groups.reduce((sum, group) => sum + mallKeys(group).length, 0);
   const result = preflight(previewForGroups(groups));
-  assert.equal(expected, 36);
+  assert.equal(expected, EXPECTED_MALL_TITLE_COUNT);
   assert.equal(result.summary.eligibleCount, expected);
   assert.equal(result.summary.blockedCount, 0);
 });

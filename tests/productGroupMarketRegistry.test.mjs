@@ -3,9 +3,18 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   PRODUCT_GROUP_MARKET_REGISTRY,
+  EXPECTED_MALL_TITLE_COUNT,
+  SEO_TITLE_GROUP_QUOTAS,
+  issuedMallTitleCount,
+  hasCurrentMallTitleTargets,
+  receiptMarketAccounts,
   getMarketsForProductGroup,
   getShoppingMallIdsForProductGroup,
 } from "../src/lib/productGroupMarketRegistry.ts";
+
+import { PRICE_POLICY_MALLS } from "../src/lib/shoplingPriceMarkets.ts";
+import { INTERNAL_PRICE_GROUP_MALLS } from "../src/lib/internalChinaPriceGroupPolicy.ts";
+import { shoplingCatalogMarkets } from "../src/lib/receiptUniverseMallCatalog.ts";
 
 const EXPECTED = {
   도매1: [
@@ -14,6 +23,7 @@ const EXPECTED = {
     ["오너클랜", "SMALL_00107"],
     ["셀파", "SMALL_00116"],
     ["투비즈온", "SMALL_00179"],
+    ["온채널", "SMALL_00177"],
   ],
   도매2: [
     ["도매꾹", "SMALL_00069"],
@@ -33,7 +43,7 @@ const EXPECTED = {
     ["스마트스토어", "SMALL_00004"],
     ["GS SHOP", "SMALL_00005"],
     ["쿠팡", "SMALL_00012"],
-    ["신세계몰", "SMALL_00019"],
+    ["신세계몰(SSG)", "SMALL_00019"],
     ["카카오톡 스토어", "SMALL_00101"],
     ["에이블리", "SMALL_00112"],
     ["롯데ON", "SMALL_00130"],
@@ -63,7 +73,7 @@ test("Shopling product groups expand only to the approved automated malls and ID
       `${group} mall IDs`,
     );
   }
-  assert.equal(PRODUCT_GROUP_MARKET_REGISTRY.length, 29);
+  assert.equal(PRODUCT_GROUP_MARKET_REGISTRY.length, 30);
 });
 
 test("manual-category malls stay outside automatic product-group expansion", () => {
@@ -77,4 +87,51 @@ test("product upload expansion continues to send the registry mallKey as Shoplin
   const source = readFileSync("src/lib/productTitleVariants.ts", "utf8");
   assert.match(source, /getMarketsForProductGroup/);
   assert.match(source, /mall_key:\s*market\.mallKey/);
+});
+
+test("title inventory quotas and registered account identities stay aligned before first listing", () => {
+  const accounts = PRODUCT_GROUP_MARKET_REGISTRY;
+  assert.equal(EXPECTED_MALL_TITLE_COUNT, accounts.length);
+  for (const [group, rows] of Object.entries(EXPECTED)) {
+    assert.equal(SEO_TITLE_GROUP_QUOTAS[group], rows.length);
+  }
+  assert.ok(hasCurrentMallTitleTargets([...accounts].reverse()));
+  assert.equal(hasCurrentMallTitleTargets(accounts.slice(1)), false);
+  assert.equal(hasCurrentMallTitleTargets([accounts[1], ...accounts.slice(1)]), false);
+  for (const account of accounts) {
+    assert.deepEqual(receiptMarketAccounts(account.mallKey, account.accountIdLabel), [account]);
+    assert.deepEqual(receiptMarketAccounts(account.mallKey, "unrecognized-account"), []);
+    for (const change of [{ accountIdLabel: "other" }, { productGroup: "기타" }]) {
+      const changed = accounts.map((a) => a === account ? { ...a, ...change } : a);
+      assert.equal(hasCurrentMallTitleTargets(changed), false);
+    }
+  }
+});
+
+test("issued title batches preserve the original 29-account scope", () => {
+  assert.equal(issuedMallTitleCount(29), 29);
+  assert.equal(issuedMallTitleCount(EXPECTED_MALL_TITLE_COUNT), EXPECTED_MALL_TITLE_COUNT);
+  for (const count of [null, undefined, 0, -1, 28, EXPECTED_MALL_TITLE_COUNT + 1, "NaN"]) {
+    assert.throws(() => issuedMallTitleCount(count), /원래 접수/);
+  }
+});
+
+test("Onchannel joins wholesale1 while SSG retains its single retail1 account and code", () => {
+  assert.deepEqual(SEO_TITLE_GROUP_QUOTAS, { 도매1: 6, 도매2: 3, 도매3: 3, 도매4: 1, 소매1: 12, 소매2: 5 });
+  assert.equal(PRICE_POLICY_MALLS.length, 25);
+  assert.equal(new Set(PRICE_POLICY_MALLS.map(([key]) => key)).size, 25);
+  for (const [code, group, name] of [
+    ["SMALL_00177", "도매1", "온채널"],
+    ["SMALL_00019", "소매1", "신세계몰(SSG)"],
+  ]) {
+    const accounts = PRODUCT_GROUP_MARKET_REGISTRY.filter(a => a.mallKey === code);
+    assert.equal(accounts.length, 1);
+    assert.equal(accounts[0].productGroup, group);
+    assert.equal(accounts[0].marketName, name);
+    assert.equal(accounts[0].accountIdLabel, "andy8010@naver.com");
+    assert.equal(shoplingCatalogMarkets[code], name);
+    assert.deepEqual(PRICE_POLICY_MALLS.filter(([key]) => key === code), [[code, name, "기본 판매가 그대로"]]);
+    assert.deepEqual(Object.entries(INTERNAL_PRICE_GROUP_MALLS)
+      .flatMap(([g, markets]) => markets.filter(m => m.mallKey === code).map(() => g)), [group]);
+  }
 });

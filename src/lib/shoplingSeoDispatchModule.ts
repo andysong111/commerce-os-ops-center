@@ -1,3 +1,4 @@
+import { EXPECTED_MALL_TITLE_COUNT } from "@/lib/productGroupMarketRegistry";
 import type { CommerceModule } from "@/lib/moduleRegistry";
 
 export const shoplingSeoDispatchModule: CommerceModule = {
@@ -12,7 +13,7 @@ export const shoplingSeoDispatchModule: CommerceModule = {
   inputType:
     "SEO 상품명 재고 원장, 상품출시 진행관리 연결상품, 샵플링 6개 상품그룹 goods_key",
   outputType:
-    "중복 없는 상품명 예약, 29개 쇼핑몰별 제목 배정, 공통 검색어 10개, 샵플링 실행 계획",
+    `중복 없는 상품명 예약, ${EXPECTED_MALL_TITLE_COUNT}개 쇼핑몰별 제목 배정, 공통 검색어 10개, 샵플링 실행 계획`,
   historySupport: true,
   externalProject: false,
   note:
