@@ -16,6 +16,7 @@ export type ShoplingProductSearchType =
 export type ShoplingProductKeySearchType = "상품코드" | "자사코드";
 
 export type ShoplingReadOptions = {
+  includeCategoryPath?: boolean;
   verifyProductList?: boolean;
   analytics?: boolean;
   fulfillment?: boolean;
@@ -220,7 +221,7 @@ export function buildShoplingReadRequestXml(
             `<prod_id>${cdata(productIds.join(","))}</prod_id>`,
           ]
         : []),
-      `<prod_fields>${cdata(PRODUCT_FIELDS)}</prod_fields>`,
+      `<prod_fields>${cdata(PRODUCT_FIELDS + (options.includeCategoryPath ? ",cate_all_nm" : ""))}</prod_fields>`,
       "<opt_yn>Y</opt_yn><attri_yn>N</attri_yn>",
       "</apiProdGather></reqst>",
     ]);
@@ -491,7 +492,7 @@ export class ShoplingReadClient {
         "content-type": "application/xml; charset=utf-8",
         "user-agent": "commerce-os-ops-center-shopling-read/1.0",
       },
-      timeoutMs: 45_000,
+      timeoutMs: options.includeCategoryPath ? 9000 : 45_000,
     });
     const body = await response.text();
     if (!response.ok) {

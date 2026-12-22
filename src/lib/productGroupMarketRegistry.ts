@@ -12,8 +12,7 @@ const wholesale = "도매" as const;
 const retail = "소매" as const;
 
 // 상품업로드 자동 확장 원장.
-// Shopling 카테고리 제공으로 시스템화 가능한 몰만 포함하며,
-// 카테고리를 수동 입력해야 하는 몰은 의도적으로 상품그룹 자동 확장에서 제외한다.
+// 온채널은 표준 카테고리 자동 매핑 여부와 관계없이 포함하고, 등록 이후 별도로 대조한다.
 export const PRODUCT_GROUP_MARKET_REGISTRY: ProductGroupMarketAccount[] = [
   ["도매1","a",wholesale,"카페24(1.9)","종합몰","SMALL_00014","andy801"],
   ["도매1","a",wholesale,"도매꾹","B2B쇼핑몰","SMALL_00069","andy8010"],

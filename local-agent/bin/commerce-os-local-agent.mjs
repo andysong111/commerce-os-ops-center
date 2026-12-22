@@ -7,6 +7,7 @@ import { buildStatusSnapshot } from "../src/status.mjs";
 import { uploadDiagnostic, uploadHeartbeat } from "../src/supabase-upload.mjs";
 import { sanitizeError } from "../src/safe-json.mjs";
 import { listenPurchaseAutomationServer } from "../src/purchase-automation-server.mjs";
+import { processCategoryQueue } from "../src/onchannel-registration.mjs";
 
 function parseArgs(argv) {
   const [command = "daemon", ...rest] = argv;
@@ -101,6 +102,14 @@ async function runDaemon(config) {
       const safe = sanitizeError(error, "LOCAL_AGENT_HEARTBEAT_FAILED");
       await writeAgentState(config, { lastErrorCode: safe.code });
       console.error(JSON.stringify({ event: "heartbeat_failed", error: safe }));
+    }
+    if (!stopped && config.onchannelOwnerId) {
+      try {
+        const state = await processCategoryQueue(config);
+        if (state) console.log(JSON.stringify({event:"onchannel_category",state}));
+      } catch {
+        console.error(JSON.stringify({event:"onchannel_category_hold"}));
+      }
     }
     await delay(config.heartbeatIntervalMs, undefined, { ref: true });
   }

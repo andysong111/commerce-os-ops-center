@@ -65,6 +65,7 @@ export function loadConfig(env = process.env) {
     probeShoplingPage: parseBoolean(env.COMMERCE_OS_LOCAL_AGENT_PROBE_PAGE, true),
     screenshotsEnabled: parseBoolean(env.COMMERCE_OS_LOCAL_AGENT_SCREENSHOTS, true),
     supabaseUploadEnabled: parseBoolean(env.COMMERCE_OS_LOCAL_AGENT_UPLOAD, false),
+    onchannelOwnerId: (env.COMMERCE_OS_ONCHANNEL_OWNER_ID || "").trim(),
     supabaseUrl: (env.SUPABASE_URL || env.NEXT_PUBLIC_SUPABASE_URL || "").trim().replace(/\/$/, ""),
     supabaseSecretKey: (env.SUPABASE_SECRET_KEY || env.SUPABASE_SERVICE_ROLE_KEY || "").trim(),
     heartbeatTable: env.COMMERCE_OS_LOCAL_AGENT_HEARTBEAT_TABLE || "commerce_os_local_agent_heartbeats",

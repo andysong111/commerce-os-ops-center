@@ -8,6 +8,16 @@ on:
       - 'src/app/seo-bulk-cloud/SeoBulkShoplingOneClickControl.tsx'
       - 'public/shopling-market-sender-v0337/**'
       - 'tests/shoplingMarketSerialV0351.test.mjs'
+      - 'tests/shoplingRegistrationCoverage.test.mjs'
+      - 'tests/shoplingRegistrationDatabase.test.mjs'
+      - 'src/lib/shoplingRegistration*.ts'
+      - 'src/lib/receiptUniverseMarkets.ts'
+      - 'src/lib/productGroupMarketRegistry.ts'
+      - 'src/app/api/shopling-account-title-bridge/**'
+      - 'public/shopling-account-title-bridge/content-shopling-pipeline.js'
+      - 'supabase/migrations/20261222070303_market_registration_review.sql'
+      - 'local-agent/src/onchannel-registration.mjs'
+      - 'local-agent/bin/commerce-os-local-agent.mjs'
       - '.github/workflows/shopling-market-oneclick-v0351.yml'
   workflow_dispatch:
 permissions:
@@ -26,6 +36,7 @@ jobs:
         run: >-
           npx --yes tsx --test
           tests/shoplingMarketSerialV0351.test.mjs
+          tests/shoplingRegistrationCoverage.test.mjs
           tests/shoplingMarketSingleCoordinatorV0349.test.mjs
           tests/shoplingMarketStaleQueueRecoveryV0348.test.mjs
           tests/shoplingMarketA19LoginLoopV0347.test.mjs
@@ -34,6 +45,10 @@ jobs:
           tests/shoplingMarketBridgeManifestV0344.test.mjs
           tests/seoRequiredKeywords.test.mjs
           tests/productLaunchShoplingMallSeo.test.mjs
+      - name: Verify atomic registration receipts on isolated PostgreSQL
+        run: |
+          npm install --prefix "$RUNNER_TEMP/registration" --ignore-scripts --no-audit --no-fund @electric-sql/pglite@0.6.3
+          PGLITE_DIR="$RUNNER_TEMP/registration" node --test tests/shoplingRegistrationDatabase.test.mjs
       - run: npm run typecheck
       - run: npm run build
         env:

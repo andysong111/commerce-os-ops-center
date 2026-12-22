@@ -1,3 +1,4 @@
+import { registrationGuardSource } from "../../../../lib/shoplingRegistrationCoverage.ts";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { strToU8, zipSync } from "fflate";
@@ -269,7 +270,7 @@ export async function GET() {
 
     if (fileName === "content-shopling-pipeline.js") {
       const source = await readFile(path.join(root, fileName), "utf8");
-      entries[fileName] = strToU8(rewritePipeline(source));
+      entries[fileName] = strToU8(await registrationGuardSource() + rewritePipeline(source));
       continue;
     }
 

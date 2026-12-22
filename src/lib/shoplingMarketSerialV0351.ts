@@ -29,6 +29,52 @@ export function buildShoplingMarketSerialV0351(
   let content = replaceSection(output[CONTENT], "  async function selectedCoordinatorTick() {",
     "  async function startSelectedQueue(", coordinator.trimEnd());
   content = patch(content, "const MAX_PARALLEL_PRODUCTS = 3;", "const MAX_PARALLEL_PRODUCTS = 1;");
+  content = patch(content, "      const applied = forceSelect(select, profilePattern);", `
+      const guard = globalThis.shoplingRegistrationCoverage;
+      if (guard.applies(task) && await guard.choose(task, mallIdCheckboxes(), "probe")) {
+        await patchWorkerState(state, {stage:"id_profile_selected", stepAt:Date.now(),
+          directAccountScope:true, message:task.profile + " 상품그룹의 판매자 계정 전체 일치"});
+        return;
+      }
+      const applied = forceSelect(select, profilePattern);`);
+  content = patch(content, "    const evidence = ensureMallIdsChecked();", `
+    const coverage = globalThis.shoplingRegistrationCoverage;
+    const guarded = coverage.applies(task);
+    const evidence = guarded
+      ? ((state.directAccountScope || optionText(select) === task.profile) && await coverage.choose(task, mallIdCheckboxes(), true))
+      : ensureMallIdsChecked();
+    if (!evidence) {
+      if (age < 5000) return;
+      await failTask(state, "market_scope_incomplete", task.profile + " 온채널·SSG 포함 판매계정 누락 또는 중복. 저장검색을 확인하세요.");
+      return;
+    }`);
+  content = patch(content, "    click(confirmButton);", `
+    if (guarded && ((!state.directAccountScope && optionText(select) !== task.profile) || confirmButton !== mallIdConfirmButton() ||
+        !(await coverage.choose(task, mallIdCheckboxes(), false)))) {
+      await failTask(state, "market_scope_changed", task.profile + " 쇼핑몰 계정이 변경되어 중단했습니다.");
+      return;
+    }
+    click(confirmButton);`);
+  content = patch(content, "    const basics = recovery.inspectBasics(document);", `
+    const verifyTemplates = globalThis.shoplingRegistrationCoverage.templates;
+    if (optionText(select) === task.profile && !(await verifyTemplates(task, document, true))) {
+      if (age < 10000) return;
+      await failTask(state, "market_templates_incomplete", task.profile + " 선택 계정 또는 기본정보·배송정보 확인 필요");
+      return;
+    }
+    const basics = recovery.inspectBasics(document);`);
+  content = patch(content, "    const readback = recovery.inspectBasics(document);", `
+    if (!(await verifyTemplates(task, document, false))) {
+      await failTask(state, "market_templates_changed", "전송 설정 적용 후 계정 또는 양식이 변경되었습니다.");
+      return;
+    }
+    const readback = recovery.inspectBasics(document);`);
+  content = patch(content, "    click(sendButton);", `
+    if (!sendButton.isConnected || optionText(select) !== task.profile || !(await verifyTemplates(task, document, false))) {
+      await failTask(armed, "market_templates_stale", "송신 직전 계정과 양식 재확인 필요. 재전송하지 않습니다.");
+      return;
+    }
+    click(sendButton);`);
   content = patch(content, '    if (existing?.status === "running") return { ok: false, error: "selected_shopling_queue_already_running",',
     '    if (["running", "confirm_needed"].includes(existing?.status)) return { ok: false, error: "selected_shopling_queue_already_running",');
   const popupHost = 'location.hostname === "a.shopling.co.kr" && /';

@@ -407,7 +407,7 @@ export async function computeMarketSummary(
   if (allGoodsKeys.length) {
     const ledgerResult = await supabase
       .from(LEDGER_TABLE)
-      .select("goods_key,status,market_status")
+      .select("goods_key,status,market_status,registration_review")
       .eq("owner_id", ownerId)
       .in("goods_key", allGoodsKeys)
       .limit(Math.max(6, allGoodsKeys.length));
@@ -434,7 +434,12 @@ export async function computeMarketSummary(
       text(row.status) === "queued" && text(row.market_status) === "pending",
     ).length;
     const terminal = goodsKeys.length === 6 && rows.length === 6 && done + confirm >= 6 && busy === 0 && pending === 0;
-    return { jobId, goodsKeys, done, confirm, busy, pending, terminal };
+    const registrationChecks = rows.flatMap(row => {
+      const review = record(row.registration_review);
+      if (!review.state) return [];
+      return [{ market: text(review.mall), state: text(review.state), message: text(review.note) }];
+    });
+    return { jobId, goodsKeys, done, confirm, busy, pending, terminal, registrationChecks };
   });
   const completedProducts = products.filter((row) => row.terminal && row.done === 6).length;
   const exceptionProducts = products.filter((row) => row.terminal && row.done < 6).length;
