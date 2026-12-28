@@ -123,10 +123,11 @@ export function monthlyTotals(report: {month:string; through:string; quality:{or
   }
   return { month: report.month, units };
 }
-export function seasonSignal(months: Month[], codes: string[]): { signal: Signal; rank: number } {
+export function seasonSignal(months: Month[], codes: string[]): { signal: Signal; rank: number; observed?: Product["observed"] } {
   const signal: Signal = { season: null, peak: null, trend: null };
   const unique = [...new Set(codes)];
   const rows = months.map(m => ({
+    label: m.month,
     month: Number(m.month.slice(5)),
     index: Number(m.month.slice(0,4))*12 + Number(m.month.slice(5)),
     qty: unique.reduce((n,b) => n + (m.units[b] ?? 0), 0)
@@ -136,6 +137,23 @@ export function seasonSignal(months: Month[], codes: string[]): { signal: Signal
   const recent = sum(rows.slice(-3)), previous = sum(rows.slice(-6,-3));
   if (consecutive(6) && recent + previous >= 12) {
     signal.trend = recent > previous * 1.2 ? "상승" : previous > recent * 1.2 ? "하락" : "보합";
+  }
+  // A short archive can compare completely observed seasons, never infer missing months.
+  // Keep this separate from the annual recommendation and expose no quantities.
+  if (rows.length >= 6 && rows.length < 12 && consecutive(rows.length)) {
+    const complete = rows.flatMap((r,i) => {
+      if (r.month % 3 !== 0 || i+3>rows.length) return [];
+      const series=rows.slice(i,i+3);
+      return [{ season:seasons[(r.month/3)-1], series, total:sum(series) }];
+    }).sort((a,b)=>b.total-a.total);
+    const [top,second]=complete;
+    if (second && second.total > 0 && top.total >= 12 && top.total >= second.total*1.5 &&
+        top.series.filter(r=>r.qty>0).length>=2) {
+      const average=complete.reduce((n,s)=>n+s.total,0)/(complete.length*3);
+      const peak=top.series.find(r=>r.qty>=average)!.month;
+      const ordered=complete.flatMap(s=>s.series).sort((a,b)=>a.index-b.index);
+      return { signal, rank:top.total, observed:{season:top.season,peak,first:ordered[0].label,last:ordered.at(-1)!.label} };
+    }
   }
   if (rows.length !== 12 || !consecutive(12) || sum(rows)<12 || rows.filter(r=>r.qty>0).length < 3)
     return { signal, rank: recent };
@@ -185,9 +203,10 @@ export function assemble(skus: Sku[], months: Month[], offers: Offer[], lastClos
     const store = stores[0] ?? null;
     const same = store?.variants.find(v => equivalent(ref,v));
     const compare = same ? { wholesale: ref.amount, retail:same.amount } : null;
-    const {signal,rank} = seasonSignal(months, master.map(s=>s.b));
-    if (lastClosed && !months.some(m => m.month === lastClosed)) signal.trend = null;
-    result.push({rank,item:{ model, title:master[0].title, listings, store, stores, compare,
+    const {signal,rank,observed} = seasonSignal(months, master.map(s=>s.b));
+    const current = !lastClosed || months.some(m => m.month === lastClosed);
+    if (!current) signal.trend = null;
+    result.push({rank,item:{ model, title:master[0].title, listings, store, stores, compare, ...(current && observed ? {observed} : {}),
       options: seen.size>1 || listings.some(l=>l.variants.some(v=>!single(v.name))), ...signal }});
   }
   // Only the derived trend, recommended month and ordering leave the server.

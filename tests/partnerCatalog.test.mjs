@@ -62,6 +62,29 @@ test("filters use the same variant for B code, option name and price and never d
   assert.deepEqual(run({cheap:true,store:true,high:"4090"}),["AAA001"]);
   assert.deepEqual(run({q:"AAA002"}),["AAA002"]);
 });
+test("short archives compare only consecutive complete seasons and explicitly label the observed window",()=>{
+  const records=[500, 8, 9, 1, 2, 4, 6].map((n,i)=>({
+    month:"2026-"+String(i+5).padStart(2,"0"),units:{"BAA1-1":n}
+  }));
+  const measured=seasonSignal(records,["BAA1-1","BAA1-1"]);
+  assert.equal(measured.signal.season,null);
+  assert.equal(measured.signal.peak,null);
+  assert.deepEqual(measured.observed,{season:"여름",peak:6,first:"2026-06",last:"2026-11"});
+  const items=assemble(skus,records,[multi],"2026-11");
+  assert.equal(filterCatalog({items,proofs:[]},{...initialFilter,season:"여름"}).length,1);
+  assert.equal(filterCatalog({items,proofs:[]},{...initialFilter,season:"봄"}).length,0);
+  assert.equal(JSON.stringify(items).includes("units"),false);
+  assert.equal(assemble(skus,records,[multi],"2026-12")[0].observed,undefined);
+  for (const incomplete of [records.slice(0,6),records.filter((_,i)=>i!==2),records.slice(2),
+      records.map(r=>({...r,units:{"BAA1-1":5}})),
+      records.map((r,i)=>({...r,units:{"BAA1-1":i===2?51:0}}))]) {
+    assert.equal(seasonSignal(incomplete,["BAA1-1"]).observed,undefined);
+  }
+  const crossYear=["2025-09","2025-10","2025-11","2025-12","2026-01","2026-02"].map((month,i)=>({
+    month,units:{"BAA1-1":i>=3?6:2}
+  }));
+  assert.equal(registration(seasonSignal(crossYear,["BAA1-1"]).observed.peak),"10월");
+});
 test("full months only, missing history is not zero, no absolute sales exposed, registration wraps the year",()=>{
   const records=Array.from({length:12},(_,i)=>({month:"2026-"+String(i+1).padStart(2,"0"),units:{"BAA1-1":i===0||i===1?15:1}}));
   const trend=seasonSignal(records,["BAA1-1","BAA1-1"]);

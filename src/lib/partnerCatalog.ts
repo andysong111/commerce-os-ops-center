@@ -8,6 +8,7 @@ export type Variant = { b: string; name: string; amount: number; extra: number }
 export type Listing = { code: string; base: number; variants: Variant[]; minimum?: number; checked: string };
 export type Signal = { season: Season | null; peak: number | null; trend: "상승" | "보합" | "하락" | null };
 export type Product = Signal & {
+  observed?: { season: Season; peak: number; first: string; last: string };
   model: string; title: string; options: boolean; listings: Listing[]; store: Listing | null;
   compare: { wholesale: number; retail: number } | null; focusB?:string; stores?:Listing[];
 };
@@ -75,7 +76,7 @@ export function filterCatalog(data: Catalog, f: Filter) {
   const certified = new Set(data.proofs.filter(d => d.visible && (f.kind === "전체" || d.kind === f.kind)).map(d => d.model));
   const lo = f.low ? Number(f.low) : 0, hi = f.high ? Number(f.high) : Infinity;
   const found = data.items.flatMap(p => {
-    if (f.season && p.season !== f.season || f.options && p.options !== (f.options === "옵션 있음") ||
+    if (f.season && (p.season ?? p.observed?.season) !== f.season || f.options && p.options !== (f.options === "옵션 있음") ||
         f.kind && !certified.has(p.model)) return [];
     const matches = bestVariants(p.listings).filter(({code,variant:v}) => {
       const retail=retailFor(p,v);
