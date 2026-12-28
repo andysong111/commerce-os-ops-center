@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { bestVariants, copyChoice, filterCatalog, initialFilter, registration, retailFor, saving, urls } from "../src/lib/partnerCatalog.ts";
 import { PRODUCT_GROUP_MARKET_REGISTRY } from "../src/lib/productGroupMarketRegistry.ts";
 import { assemble, cafe, catalogGoods, dome, masterIndex, matchOffer, monthlyTotals, seasonSignal, uniqueLinks } from "../src/lib/partnerCatalogBuild.ts";
-import { cafeObservation, documentType, domemeObservation, maxAge, maxDocumentBytes, sameListing, sameRetail, selection } from "../src/lib/partnerCatalogVerify.ts";
+import { cafeObservation, documentType, domemeObservation, domemePhoto, maxAge, maxDocumentBytes, sameListing, sameRetail, selection } from "../src/lib/partnerCatalogVerify.ts";
 
 const now=new Date().toISOString();
 const sku=(barcode,modelNo,optionName)=>({barcode,modelNo,optionName,skuActive:true,productStatus:"ACTIVE",productName:"시범 상품"});
@@ -141,6 +141,15 @@ test("Cafe24 independently identifies product and option, never infer option fro
     select.replace("레드","레드 [품절]"),select.replace('value="1"','disabled value="1"')])
     assert.ok(!matches(invalid));
   assert.equal(matchOffer(goods[0],cafeObservation(l,body.replace("789","123")+select,url,now)),null);
+});
+test("only the main store thumbnail may replace an unavailable master photo",()=>{
+  const url="https://cdn1.domeggook.com/upload/item/2026/01/01/sample/sample_img_760?hash="+"b".repeat(32);
+  const image='<img src="'+url+'" class="mainThumb" id="lThumbImg">';
+  assert.equal(domemePhoto(image),url);
+  assert.equal(domemePhoto(image.replace("https:","")),url);
+  for (const unsafe of [image.replace("lThumbImg","banner"),image.replace("cdn1.","example."),
+    image.replace("?hash=","?token="),image.replace(" src="," data-src=")])
+    assert.equal(domemePhoto(unsafe),null);
 });
 test("certificate upload rejects spoofed or oversized files",()=>{
   assert.equal(documentType(Buffer.from("%PDF-1.7\n%%EOF")),"application/pdf");

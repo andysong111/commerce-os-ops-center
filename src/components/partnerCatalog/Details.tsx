@@ -1,14 +1,21 @@
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import { bestVariants, money, registration, retailFor, saving, urls, type Choice, type Product, type Proof } from "@/lib/partnerCatalog";
-import { download, message, stamp } from "./client";
+import { api, download, message, stamp } from "./client";
 import s from "./catalog.module.css";
 
-export function Photo({product}:{product:Product}) {
-  const [failed,setFailed]=useState("");
-  return product.image && failed!==product.image
-    ? <Image className={s.photo} src={product.image} alt="" width={52} height={52} unoptimized
-        loading="lazy" referrerPolicy="no-referrer" onError={()=>setFailed(product.image!)}/>
+export function Photo({product,partner}:{product:Product;partner:boolean}) {
+  const [alternate,setAlternate]=useState<string|null>();
+  const src=alternate===undefined ? product.image : alternate;
+  async function retry() {
+    setAlternate(null);
+    if (alternate!==undefined) return;
+    const result=await api<{image:string|null}>(partner,{action:"photo",model:product.model}).catch(()=>null);
+    if (result?.image && result.image!==product.image) setAlternate(result.image);
+  }
+  return src
+    ? <Image className={s.photo} src={src} alt="" width={52} height={52} unoptimized
+        loading="lazy" referrerPolicy="no-referrer" onError={retry}/>
     : <span className={s.photo} aria-label="대표이미지 없음">사진 없음</span>;
 }
 
@@ -48,7 +55,7 @@ export function Details({product:p,docs,partner,chosen,close,select,manage}:{
     onClick={e=>{if(e.target===modal.current) close()}}>
     <section>
       <div className={s.between}>
-        <Photo product={p}/>
+        <Photo product={p} partner={partner}/>
         <div><small>{p.model} · {p.options ? "옵션 상품" : "단품"}</small><h2 id="item-title">{p.title}</h2></div>
         <button className={s.close} aria-label="상세 닫기" onClick={close}>×</button>
       </div>

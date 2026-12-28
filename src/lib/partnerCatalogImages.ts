@@ -1,6 +1,21 @@
 import { unstable_cache } from "next/cache";
 import { loadLegacySeoInventoryCatalog } from "./legacySeoInventoryCatalog";
-import type { Product } from "./partnerCatalog";
+import { urls, type Product } from "./partnerCatalog";
+import { domemeObservation, domemePhoto } from "./partnerCatalogVerify";
+import { readPublicOffer } from "./receiptUniverseMarketOffer";
+import type { StorefrontLink } from "./receiptMarketObservation";
+
+// Only run on a broken master photo. Cache the public thumbnail independently
+// from the uncached, three-store verification required to copy a number.
+export const fallbackPhoto=unstable_cache(async (link:StorefrontLink)=>{
+  let image:string|null=null;
+  await readPublicOffer(link,urls(link.code).도매매,(ref,html,address,checkedAt)=>{
+    const observation=domemeObservation(ref,html,address,checkedAt);
+    if (observation.onSale) image=domemePhoto(html);
+    return observation;
+  });
+  return image;
+},["partner-fallback-photo-v1"],{revalidate:3600});
 
 // Only public master photos may leave the server. Never forward a signed URL,
 // a supplier link or any other field of the inventory response to a member.

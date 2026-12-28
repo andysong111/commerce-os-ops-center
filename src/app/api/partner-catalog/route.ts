@@ -5,7 +5,7 @@ import { getOpsCurrentUser } from "@/lib/supabase/currentUser";
 import { isSameOriginOpsRequest, temporaryOpsIdentity } from "@/lib/opsLoginBypass";
 import { mobileWorkCenterConfig } from "@/lib/mobileWorkCenterAuth";
 import { checkSelection, type Published } from "@/lib/partnerCatalogSync";
-import { withCatalogImages } from "@/lib/partnerCatalogImages";
+import { fallbackPhoto, withCatalogImages } from "@/lib/partnerCatalogImages";
 import { catalogAutomation, runCatalogStep } from "@/lib/partnerCatalogJob";
 import { clean, documentKinds, modelPattern, type Catalog, type DocumentTarget, type Kind, type Progress, type Proof } from "@/lib/partnerCatalog";
 import { documentType, fresh, maxDocumentBytes } from "@/lib/partnerCatalogVerify";
@@ -107,6 +107,13 @@ async function post(a:Auth,request:Request) {
   const body = await request.json().catch(()=>null);
   const action=body?.action, id=clean(body?.id);
   if (action==="download" && uuid.test(id)) return download(a,id);
+  if (action==="photo") {
+    const published=(await current(a))?.published;
+    const product=active(published).find(p=>p.model===body.model);
+    if (!product) return denied();
+    const ref=published?.refs.find(r=>r.goods.model===product.model && r.link.code===product.listings[0].code);
+    return json({image:ref ? await fallbackPhoto(ref.link) : null});
+  }
   if (action==="verify") {
     const published=(await current(a))?.published;
     if (!published || published.checked!==body.checked) throw Error("SELECTION");

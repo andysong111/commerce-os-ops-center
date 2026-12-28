@@ -93,6 +93,12 @@ function harness() {
     "./opsLoginBypass":identity,"./partnerCatalogSync":sync,"./partnerCatalogVerify":verify,
   },{Buffer,process:{env:{CRON_SECRET:"only-test",VERCEL_ENV:"production"}}});
   const images=load("src/lib/partnerCatalogImages.ts",{
+    "./partnerCatalog":catalog,"./partnerCatalogVerify":verify,
+    "./receiptUniverseMarketOffer":{readPublicOffer:async (link,address,interpret)=>{
+      source.photoAddress=address;
+      return interpret(link,"상품번호 "+(source.wrongPage?"999":link.code)+" 도소매사우루스 재고수량 2개 구매하기"+
+        '<img alt="상품 섬네일 이미지" src="https://cdn1.domeggook.com/upload/item/test/test_img_760">',address,new Date().toISOString());
+    }},
     "next/cache":{unstable_cache:f=>f},
     "./legacySeoInventoryCatalog":{loadLegacySeoInventoryCatalog:async models=>models.map(modelNo=>({
       modelNo,mainImageUrl:"http://img.shopling.co.kr/prodImg/"+modelNo+".jpg",memo:"fixture-secret",
@@ -436,6 +442,7 @@ test("copy rechecks all three storefronts and rejects missing, sold out, stale o
 });
 test("only public product photos pass through to the catalog",()=>{
   const {publicPhoto}=load("src/lib/partnerCatalogImages.ts",{
+    "./partnerCatalog":catalog,"./partnerCatalogVerify":verify,"./receiptUniverseMarketOffer":{},
     "next/cache":{unstable_cache:f=>f},"./legacySeoInventoryCatalog":{},
   },{URL});
   for(const value of ["https://example.org/a.jpg","https://img.shopling.co.kr/prodImg/a.jpg?token=x",
@@ -444,4 +451,20 @@ test("only public product photos pass through to the catalog",()=>{
     assert.equal(publicPhoto(value),undefined);
   const photo="https://demo.supabase.co/storage/v1/object/public/product-launch-assets/a.jpg?v=1";
   assert.equal(publicPhoto(photo),photo);
+});
+test("thumbnail fallback requires a member, a current model and the right store page",async()=>{
+  const {source,call,publish,member,memory}=harness();
+  await publish();
+  const {key}=await member();
+  const request={action:"photo",model:"TTT101",code:"999",url:"https://example.org"};
+  assert.equal((await call(request,"invalid")).status,403);
+  assert.equal((await call({...request,model:"TTT999"},key)).status,403);
+  assert.equal(source.photoAddress,undefined);
+  const r=await call(request,key);
+  assert.deepEqual(r.data,{image:"https://cdn1.domeggook.com/upload/item/test/test_img_760"});
+  assert.equal(source.photoAddress,catalog.urls("100000").도매매);
+  source.wrongPage=true;
+  assert.equal((await call(request,key)).data.image,null);
+  memory.partner_catalog_state[0].published.items[0].listings[0].checked="2001-01-01";
+  assert.equal((await call(request,key)).status,403);
 });
