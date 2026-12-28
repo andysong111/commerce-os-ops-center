@@ -17,7 +17,8 @@ export function siteAction(request:Request) {
     case "/": return read?"home":"deny";
     case "/partners/products": return read?"allow":"deny";
     case "/api/partner-catalog": return read || request.method==="POST"?"allow":"deny";
-    case "/api/partner-account": return request.method==="POST"?"allow":"deny";
+    case "/api/partner-account":
+    case "/api/partner-account/identity": return request.method==="POST"?"allow":"deny";
     default:return "deny";
   }
 }

@@ -7,11 +7,11 @@ import * as verify from "../src/lib/partnerCatalogVerify.ts";
 import * as identity from "../src/lib/opsLoginBypass.ts";
 import * as accountLib from "../src/lib/partnerCatalogAccounts.ts";
 import * as site from "../src/lib/partnerSite.ts";
-import { randomUUID } from "node:crypto";
+import { createHmac,createHash,randomBytes,randomUUID } from "node:crypto";
 
 // The route and the full state machine run here. No market, credentials or customer rows are used.
 function harness() {
-  const memory = {partner_catalog_members:[],partner_catalog_state:[],partner_catalog_documents:[],partner_catalog_access:[],
+  const memory = {partner_catalog_members:[],partner_catalog_handoffs:[],partner_catalog_state:[],partner_catalog_documents:[],partner_catalog_access:[],
     ops_dispatch_tasks:[{task_key:"partner-catalog-refresh",enabled:false}]};
   const owner=randomUUID();
   const source={user:owner,bypass:false,hold:false,price:3900,missing:false,wrongPage:false};
@@ -22,10 +22,12 @@ function harness() {
     range(){return this}
     eq(k,v){this.match.push(row=>row[k]===v);return this}
     lt(k,v){this.match.push(row=>row[k]<v);return this}
+    gt(k,v){this.match.push(row=>row[k]>v);return this}
+    is(k,v){return this.eq(k,v)}
     update(v){this.change=v;return this}
     delete(){this.remove=true;return this}
     upsert(v,{ignoreDuplicates}) {
-      const row=this.rows.find(i=>i.owner_id===v.owner_id);
+      const row=this.rows.find(i=>i.owner_id===v.owner_id && (!v.email || i.email===v.email));
       if (!row) return this.insert(v);
       if (!ignoreDuplicates) Object.assign(row,v);
       return this;
@@ -109,8 +111,131 @@ function harness() {
     assert.match(key,/HttpOnly; Secure; SameSite=Lax/);
     return {key:key.split(";")[0],credentials};
   }
-  return {source,memory,call,publish,owner,job,member,auth};
+  return {source,memory,call,publish,owner,job,member,auth,db};
 }
+function saurusHarness(t) {
+  const h=harness(),key=randomBytes(32).toString("hex");
+  const old=process.env.AI_SAURUS_OPS_BRIDGE_SECRET;
+  process.env.AI_SAURUS_OPS_BRIDGE_SECRET=key;
+  t.after(()=>{
+    if(old===undefined)delete process.env.AI_SAURUS_OPS_BRIDGE_SECRET;
+    else process.env.AI_SAURUS_OPS_BRIDGE_SECRET=old;
+  });
+  const sha=value=>createHash("sha256").update(value).digest("hex");
+  const sign=(purpose,value)=>createHmac("sha256",key).update("saurus-partner-v1/"+purpose+"\n"+value).digest("hex");
+  async function start(email,subject,signup=false) {
+    const response=await h.auth({action:"saurusStart",signup});
+    const cookie=response.headers.get("set-cookie");
+    assert.match(cookie,/^__Host-dsm-signin=\w{64}; Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=1800$/);
+    const target=new URL((await response.json()).target);
+    assert.equal(target.origin+target.pathname,"https://ai-saurus.com/kr/partner-signin");
+    assert.equal(target.searchParams.get("mode"),signup?"signup":"login");
+    const [challenge,time,proof]=target.searchParams.get("state").split(".");
+    assert.equal(proof,sign("start",challenge+"."+time));
+    assert.equal(challenge,sha(cookie.split(";")[0].split("=")[1]));
+    const code=randomBytes(32).toString("hex");
+    const confirm=(overrides={},valid=true)=>{
+      const raw=JSON.stringify({challenge,digest:sha(code),email,subject,at:Date.now(),...overrides});
+      return accountLib.receiveSaurusIdentity(h.db,h.owner,new Request(new URL("/api/partner-account/identity",site.partnerUrl),{
+        method:"POST",headers:{"x-partner-proof":valid?sign("identity",raw):"0".repeat(64)},body:raw,
+      }));
+    };
+    const finish=(browser=cookie,secret=code)=>h.auth({action:"saurusFinish",code:secret},browser);
+    return {confirm,finish};
+  }
+  const login=async(email,subject)=>{
+    const s=await start(email,subject);
+    assert.equal((await s.confirm()).status,200);
+    return s.finish();
+  };
+  return {...h,start,login};
+}
+
+test("AI Saurus handoff requires a fresh signed identity, one browser and single use",async t=>{
+  const {start,memory,source,auth}=saurusHarness(t);
+  const email="reader@example.com",subject=randomUUID();
+  const s=await start(email,subject,true);
+  assert.equal((await s.confirm({},false)).status,403);
+  assert.equal((await s.confirm({at:Date.now()-90000})).status,403);
+  assert.equal((await s.finish()).status,409);
+  assert.equal((await s.confirm()).status,200);
+  assert.equal((await s.confirm()).status,409);
+  assert.equal((await s.finish("")).status,409);
+  assert.equal((await s.finish("__Host-dsm-signin="+"0".repeat(64))).status,409);
+  assert.equal((await s.finish(undefined,"0".repeat(64))).status,409);
+  const pending=await s.finish();
+  assert.deepEqual(await pending.json(),{ok:true,pending:true});
+  assert.doesNotMatch(pending.headers.get("set-cookie"),/__Host-dsm-partner=/);
+  assert.equal(memory.partner_catalog_access.length,0);
+  assert.equal((await s.finish()).status,409);
+  const late=await start(email,subject);
+  assert.equal((await late.confirm()).status,200);
+  memory.partner_catalog_handoffs[0].expires_at=new Date(0).toISOString();
+  assert.equal((await late.finish()).status,409);
+  source.limited=true;
+  assert.equal((await auth({action:"saurusStart"})).status,429);
+});
+
+test("AI Saurus approval is owner-only, pinned to the confirmed account and revocable",async t=>{
+  const {call,login,memory,publish}=saurusHarness(t);
+  await publish();
+  const email="reader@example.com",subject=randomUUID();
+  assert.equal((await (await login(email,subject)).json()).pending,true);
+  const {rows:[row]}=(await call({action:"members"})).data;
+  assert.equal(row.state,"승인 대기");
+  assert.ok(row.saurus);
+  assert.ok(!JSON.stringify(row).includes(subject));
+  const approve={action:"memberApprove",id:row.id,email};
+  assert.equal((await call(approve,"")).status,403);
+  assert.equal((await call(approve)).status,200);
+  assert.equal((await call(approve)).status,409);
+  assert.equal((await login(email,randomUUID())).status,403);
+  assert.equal((await login("other@example.com",subject)).status,403);
+  const key=(await login(email,subject)).headers.get("set-cookie").split(";")[0];
+  assert.equal((await call(undefined,key)).data.memberEmail,email);
+  assert.equal((await call({...approve,action:"memberDisable"})).status,200);
+  assert.equal((await call(undefined,key)).status,403);
+  assert.equal((await login(email,subject)).status,403);
+  assert.equal(memory.partner_catalog_members.length,1);
+});
+
+test("AI Saurus honours valid invites only and consumes them on first connection",async t=>{
+  const {call,login,memory}=saurusHarness(t);
+  for(const expired of [false,true]) {
+    const email="invited"+Number(expired)+"@example.com";
+    await call({action:"memberInvite",email});
+    const row=memory.partner_catalog_members.at(-1);
+    if(expired) row.invite_until=new Date(0).toISOString();
+    const r=await login(email,randomUUID());
+    assert.equal(r.status,expired?403:200);
+    if(!expired) {
+      assert.match(r.headers.get("set-cookie"),/__Host-dsm-partner=/);
+      assert.equal(row.invite_hash,null);
+    }
+  }
+});
+
+test("email signup only requests a link and never replaces existing credentials",async()=>{
+  const {auth,call,memory,member,source}=harness();
+  await member("member@example.com");
+  const original=structuredClone(memory.partner_catalog_members[0]);
+  const email="new@example.com";
+  for(const address of [original.email,email,email]) {
+    const r=await auth({action:"requestSignup",email:address});
+    assert.deepEqual(await r.json(),{ok:true,pending:true});
+    assert.equal(r.headers.get("set-cookie"),null);
+  }
+  assert.deepEqual(memory.partner_catalog_members[0],original);
+  assert.equal(memory.partner_catalog_members.length,2);
+  const {id,active}=memory.partner_catalog_members[1];
+  assert.equal(active,false);
+  assert.equal((await call({action:"memberApprove",email,id})).status,409);
+  const {url}=(await call({action:"memberReset",email,id})).data;
+  const r=await auth({action:"activate",email,invite:url.split("#enroll=")[1],password:"test-only-long-password"});
+  assert.equal(r.status,200);
+  source.limited=true;
+  assert.equal((await auth({action:"requestSignup",email})).status,429);
+});
 test("daily refresh is off by default and runs only for an authenticated, enabled dispatcher",async()=>{
   const {call,memory,job,member}=harness();
   const request=new Request("https://demo.local/",{headers:{
@@ -191,7 +316,7 @@ test("member accounts are isolated, one-use enrolment, session revocation, expir
   assert.ok(!JSON.stringify(memory).includes(credentials.password));
   assert.ok(!JSON.stringify(memory).includes(credentials.invite));
   assert.equal((await auth(credentials)).status,401);
-  for(const action of ["start","memberInvite","members","memberDisable","next","remove","visibility"])
+  for(const action of ["start","memberInvite","memberApprove","members","memberDisable","next","remove","visibility"])
     assert.equal((await call({action},key)).status,403);
   const email=credentials.email;
   assert.equal((await call(undefined,key)).data.memberEmail,email);
@@ -223,6 +348,8 @@ test("dedicated partner host only serves the catalog and member endpoints",()=>{
   assert.equal(action("/partners/products"),"allow");
   assert.equal(action("/api/partner-catalog","POST"),"allow");
   assert.equal(action("/api/partner-account","POST"),"allow");
+  assert.equal(action("/api/partner-account/identity","POST"),"allow");
+  assert.equal(action("/api/partner-account/identity"),"deny");
   assert.equal(action("/partner-catalog"),"deny");
   assert.equal(action("/login"),"deny");
   assert.equal(action("/api/cron/ops-dispatcher"),"deny");

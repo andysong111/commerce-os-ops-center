@@ -118,7 +118,7 @@ async function post(a:Auth,request:Request) {
   if (action==="start" || action==="next") return json(await runCatalogStep(db,owner,action));
   if (action==="automatic" && typeof body.enabled==="boolean")
     return json({enabled:await catalogAutomation(db,body.enabled)});
-  if (["members","memberInvite","memberReset","memberDisable"].includes(action)) return manageMembers(db,owner,body);
+  if (["members","memberInvite","memberReset","memberDisable","memberApprove"].includes(action)) return manageMembers(db,owner,body);
   if (uuid.test(id) && (action==="remove" || action==="visibility" && typeof body.visible==="boolean")) {
     const q=db.from(docsTable);
     const change=action==="remove" ? q.delete() : q.update({visible:body.visible});
