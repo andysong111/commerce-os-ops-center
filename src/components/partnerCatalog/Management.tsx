@@ -1,6 +1,7 @@
 import { useRef, useState, type FormEvent } from "react";
 import { documentKinds, type Catalog, type Progress } from "@/lib/partnerCatalog";
-import { api, download, message, stamp } from "./client";
+import { api, download, message } from "./client";
+import { Members } from "./Accounts";
 import s from "./catalog.module.css";
 
 export function Management({data,initialModel,refresh}:{data:Catalog; initialModel:string; refresh:()=>Promise<void>}) {
@@ -9,10 +10,8 @@ export function Management({data,initialModel,refresh}:{data:Catalog; initialMod
   const [busy,setBusy]=useState(false);
   const [state,setState]=useState(admin.progress);
   const [notice,setNotice]=useState("");
-  const [invite,setInvite]=useState("");
   const stop=useRef(false);
   const target=admin.models.find(p=>p.model===model);
-  const access=!!admin.expires;
   async function run(task:()=>Promise<string>) {
     if (busy) return;
     setNotice("");setBusy(true);
@@ -106,29 +105,7 @@ export function Management({data,initialModel,refresh}:{data:Catalog; initialMod
           <button disabled={busy} onClick={()=>{if(confirm("이 인증서류와 번호를 삭제할까요?")) void run(async()=>{await api(false,{action:"remove",id:d.id});return "삭제했습니다."})}}>삭제</button>
         </div>)}
       </div>
-      <div>
-        <h3>파트너 전용 링크</h3>
-        <p>링크를 가진 사람은 판매 상품과 공개한 서류를 30일간 볼 수 있습니다. 새 링크를 만들면 이전 링크는 만료됩니다.</p>
-        {!admin.sharing && <p>커머스OS의 임시 로그인 생략 설정이 켜져 있어 공유가 잠겨 있습니다.</p>}
-        {access && <small>{stamp(admin.expires!)}까지 사용 가능</small>}
-        <div className={s.row}>
-          <button type="button" disabled={busy||!admin.sharing} onClick={()=>{
-            if (access && !confirm("이전 링크를 만료시키고 새로 만들까요?")) return;
-            void run(async()=>{
-              const {key}=await api<{key:string}>(false,{action:"invite"});
-              setInvite(location.origin+"/partners/products#"+key);
-              return "링크는 이 화면에서만 복사할 수 있습니다.";
-            });
-          }}>{access?"링크 재발급":"링크 만들기"}</button>
-          {access && <button disabled={busy} onClick={()=>run(async()=>{
-            await api(false,{action:"revoke"});setInvite("");return "파트너 접근을 해제했습니다.";
-          })}>접근 해제</button>}
-        </div>
-        {invite && <div className={s.row}>
-          <input aria-label="파트너 전용 링크" readOnly value={invite} onFocus={e=>e.target.select()}/>
-          <button disabled={busy} onClick={()=>navigator.clipboard.writeText(invite).then(()=>setNotice("링크를 복사했습니다.")).catch(()=>setNotice("링크를 선택해 복사해 주세요."))}>링크 복사</button>
-        </div>}
-      </div>
+      <Members/>
     </div>
   </section>;
 }

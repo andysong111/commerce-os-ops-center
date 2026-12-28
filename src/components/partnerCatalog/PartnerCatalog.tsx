@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Login } from "./Accounts";
 import { bestVariants, documentKinds, seasons, filterCatalog, initialFilter, priceRange, retailFor, saving, type Catalog, type Filter, type Product } from "@/lib/partnerCatalog";
 import { Details, Recommend } from "./Details";
 import { Management } from "./Management";
-import { api, message, stamp } from "./client";
+import { account, api, message, stamp } from "./client";
 import s from "./catalog.module.css";
 
 type Picked = Record<string,string>;
@@ -42,6 +43,8 @@ function Search({value:f,set}:{value:Filter;set:(value:Filter)=>void}) {
 export default function PartnerCatalog({partner}:{partner:boolean}) {
   const [data,setData]=useState<Catalog|null>(null);
   const [failure,setFailure]=useState("");
+  const invite=useRef("");
+  const [enroll,setEnroll]=useState<string|null>(null);
   const [filter,setFilter]=useState(initialFilter);
   const [detail,setDetail]=useState<Product|null>(null);
   const [open,setOpen]=useState(!partner);
@@ -54,11 +57,23 @@ export default function PartnerCatalog({partner}:{partner:boolean}) {
   const [copyText,setCopyText]=useState("");
   useEffect(()=>{
     let ignore=false;
+    if (partner && location.hash.startsWith("#enroll=")) {
+      invite.current=location.hash.slice(8);
+      history.replaceState(history.state,"",location.pathname);
+    }
+    if (partner && invite.current) {
+      const code=invite.current;
+      void Promise.resolve().then(()=>{if(!ignore)setEnroll(code)});
+      return ()=>{ignore=true};
+    }
     api<Catalog>(partner).then(result=>{
       if (ignore) return;
       setData(result);
       setOpen(!partner && !result.items.length);
-    }).catch(e=>{if (!ignore) setFailure(message(e))});
+    }).catch(e=>{if (!ignore) {
+      if (partner && e instanceof Error && e.message.includes("접근할 권한")) setEnroll("");
+      else setFailure(message(e));
+    }});
     return ()=>{ignore=true};
   },[partner]);
   function choose(value:Picked) {
@@ -70,6 +85,7 @@ export default function PartnerCatalog({partner}:{partner:boolean}) {
     if (result.checked!==data?.checked) {choose({});setDetail(null)}
     setData(result);
   }
+  if (partner && enroll!==null) return <Login invite={enroll}/>;
   if (!data) return <div className={s.root}><div className={s.empty} role="status">
     {failure || "상품을 불러오는 중입니다."}
     {failure && !partner && <a href="/login?force=1&next=/partner-catalog">운영자 로그인 ↗</a>}
@@ -114,7 +130,13 @@ export default function PartnerCatalog({partner}:{partner:boolean}) {
       <div className={s.between}>
         <div className={s.brand}><span aria-hidden="true">↗</span>도소매사우루스{partner && <small>파트너 전용</small>}</div>
         {data.admin && <button onClick={()=>{setOpen(!open);setTarget("")}} aria-expanded={open}>{open?"관리 닫기":"상품 관리"}</button>}
+        {partner && <div className={s.row}><small>{data.memberEmail}</small>
+          <button className={s.textButton} onClick={async()=>{
+            try {await account({action:"logout"});location.replace("/partners/products")}
+            catch {setFailure("로그아웃 요청에 실패했습니다. 다시 시도해 주세요.")}
+          }}>로그아웃</button></div>}
       </div>
+      {failure && <p role="alert">{failure}</p>}
       <div className={s.between}>
         <h1>도매매 상품 찾기</h1>
         {data.checked && <small>{stamp(data.checked)} 갱신</small>}

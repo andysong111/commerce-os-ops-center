@@ -1,7 +1,8 @@
-import { createHash, randomBytes } from "node:crypto";
+import { checkQuota, manageMembers, partnerSession } from "@/lib/partnerCatalogAccounts";
+import { allowAccountSite, onPartnerSite } from "@/lib/partnerSite";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { getOpsCurrentUser } from "@/lib/supabase/currentUser";
-import { isOpsLoginTemporarilyDisabled, isSameOriginOpsRequest, temporaryOpsIdentity } from "@/lib/opsLoginBypass";
+import { isSameOriginOpsRequest, temporaryOpsIdentity } from "@/lib/opsLoginBypass";
 import { mobileWorkCenterConfig } from "@/lib/mobileWorkCenterAuth";
 import { checkSelection, type Published } from "@/lib/partnerCatalogSync";
 import { catalogAutomation, runCatalogStep } from "@/lib/partnerCatalogJob";
@@ -15,33 +16,30 @@ const headers = { "Cache-Control":"private, no-store", "X-Content-Type-Options":
 const json = (data:unknown,status=200) => Response.json(data,{status,headers});
 const error = (message:string,status=400) => json({message},status);
 const denied = () => error("이 화면에 접근할 권한이 없습니다. 로그인 또는 공유 링크를 확인해 주세요.",403);
-const hash = (key:string) => createHash("sha256").update(key).digest("hex");
-const stateTable = "partner_catalog_state", accessTable="partner_catalog_access", docsTable="partner_catalog_documents";
+const stateTable = "partner_catalog_state", docsTable="partner_catalog_documents";
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 type Db = NonNullable<Awaited<ReturnType<typeof createSupabaseAdminClient>>>;
 type Snapshot = { published:Published|null; progress:Progress|null; models:DocumentTarget[] };
-type Auth = { db:Db; owner:string; admin:boolean; token:string };
+type Auth = { db:Db; owner:string; admin:boolean; member?:{id:string;revision:string;email:string} };
 function checked<T>(result:{data:unknown;error:unknown}) {
   if (result.error) throw Error("DATABASE");
   return result.data as T;
 }
 async function auth(request:Request):Promise<Auth|null> {
   const owner = mobileWorkCenterConfig()?.ownerId ?? temporaryOpsIdentity().userId;
-  const key = request.headers.get("x-partner-key");
-  if (key !== null) {
-    if (isOpsLoginTemporarilyDisabled() || !/^[a-f0-9]{64}$/.test(key)) return null;
+  if (request.headers.has("x-partner-key")) return null;
+  if (onPartnerSite(request) || request.headers.has("x-partner-mode")) {
+    if (!allowAccountSite(request) || !request.headers.has("cookie")) return null;
     const db=await createSupabaseAdminClient();
     if (!db) throw Error("DATABASE");
-    const token = hash(key);
-    const row = checked<{expires_at:string}|null>(await db.from(accessTable).select("expires_at")
-      .eq("owner_id",owner).eq("token_hash",token).maybeSingle());
-    return row && Date.parse(row.expires_at)>Date.now() ? {db,owner,admin:false,token} : null;
+    const member=await partnerSession(db,owner,request);
+    return member ? {db,owner,admin:false,member} : null;
   }
   const {user} = await getOpsCurrentUser();
   if (!user || user.id!==owner) return null;
   const db=await createSupabaseAdminClient();
   if (!db) throw Error("DATABASE");
-  return {db,owner,admin:true,token:""};
+  return {db,owner,admin:true};
 }
 async function current(a:Auth) {
   const fields = a.admin ? "published,models,progress" : "published";
@@ -58,16 +56,14 @@ async function catalog(a:Auth) {
   if (!admin) query.eq("visible",true);
   const docs = checked<(Proof & {mime:string|null})[]>(await query.order("created_at",{ascending:false}));
   const data:Catalog = {
-    items, checked:published?.checked ?? null, months:published?.months ?? [],
+    items, memberEmail:a.member?.email, checked:published?.checked ?? null, months:published?.months ?? [],
     proofs:docs.filter(d=>admin || (d.visible && live.has(d.model))).map(d=>({
       id:d.id,model:d.model,kind:d.kind,number:d.number,visible:d.visible,file:!!d.mime,
     })),
   };
   if (admin) {
-    const access=checked<{expires_at:string}|null>(await db.from(accessTable).select("expires_at").eq("owner_id",owner).maybeSingle());
     data.admin = { progress:snapshot?.progress ?? null, models:snapshot?.models ?? [], automatic:await catalogAutomation(db),
-      expires:access && Date.parse(access.expires_at)>Date.now() ? access.expires_at : null,
-      counts:published?.counts ?? {}, missing:published?.missing ?? [], sharing:!isOpsLoginTemporarilyDisabled() };
+      counts:published?.counts ?? {}, missing:published?.missing ?? [] };
   }
   return json(data);
 }
@@ -114,9 +110,7 @@ async function post(a:Auth,request:Request) {
     const published=(await current(a))?.published;
     if (!published || published.checked!==body.checked) throw Error("SELECTION");
     if (!admin) {
-      const changed=checked<unknown[]>(await db.from(accessTable).update({last_check:new Date().toISOString()})
-        .eq("owner_id",owner).eq("token_hash",a.token).lt("last_check",new Date(Date.now()-6000).toISOString()).select("owner_id"));
-      if (!changed.length) return error("잠시 후 다시 확인해 주세요.",429);
+      if (!a.member || !await checkQuota(db,owner,a.member)) return error("잠시 후 다시 확인해 주세요.",429);
     }
     return json(await checkSelection(published,body.rows));
   }
@@ -124,16 +118,7 @@ async function post(a:Auth,request:Request) {
   if (action==="start" || action==="next") return json(await runCatalogStep(db,owner,action));
   if (action==="automatic" && typeof body.enabled==="boolean")
     return json({enabled:await catalogAutomation(db,body.enabled)});
-  if (action==="invite") {
-    if (isOpsLoginTemporarilyDisabled()) return error("커머스OS 로그인을 활성화한 뒤에만 공유할 수 있어요.",409);
-    const key=randomBytes(32).toString("hex"), expires=new Date(Date.now()+30*86400000).toISOString();
-    checked(await db.from(accessTable).upsert({owner_id:owner,token_hash:hash(key),expires_at:expires},{onConflict:"owner_id"}).select("owner_id"));
-    return json({key,expires});
-  }
-  if (action==="revoke") {
-    checked(await db.from(accessTable).delete().eq("owner_id",owner).select("owner_id"));
-    return json({ok:true});
-  }
+  if (["members","memberInvite","memberReset","memberDisable"].includes(action)) return manageMembers(db,owner,body);
   if (uuid.test(id) && (action==="remove" || action==="visibility" && typeof body.visible==="boolean")) {
     const q=db.from(docsTable);
     const change=action==="remove" ? q.delete() : q.update({visible:body.visible});

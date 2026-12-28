@@ -4,24 +4,18 @@ export const message = (e: unknown) => e instanceof Error && e.name === "Error" 
 export const stamp = (value:string) => new Date(value).toLocaleString("ko-KR",{
   timeZone:"Asia/Seoul",month:"short",day:"numeric",hour:"2-digit",minute:"2-digit",hour12:false,
 });
-const storageKey = "commerce.partner.catalog";
-function accessKey() {
-  const fragment = location.hash.slice(1);
-  if (fragment) {
-    history.replaceState(history.state,"",location.pathname);
-    sessionStorage.removeItem(storageKey);
-    if (/^[0-9a-f]{64}$/.test(fragment)) sessionStorage.setItem(storageKey,fragment);
-  }
-  const token = sessionStorage.getItem(storageKey);
-  if (!token) throw Error("전달받은 파트너 링크로 열어 주세요.");
-  return token;
+export async function account(data:Record<string,unknown>) {
+  const r=await fetch("/api/partner-account",{method:"POST",credentials:"same-origin",cache:"no-store",
+    headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
+  const result=await r.json().catch(()=>null);
+  if (!r.ok || !result?.ok) throw Error(result?.message || "로그인 상태를 확인해 주세요.");
 }
 export async function request(partner:boolean, data?:Record<string,unknown>|FormData) {
   const headers = new Headers();
-  if (partner) headers.set("x-partner-key",accessKey());
+  if (partner) headers.set("x-partner-mode","member");
   if (data && !(data instanceof FormData)) headers.set("content-type","application/json");
   const response=await fetch("/api/partner-catalog",{
-    method:data?"POST":"GET", credentials:partner ? "omit" : "same-origin", referrerPolicy:"same-origin",
+    method:data?"POST":"GET", credentials:"same-origin", referrerPolicy:"same-origin",
     cache:"no-store",headers,body:data instanceof FormData ? data : JSON.stringify(data),
   });
   if (!response.ok) {

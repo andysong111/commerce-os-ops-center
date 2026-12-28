@@ -14,10 +14,11 @@ export type Product = Signal & {
 export type DocumentTarget = { model: string; title: string };
 export type Progress = { step: string; done: number; total: number; since: string; running: boolean };
 export type Catalog = {
+  memberEmail?:string;
   items: Product[]; proofs: Proof[]; checked: string | null; months: string[];
   admin?: {
-    progress: Progress | null; models: DocumentTarget[]; expires: string | null;
-    counts: Record<string, number>; missing: string[]; sharing: boolean; automatic:boolean;
+    progress: Progress | null; models: DocumentTarget[];
+    counts: Record<string, number>; missing: string[]; automatic:boolean;
   };
 };
 export const modelPattern = /^(?:[A-Z]{2,8}[0-9]{2,8}(?:-[0-9]+)?|LEGACY-B[A-Z]{2}\d+-\d+)$/;

@@ -119,6 +119,17 @@
 .field select {width:100%}
 .admin input[type=file] {margin:2px 0 6px;cursor:pointer;max-width:100%}
 .admin input::file-selector-button {color:var(--green);font-weight:650;padding-right:12px}
+.login {margin:clamp(15px,9vh,105px) auto;max-width:435px;border:1px solid var(--line);background:white;border-radius:20px;padding:clamp(19px,5vw,35px);box-shadow:0 9px 35px #17363008}
+.login h1 {margin:31px 0 7px;font-size:26px}
+.login p {color:var(--muted)}
+.login form {display:grid;gap:11px;margin:22px 0 15px}
+.login form input {min-height:46px;font-size:16px}
+.login form button {min-height:47px}
+.login p[role=alert] {color:#9d351a}
+.members .row>input {min-width:125px}
+.members .docRow>span {margin-right:auto}
+.members .notice {margin:10px 0}
+.members p[role=status] {color:var(--green);font-weight:600}
 .admin form .between {margin:12px 0}
 .docRow {border-top:1px solid var(--line);padding:8px 0;gap:6px}
 .docRow b {margin-right:auto}

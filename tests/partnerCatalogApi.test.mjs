@@ -5,11 +5,13 @@ import * as catalog from "../src/lib/partnerCatalog.ts";
 import * as core from "../src/lib/partnerCatalogBuild.ts";
 import * as verify from "../src/lib/partnerCatalogVerify.ts";
 import * as identity from "../src/lib/opsLoginBypass.ts";
+import * as accountLib from "../src/lib/partnerCatalogAccounts.ts";
+import * as site from "../src/lib/partnerSite.ts";
 import { randomUUID } from "node:crypto";
 
 // The route and the full state machine run here. No market, credentials or customer rows are used.
 function harness() {
-  const memory = {partner_catalog_state:[],partner_catalog_documents:[],partner_catalog_access:[],
+  const memory = {partner_catalog_members:[],partner_catalog_state:[],partner_catalog_documents:[],partner_catalog_access:[],
     ops_dispatch_tasks:[{task_key:"partner-catalog-refresh",enabled:false}]};
   const owner=randomUUID();
   const source={user:owner,bypass:false,hold:false,price:3900,missing:false,wrongPage:false};
@@ -17,6 +19,7 @@ function harness() {
     constructor(table){this.rows=memory[table];this.match=[]}
     select(){return this}
     order(){return this}
+    range(){return this}
     eq(k,v){this.match.push(row=>row[k]===v);return this}
     lt(k,v){this.match.push(row=>row[k]<v);return this}
     update(v){this.change=v;return this}
@@ -39,7 +42,7 @@ function harness() {
     async maybeSingle(){return {data:this.run().data[0]??null,error:null}}
     then(f){return Promise.resolve(this.run()).then(f)}
   }
-  const db={from:(table)=>new Query(table)};
+  const db={from:(table)=>new Query(table),rpc:async()=>({data:!source.limited,error:null})};
   const products=Array.from({length:25},(_,i)=>({barcode:"BAA1-"+(i+1),modelNo:"TTT"+(101+i),productStatus:"ACTIVE",
     productName:"상품 "+i,optionName:"단품",skuActive:true}));
   const sync=load("src/lib/partnerCatalogSync.ts",{
@@ -72,7 +75,7 @@ function harness() {
     "./opsLoginBypass":identity,"./partnerCatalogSync":sync,"./partnerCatalogVerify":verify,
   },{Buffer,process:{env:{CRON_SECRET:"only-test",VERCEL_ENV:"production"}}});
   const route=load("src/app/api/partner-catalog/route.ts",{
-    "@/lib/partnerCatalogJob":job,
+    "@/lib/partnerCatalogJob":job,"@/lib/partnerCatalogAccounts":accountLib,"@/lib/partnerSite":site,
     "@/lib/supabase/admin":{createSupabaseAdminClient:async()=>db},
     "@/lib/supabase/currentUser":{getOpsCurrentUser:async()=>({user:source.user?{id:source.user}:null})},
     "@/lib/opsLoginBypass":{...identity,isOpsLoginTemporarilyDisabled:()=>source.bypass},
@@ -80,11 +83,12 @@ function harness() {
     "@/lib/partnerCatalog":catalog,"@/lib/partnerCatalogSync":sync,"@/lib/partnerCatalogVerify":verify,
   },{Buffer,File});
   async function call(data,key,origin="https://demo.local") {
-    const headers=new Headers({origin});
-    if(key!==undefined)headers.set("x-partner-key",key);
+    const base=key===undefined ? "https://demo.local" : "https://"+site.partnerHost;
+    const headers=new Headers({origin:origin==="https://demo.local"?base:origin});
+    if(key!==undefined){headers.set("x-partner-mode","member");headers.set("cookie",key)}
     if(data && !(data instanceof FormData))headers.set("content-type","application/json");
     const method=data?"POST":"GET";
-    const r=await route[method](new Request("https://demo.local/api/partner-catalog",{
+    const r=await route[method](new Request(base+"/api/partner-catalog",{
       method,headers,body:data instanceof FormData?data:JSON.stringify(data)}));
     return {status:r.status,data:r.headers.get("content-type").includes("json") ? await r.json() : await r.text()};
   }
@@ -94,17 +98,28 @@ function harness() {
     assert.equal(r.status,200,JSON.stringify(r.data));
     assert.equal(r.data.running,false);
   }
-  return {source,memory,call,publish,owner,job};
+  const auth=(body,cookie="")=>accountLib.accountRequest(db,owner,new Request(site.partnerUrl,{headers:{cookie}}),body);
+  async function member(email="tester@example.com") {
+    const {data}=await call({action:"memberInvite",email});
+    const invite=data.url.split("#enroll=")[1];
+    const credentials={action:"activate",email,invite,password:"unit test password 1!"};
+    const res=await auth(credentials);
+    assert.equal(res.status,200);
+    const key=res.headers.get("set-cookie");
+    assert.match(key,/HttpOnly; Secure; SameSite=Lax/);
+    return {key:key.split(";")[0],credentials};
+  }
+  return {source,memory,call,publish,owner,job,member,auth};
 }
 test("daily refresh is off by default and runs only for an authenticated, enabled dispatcher",async()=>{
-  const {call,memory,job}=harness();
+  const {call,memory,job,member}=harness();
   const request=new Request("https://demo.local/",{headers:{
     authorization:"Bearer only-test","x-commerce-ops-task":job.taskKey,"x-commerce-ops-dispatcher":"1",
   }});
   assert.equal((await job.scheduledCatalog(new Request("https://demo.local/"))).status,403);
   await job.scheduledCatalog(request);
   assert.equal(memory.partner_catalog_state.length,0);
-  const {key}=(await call({action:"invite"})).data;
+  const {key}=await member();
   assert.equal((await call({action:"automatic",enabled:true},key)).status,403);
   assert.equal((await call({action:"automatic",enabled:true})).status,200);
   assert.equal((await call()).data.admin.automatic,true);
@@ -136,33 +151,64 @@ test("resumable all-model sync keeps the last complete snapshot on market hold a
   assert.equal(next.items[0].season,null);
   assert.deepEqual(next.admin.missing,["2026-06"]);
 });
-test("never use temporary login to grant admin or share, enforce same-origin and reject invalid or revoked links",async()=>{
-  const {call,source,memory,owner}=harness();
+test("member accounts are isolated, one-use enrolment, session revocation, expiration and throttling",async()=>{
+  const {call,source,memory,owner,member,auth}=harness();
   source.user=null;
   assert.equal((await call()).status,403);
   source.user=randomUUID();
   assert.equal((await call({action:"start"})).status,403);
   source.user=owner;
   source.bypass=true;
-  assert.equal((await call({action:"invite"})).status,409);
-  source.bypass=false;
-  assert.equal((await call({action:"invite"},undefined,"https://other.local")).status,403);
+  assert.equal((await call({action:"members"},undefined,"https://other.local")).status,403);
   assert.equal((await call(undefined,"bad")).status,403);
-  const {key}=(await call({action:"invite"})).data;
-  assert.ok(key && !JSON.stringify(memory).includes(key));
-  for(const action of ["start","invite","next","revoke","remove","visibility"])assert.equal((await call({action},key)).status,403);
-  const rotated=(await call({action:"invite"})).data.key;
+  const {key,credentials}=await member();
+  const second=await member("friend@example.org");
+  assert.ok(!JSON.stringify(memory).includes(key.split("=")[1]));
+  assert.ok(!JSON.stringify(memory).includes(credentials.password));
+  assert.ok(!JSON.stringify(memory).includes(credentials.invite));
+  assert.equal((await auth(credentials)).status,401);
+  for(const action of ["start","memberInvite","members","memberDisable","next","remove","visibility"])
+    assert.equal((await call({action},key)).status,403);
+  const email=credentials.email;
+  assert.equal((await call(undefined,key)).data.memberEmail,email);
+  const {rows}=(await call({action:"members"})).data;
+  assert.equal(rows.length,2);
+  const id=rows.find(m=>m.email===email).id;
+  assert.equal((await call({action:"memberDisable",email,id})).status,200);
   assert.equal((await call(undefined,key)).status,403);
-  assert.equal((await call(undefined,rotated)).status,200);
-  memory.partner_catalog_access[0].expires_at="2001-01-01";
-  assert.equal((await call(undefined,rotated)).status,403);
-  await call({action:"revoke"});
-  assert.equal(memory.partner_catalog_access.length,0);
+  assert.equal((await call(undefined,second.key)).status,200);
+  const reset=(await call({action:"memberReset",email,id})).data.url.split("#enroll=")[1];
+  assert.equal((await auth({...credentials,invite:reset})).status,200);
+  assert.equal((await call(undefined,key)).status,403);
+  const login={action:"login",email,password:credentials.password};
+  assert.equal((await auth({...login,password:"wrong"})).status,401);
+  const actual=await auth(login);
+  assert.equal(actual.status,200);
+  const active=actual.headers.get("set-cookie").split(";")[0];
+  assert.equal((await call(undefined,active)).status,200);
+  await auth({action:"logout"},active);
+  assert.equal((await call(undefined,active)).status,403);
+  source.limited=true;
+  assert.equal((await auth(login)).status,429);
+  for(const s of memory.partner_catalog_access)s.expires_at="2001-01-01";
+  assert.equal((await call(undefined,second.key)).status,403);
+});
+test("dedicated partner host only serves the catalog and member endpoints",()=>{
+  const action=(path,method="GET")=>site.siteAction(new Request(new URL(path,site.partnerUrl),{method}));
+  assert.equal(action("/"),"home");
+  assert.equal(action("/partners/products"),"allow");
+  assert.equal(action("/api/partner-catalog","POST"),"allow");
+  assert.equal(action("/api/partner-account","POST"),"allow");
+  assert.equal(action("/partner-catalog"),"deny");
+  assert.equal(action("/login"),"deny");
+  assert.equal(action("/api/cron/ops-dispatcher"),"deny");
+  assert.equal(action("/partners/products","POST"),"deny");
+  assert.equal(site.siteAction(new Request("https://demo.local/partner-catalog")),"ops");
 });
 test("private proof, file, model membership and conditional publication are rechecked for every request",async()=>{
-  const {call,publish}=harness();
+  const {call,publish,member}=harness();
   await publish();
-  const {key}=(await call({action:"invite"})).data;
+  const {key}=await member();
   const form=new FormData();
   form.append("model","TTT999");form.append("number","TEST-01");form.append("kind","KC");
   form.append("file",new File(["%PDF-1.5\n%%EOF"],"demo.pdf",{type:"application/pdf"}));
