@@ -23,6 +23,7 @@ on:
       - "src/lib/shopling/shoplingReadClient.ts"
       - "tests/partnerCatalog*"
       - "supabase/migrations/*partner_catalog.sql"
+      - "supabase/migrations/*dispatcher_maintenance_priority_guard.sql"
   push:
     paths: *catalog_paths
 permissions:

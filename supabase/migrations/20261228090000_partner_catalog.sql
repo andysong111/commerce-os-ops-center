@@ -81,12 +81,13 @@ alter table public.partner_catalog_access enable row level security;
 alter table public.partner_catalog_documents enable row level security;
 revoke all on public.partner_catalog_state, public.partner_catalog_access, public.partner_catalog_documents from public, anon, authenticated;
 grant select, insert, update, delete on public.partner_catalog_state, public.partner_catalog_access, public.partner_catalog_documents to service_role;
--- Opt in from the owner UI. Keep the existing dispatcher and its backoff policy.
+-- Time-limited partner prices are an operational read. Run after the current
+-- inventory, pricing and order workers, only when enabled by the owner.
 insert into public.ops_dispatch_tasks (
   task_key, route_path, workload_class, priority, enabled,
   normal_interval_seconds, busy_interval_seconds, recovery_interval_seconds, timeout_seconds
 ) values (
-  'partner-catalog-refresh', '/api/cron/partner-catalog-refresh', 'maintenance', 280, false,
+  'partner-catalog-refresh', '/api/cron/partner-catalog-refresh', 'operational', 150, false,
   86400, 120, 21600, 290
 ) on conflict (task_key) do nothing;
 commit;

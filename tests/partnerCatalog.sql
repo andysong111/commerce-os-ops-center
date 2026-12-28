@@ -5,9 +5,15 @@ create role service_role bypassrls;
 create schema auth;
 create table auth.users (id uuid primary key);
 create table public.ops_dispatch_tasks (
-  task_key text primary key, route_path text, workload_class text, priority integer, enabled boolean,
-  normal_interval_seconds integer, busy_interval_seconds integer, recovery_interval_seconds integer, timeout_seconds integer
+  task_key text primary key, route_path text check (route_path like '/api/cron/%'),
+  workload_class text check (workload_class in ('critical','operational','diagnostic','maintenance')),
+  priority integer check (priority between 1 and 1000), enabled boolean,
+  normal_interval_seconds integer check (normal_interval_seconds between 60 and 2592000),
+  busy_interval_seconds integer check (busy_interval_seconds between 60 and 2592000),
+  recovery_interval_seconds integer check (recovery_interval_seconds between 60 and 2592000),
+  timeout_seconds integer check (timeout_seconds between 15 and 300), updated_at timestamptz default now()
 );
+\ir ../supabase/migrations/20260918084500_stage8_dispatcher_maintenance_priority_guard.sql
 \ir ../supabase/migrations/20261228090000_partner_catalog.sql
 insert into auth.users values ('11111111-1111-4111-8111-111111111111');
 do $$
@@ -15,6 +21,9 @@ declare
   t text;
   p text;
 begin
+  if not exists (select 1 from public.ops_dispatch_tasks where task_key='partner-catalog-refresh'
+    and workload_class='operational' and priority>140 and priority<200 and enabled=false)
+    then raise exception 'Partner catalog must start disabled behind inventory and order processing'; end if;
   foreach t in array array['partner_catalog_state','partner_catalog_access','partner_catalog_documents','partner_catalog_members','partner_login_windows'] loop
     if not (select relrowsecurity from pg_class where oid=t::regclass) then raise exception 'Missing RLS on %',t; end if;
     foreach p in array array['SELECT','INSERT','UPDATE','DELETE'] loop
