@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Login } from "./Accounts";
-import { bestVariants, copyChoice, documentKinds, seasons, filterCatalog, initialFilter, priceRange, retailFor, saving, type Catalog, type Choice, type Filter, type Product } from "@/lib/partnerCatalog";
+import { Guide } from "./Guide";
+import { bestVariants, copyChoice, documentKinds, seasons, filterCatalog, guideHidden, initialFilter, keepChoices, priceRange, retailFor, saving, type Catalog, type Choice, type Filter, type Product } from "@/lib/partnerCatalog";
 import { Details, Photo, Recommend } from "./Details";
 import { Management } from "./Management";
 import { account, api, message, stamp } from "./client";
@@ -57,6 +58,9 @@ export default function PartnerCatalog({partner}:{partner:boolean}) {
   const [busy,setBusy]=useState(false);
   const [notice,setNotice]=useState("");
   const [copyText,setCopyText]=useState("");
+  const [guide,setGuide]=useState(false);
+  const [updateNote,setUpdateNote]=useState("");
+  const lastPoll=useRef(0);
   useEffect(()=>{
     let ignore=false;
     if(partner && location.hash.startsWith("#saurus=")) {
@@ -85,6 +89,8 @@ export default function PartnerCatalog({partner}:{partner:boolean}) {
     api<Catalog>(partner).then(result=>{
       if (ignore) return;
       setData(result);
+      lastPoll.current=Date.now();
+      if (partner && !guideHidden()) setGuide(true);
       setOpen(!partner && !result.items.length);
     }).catch(e=>{if (!ignore) {
       if (partner && e instanceof Error && e.message.includes("접근할 권한")) setEnroll("");
@@ -92,7 +98,47 @@ export default function PartnerCatalog({partner}:{partner:boolean}) {
     }});
     return ()=>{ignore=true};
   },[partner]);
+  useEffect(()=>{
+    if (!partner || !data || busy || guide || detail || enroll!==null) return;
+    let ignore=false;
+    let pending=false;
+    const interval=15*60*1000;
+    const poll=async()=>{
+      if (pending || document.visibilityState!=="visible" || Date.now()-lastPoll.current<interval) return;
+      pending=true;
+      lastPoll.current=Date.now();
+      try {
+        const next=await api<Catalog|{unchanged:true}>(true,{action:"changes",checked:data.checked,count:data.items.length});
+        if (ignore || "unchanged" in next) return;
+        const kept=keepChoices(data.items,next.items,chosen);
+        const removed=Object.keys(chosen).length-Object.keys(kept).length;
+        setData(next);
+        setChosen(kept);
+        setNotice("");
+        setCopyText("");
+        if (!Object.keys(kept).length) setOnly(false);
+        setUpdateNote(removed ? "판매상태 또는 가격이 달라진 상품 "+removed+"개를 담은 목록에서 뺐습니다. 다시 확인해 주세요." : "");
+      } catch(e) {
+        if (!ignore && message(e).includes("접근할 권한")) {
+          setData(null);
+          setEnroll("");
+        }
+      } finally {pending=false}
+    };
+    void poll();
+    const timer=setInterval(poll,60_000);
+    document.addEventListener("visibilitychange",poll);
+    window.addEventListener("focus",poll);
+    return ()=>{
+      ignore=true;
+      if (pending) lastPoll.current=0;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange",poll);
+      window.removeEventListener("focus",poll);
+    };
+  },[partner,data,busy,guide,detail,enroll,chosen]);
   function choose(value:Picked) {
+    setUpdateNote("");
     setChosen(value);setCopyText("");setNotice("");
     if (!Object.keys(value).length) setOnly(false);
   }
@@ -138,7 +184,10 @@ export default function PartnerCatalog({partner}:{partner:boolean}) {
       } catch {
         setCopyText(text);setNotice("확인된 번호를 선택해 직접 복사해 주세요."+warning);
       }
-    } catch(e) {setNotice(message(e))}
+    } catch(e) {
+      setNotice(message(e));
+      if (message(e).includes("목록이 변경")) lastPoll.current=0;
+    }
     finally { setBusy(false) }
   }
   return <div className={s.root}>
@@ -154,10 +203,15 @@ export default function PartnerCatalog({partner}:{partner:boolean}) {
       </div>
       {failure && <p role="alert">{failure}</p>}
       <div className={s.between}>
-        <h1>도매매 상품 찾기</h1>
+        <div className={s.row}>
+          <h1>도매매 상품 찾기</h1>
+          <button type="button" className={s.guideLink} aria-haspopup="dialog" onClick={()=>setGuide(true)}>사용 방법</button>
+        </div>
         {data.checked && <small>{stamp(data.checked)} 갱신</small>}
       </div>
     </header>
+    {guide && <Guide close={()=>setGuide(false)}/>}
+    {updateNote && <p role="status" className={s.notice}>{updateNote}</p>}
     {data.admin && <div id="catalog-admin" hidden={!open}>
       <Management key={target} initialModel={target} data={data} refresh={refresh}/>
     </div>}

@@ -15,6 +15,7 @@ import { cafeObservation, domemeObservation, fresh, sameListing, sameRetail, sel
 
 type Reference = { link: StorefrontLink; goods: Goods };
 export type Published = {
+  automatic?:boolean;
   items:Product[]; refs:Reference[]; checked:string; months:string[]; missing:string[];
   counts:Record<string,number>;
 };

@@ -6,7 +6,7 @@ import { isSameOriginOpsRequest, temporaryOpsIdentity } from "@/lib/opsLoginBypa
 import { mobileWorkCenterConfig } from "@/lib/mobileWorkCenterAuth";
 import { checkSelection, type Published } from "@/lib/partnerCatalogSync";
 import { fallbackPhoto, withCatalogImages } from "@/lib/partnerCatalogImages";
-import { catalogAutomation, runCatalogStep } from "@/lib/partnerCatalogJob";
+import { catalogAutomation, catalogSchedule, runCatalogStep } from "@/lib/partnerCatalogJob";
 import { clean, documentKinds, modelPattern, type Catalog, type DocumentTarget, type Kind, type Progress, type Proof } from "@/lib/partnerCatalog";
 import { documentType, fresh, maxDocumentBytes } from "@/lib/partnerCatalogVerify";
 
@@ -49,10 +49,14 @@ async function current(a:Auth) {
 function active(p?:Published|null) {
   return p?.items.filter(i=>i.listings.every(l=>fresh(l.checked))) ?? [];
 }
-async function catalog(a:Auth) {
+async function catalog(a:Auth,known?:{checked:unknown;count:unknown}) {
   const {db,owner,admin} = a;
   const snapshot = await current(a), published=snapshot?.published;
-  const items = active(published), live = new Set(items.map(i=>i.model));
+  // Suppress the downward label on both views, including already published snapshots.
+  const items = active(published).map(p=>p.trend==="하락" ? {...p,trend:null} : p);
+  if (known && (published?.checked??null)===known.checked && items.length===known.count)
+    return json({unchanged:true});
+  const live = new Set(items.map(i=>i.model));
   const query = db.from(docsTable).select("id,model,kind,number,visible,mime").eq("owner_id",owner);
   if (!admin) query.eq("visible",true);
   const docs = checked<(Proof & {mime:string|null})[]>(await query.order("created_at",{ascending:false}));
@@ -63,7 +67,8 @@ async function catalog(a:Auth) {
     })),
   };
   if (admin) {
-    data.admin = { progress:snapshot?.progress ?? null, models:snapshot?.models ?? [], automatic:await catalogAutomation(db),
+    data.admin = { progress:snapshot?.progress ?? null, models:snapshot?.models ?? [], ...await catalogSchedule(db),
+      lastAutomatic:published?.automatic ? published.checked : undefined,
       counts:published?.counts ?? {}, missing:published?.missing ?? [] };
   }
   return json(data);
@@ -106,6 +111,7 @@ async function post(a:Auth,request:Request) {
     return error("요청을 확인해 주세요.");
   const body = await request.json().catch(()=>null);
   const action=body?.action, id=clean(body?.id);
+  if (action==="changes") return catalog(a,{checked:body.checked,count:body.count});
   if (action==="download" && uuid.test(id)) return download(a,id);
   if (action==="photo") {
     const published=(await current(a))?.published;

@@ -22,6 +22,7 @@ export type Catalog = {
   admin?: {
     progress: Progress | null; models: DocumentTarget[];
     counts: Record<string, number>; missing: string[]; automatic:boolean;
+    nextRun?:string; lastStatus?:string; lastAutomatic?:string;
   };
 };
 export const modelPattern = /^(?:[A-Z]{2,8}[0-9]{2,8}(?:-[0-9]+)?|LEGACY-B[A-Z]{2}\d+-\d+)$/;
@@ -33,6 +34,21 @@ export const optionValue = (v: string) => v.split(/\s*\/\s*/).map(x => x.replace
 export const optionKey = (v: string) => norm(optionValue(v)).replaceAll("/", "");
 export const single = (v: string) => ["", "단품", "기본", "단일", "옵션없음"].includes(optionKey(v));
 export const money = (n: number) => n.toLocaleString("ko-KR") + "원";
+const guideKey="partner-catalog:guide-until";
+export const guidePeriod=7*24*60*60*1000;
+export function guideHidden(now=Date.now()) {
+  try {
+    const until=Number(localStorage.getItem(guideKey));
+    return Number.isSafeInteger(until) && until>now && until<=now+guidePeriod;
+  } catch { return false }
+}
+export function saveGuideChoice(hide:boolean,now=Date.now()) {
+  try {
+    if (!hide) localStorage.removeItem(guideKey);
+    else if (!guideHidden(now)) localStorage.setItem(guideKey,String(now+guidePeriod));
+    return true;
+  } catch { return false }
+}
 export function bestVariants(listings:Listing[]) {
   const result=new Map<string,{code:string;variant:Variant}>();
   for (const l of listings) for (const variant of l.variants) {
@@ -50,6 +66,20 @@ export function copyChoice(p:Product):Choice | undefined {
   const first=bestVariants(p.listings).find(({variant})=>
     (!p.focusB || p.focusB===variant.b) && retailFor(p,variant));
   return first && {code:first.code,b:first.variant.b};
+}
+// Keep a selection across a new publication only if it is still the same offer.
+export function keepChoices(before:Product[],after:Product[],picked:Record<string,Choice>) {
+  function offer(items:Product[], model:string, choice:Choice) {
+    const p=items.find(item=>item.model===model);
+    const v=p?.listings.find(l=>l.code===choice.code)?.variants.find(v=>v.b===choice.b);
+    if (!p || !v) return;
+    const shop=retailFor(p,v);
+    if (shop) return JSON.stringify([v.name,v.amount,shop.listing.code,shop.variant.amount]);
+  }
+  return Object.fromEntries(Object.entries(picked).filter(([model,choice])=>{
+    const current=offer(after,model,choice);
+    return !!current && current===offer(before,model,choice);
+  }));
 }
 export const priceRange = (prices: number[]) => {
   if (!prices.length) return "확인 필요";
