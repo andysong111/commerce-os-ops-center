@@ -53,6 +53,10 @@ export type OpsDispatchExecution = {
 };
 
 const REGISTRY: Record<string, RegistryEntry> = {
+  "partner-catalog-refresh": {
+    routePath: "/api/cron/partner-catalog-refresh",
+    load: async () => (await import("./partnerCatalogJob")).scheduledCatalog,
+  },
   "seo-run-worker": {
     routePath: "/api/cron/seo-run-worker",
     load: async () =>

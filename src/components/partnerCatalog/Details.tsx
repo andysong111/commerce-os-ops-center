@@ -1,0 +1,82 @@
+import { useEffect, useRef, useState } from "react";
+import { bestVariants, money, registration, retailFor, saving, urls, type Product, type Proof } from "@/lib/partnerCatalog";
+import { download, message, stamp } from "./client";
+import s from "./catalog.module.css";
+
+export function Recommend({peak}:{peak:number}) {
+  const text = peak+"월부터 판매가 늘어나는 경향이 있어요. 준비 기간을 고려해 두 달 전 등록을 추천해요.";
+  return <span className={s.tip}>
+    <button type="button" aria-label={registration(peak)+" 등록 추천. "+text} onClick={e=>e.currentTarget.focus()}>
+      {registration(peak)} 등록 <span aria-hidden="true">ⓘ</span>
+    </button>
+    <span role="tooltip">{text}</span>
+  </span>;
+}
+export function Details({product:p,docs,partner,chosen,close,select,manage}:{
+  product:Product; docs:Proof[]; partner:boolean; chosen?:string; close:()=>void;
+  select:(code:string)=>void; manage:()=>void;
+}) {
+  const modal=useRef<HTMLDialogElement>(null);
+  const [code,setCode]=useState(chosen || p.listings[0].code);
+  const [b,setB]=useState(p.focusB ?? "");
+  const [notice,setNotice]=useState("");
+  const listing=p.listings.find(l=>l.code===code) ?? p.listings[0];
+  const selected=listing.variants.find(v=>v.b===b) ?? listing.variants[0];
+  const variants=bestVariants(p.listings);
+  const offer=retailFor(p,selected),store=offer?.variant;
+  const savingInfo=store ? saving({wholesale:selected.amount,retail:store.amount}) : null;
+  const links=urls(listing.code,offer?.listing.code);
+  useEffect(()=>{
+    const popup=modal.current!;
+    popup.showModal();
+    return ()=>popup.close();
+  },[]);
+  return <dialog ref={modal} className={s.modal} aria-labelledby="item-title" onCancel={close}
+    onClick={e=>{if(e.target===modal.current) close()}}>
+    <section>
+      <div className={s.between}>
+        <div><small>{p.model} · {p.options ? "옵션 상품" : "단품"}</small><h2 id="item-title">{p.title}</h2></div>
+        <button className={s.close} aria-label="상세 닫기" onClick={close}>×</button>
+      </div>
+      <div className={s.prices}>
+        <div><span>도매꾹 · 도매매</span><strong>{money(selected.amount)}</strong>
+          <small>{selected.name} 기준</small></div>
+        <div><span>자사몰</span><strong>{store ? money(store.amount) : "확인 필요"}</strong>
+          {savingInfo ? <small className={savingInfo.diff>0?s.teal:""}>{savingInfo.diff!==0 && money(Math.abs(savingInfo.diff))+" · "}{savingInfo.label}</small>
+            : <small>같은 옵션 가격 미확인</small>}</div>
+      </div>
+      <div className={s.links}>
+        {Object.entries(links).map(([label,url])=>url ?
+          <a key={label} href={url} target="_blank" rel="noopener noreferrer">{label} ↗</a> :
+          <span key={label}>자사몰 미연결</span>)}
+      </div>
+      <div className={s.between}><h3>{p.options ? "옵션별 판매가" : "단품 판매가"}</h3><small>도매매 상품번호 {listing.code}</small></div>
+      <div className={s.variants}>
+        {variants.map(({variant:v,code:target})=><button key={v.b} type="button" aria-pressed={selected.b===v.b}
+          onClick={()=>{setCode(target);setB(v.b)}}>
+          <span><b>{v.name}</b><small>{v.b}</small></span>
+          <span><b>{money(v.amount)}</b><small>{v.extra ? "기본가 "+money(v.amount-v.extra)+(v.extra>0?" + ":" − ")+money(Math.abs(v.extra)) : "기본가"}</small></span>
+        </button>)}
+      </div>
+      {p.listings.length>1 && <small>판매 페이지가 나뉜 모델입니다. 옵션을 선택하면 해당 상품번호와 링크가 표시됩니다.</small>}
+      {!!(p.season || p.trend || p.peak) && <div className={s.season}>
+        {p.season && <span>{p.season} 인기</span>}
+        {p.trend && <span>주문 {p.trend}</span>}
+        {p.peak && <Recommend peak={p.peak}/>}
+      </div>}
+      {docs.length>0 && <section className={s.docs}><h3>서류 확인</h3>
+        {docs.map(d=><div key={d.id} className={s.between}>
+          <span>{d.kind} {d.number && <b>{d.number}</b>}</span>
+          {d.file && <button className={s.textButton} onClick={()=>download(partner,d).catch(e=>setNotice(message(e)))}>서류 받기 ↓</button>}
+        </div>)}
+      </section>}
+      {!partner && <button className={s.textButton} onClick={manage}>이 모델 인증서류 관리</button>}
+      <small className={s.check}>{stamp(listing.checked)} 판매 확인 · 도매매 1개부터{listing.minimum ? " · 도매꾹 "+listing.minimum+"개부터" : ""}</small>
+      {notice && <p role="status">{notice}</p>}
+      <div className={s.actions}>
+        <a href="https://ai-saurus.com/kr" rel="noopener noreferrer" target="_blank">AI 사우루스 ↗</a>
+        <button className={s.primary} onClick={()=>select(listing.code)}>{chosen===listing.code ? "담기 취소" : chosen ? "이 번호로 변경" : "상품 담기"}</button>
+      </div>
+    </section>
+  </dialog>;
+}

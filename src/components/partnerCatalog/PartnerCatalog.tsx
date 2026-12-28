@@ -1,0 +1,183 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { bestVariants, documentKinds, seasons, filterCatalog, initialFilter, priceRange, retailFor, saving, type Catalog, type Filter, type Product } from "@/lib/partnerCatalog";
+import { Details, Recommend } from "./Details";
+import { Management } from "./Management";
+import { api, message, stamp } from "./client";
+import s from "./catalog.module.css";
+
+type Picked = Record<string,string>;
+function Search({value:f,set}:{value:Filter;set:(value:Filter)=>void}) {
+  const change=(data:Partial<Filter>)=>set({...f,...data});
+  const select=(name:"options"|"kind"|"season",title:string,values:readonly string[])=>(
+    <select value={f[name]} aria-label={title} onChange={e=>change({[name]:e.target.value})}>
+      <option value="">{title} 전체</option>
+      {values.map(v=><option key={v} value={v}>{v==="전체"?"서류 있는 상품":v}</option>)}
+    </select>);
+  return <section className={s.filters} aria-label="상품 조건">
+    <div className={s.search}>
+      <svg width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="10" cy="10" r="7"/><path d="m15.5 15.5 6 6"/></svg>
+      <input type="search" aria-label="상품 검색" value={f.q} onChange={e=>change({q:e.target.value})}
+        placeholder="상품명, 모델번호, B코드, 상품번호"/>
+    </div>
+    <div className={s.filterRow}>
+      {select("options","옵션",["옵션 있음","단품"])}
+      {select("season","시즌",seasons)}
+      {select("kind","서류",["전체",...documentKinds])}
+      <div className={s.range}>
+        <select aria-label="가격 기준" value={f.store?"자사몰":"도매가"} onChange={e=>change({store:e.target.value==="자사몰"})}>
+          <option>도매가</option><option>자사몰</option>
+        </select>
+        <input aria-label="최저 가격" placeholder="최저" value={f.low} maxLength={9} inputMode="numeric" onChange={e=>change({low:e.target.value.replace(/\D/g,"")})}/>~
+        <input aria-label="최고 가격" placeholder="최고" value={f.high} maxLength={9} inputMode="numeric" onChange={e=>change({high:e.target.value.replace(/\D/g,"")})}/>원
+      </div>
+      <label><input type="checkbox" checked={f.cheap} onChange={e=>change({cheap:e.target.checked})}/> 자사몰이 저렴한 상품</label>
+      <button className={s.textButton} onClick={()=>set(initialFilter)}>초기화</button>
+    </div>
+  </section>;
+}
+
+export default function PartnerCatalog({partner}:{partner:boolean}) {
+  const [data,setData]=useState<Catalog|null>(null);
+  const [failure,setFailure]=useState("");
+  const [filter,setFilter]=useState(initialFilter);
+  const [detail,setDetail]=useState<Product|null>(null);
+  const [open,setOpen]=useState(!partner);
+  const [target,setTarget]=useState("");
+  const [chosen,setChosen]=useState<Picked>({});
+  const [only,setOnly]=useState(false);
+  const [limit,setLimit]=useState(50);
+  const [busy,setBusy]=useState(false);
+  const [notice,setNotice]=useState("");
+  const [copyText,setCopyText]=useState("");
+  useEffect(()=>{
+    let ignore=false;
+    api<Catalog>(partner).then(result=>{
+      if (ignore) return;
+      setData(result);
+      setOpen(!partner && !result.items.length);
+    }).catch(e=>{if (!ignore) setFailure(message(e))});
+    return ()=>{ignore=true};
+  },[partner]);
+  function choose(value:Picked) {
+    setChosen(value);setCopyText("");setNotice("");
+    if (!Object.keys(value).length) setOnly(false);
+  }
+  async function refresh() {
+    const result=await api<Catalog>(partner);
+    if (result.checked!==data?.checked) {choose({});setDetail(null)}
+    setData(result);
+  }
+  if (!data) return <div className={s.root}><div className={s.empty} role="status">
+    {failure || "상품을 불러오는 중입니다."}
+    {failure && !partner && <a href="/login?force=1&next=/partner-catalog">운영자 로그인 ↗</a>}
+  </div></div>;
+  const docs=(model:string)=>data.proofs.filter(d=>d.model===model && d.visible);
+  const count=Object.keys(chosen).length;
+  const results=only ? data.items.filter(p=>chosen[p.model]) : filterCatalog(data,filter);
+  const badPrice=!!filter.high && Number(filter.high)<Number(filter.low);
+  function toggle(p:Product,code:string) {
+    const next={...chosen};
+    if (chosen[p.model]===code) delete next[p.model];
+    else next[p.model]=code;
+    choose(next);
+  }
+  async function verify() {
+    setBusy(true);setCopyText("");
+    const rows=Object.entries(chosen).map(([model,code])=>({model,code}));
+    const codes:string[]=[],failed:string[]=[];
+    try {
+      for (let i=0;i<rows.length;i+=20) {
+        setNotice("판매 상태 확인 중 · "+i+" / "+rows.length);
+        const started=Date.now();
+        const result=await api<{codes:string[];failed:string[]}>(partner,{action:"verify",checked:data?.checked,rows:rows.slice(i,i+20)});
+        codes.push(...result.codes);
+        failed.push(...result.failed);
+        if (partner && i+20<rows.length) await new Promise(r=>setTimeout(r,Math.max(0,6200+started-Date.now())));
+      }
+      const warning = failed.length ? " · "+failed.length+"개 제외 ("+failed.slice(0,4).join(", ")+(failed.length>4?" 외":"")+") 가격·판매 여부를 확인해 주세요." : "";
+      if (!codes.length) {setNotice("복사 가능한 번호가 없습니다."+warning);return}
+      const text=codes.join("\n");
+      try {
+        await navigator.clipboard.writeText(text);
+        setNotice("상품번호 "+codes.length+"개를 복사했습니다."+warning);
+      } catch {
+        setCopyText(text);setNotice("확인된 번호를 선택해 직접 복사해 주세요."+warning);
+      }
+    } catch(e) {setNotice(message(e))}
+    finally { setBusy(false) }
+  }
+  return <div className={s.root}>
+    <header className={s.header}>
+      <div className={s.between}>
+        <div className={s.brand}><span aria-hidden="true">↗</span>도소매사우루스{partner && <small>파트너 전용</small>}</div>
+        {data.admin && <button onClick={()=>{setOpen(!open);setTarget("")}} aria-expanded={open}>{open?"관리 닫기":"상품 관리"}</button>}
+      </div>
+      <div className={s.between}>
+        <h1>도매매 상품 찾기</h1>
+        {data.checked && <small>{stamp(data.checked)} 갱신</small>}
+      </div>
+    </header>
+    {data.admin && <div id="catalog-admin" hidden={!open}>
+      <Management key={target} initialModel={target} data={data} refresh={refresh}/>
+    </div>}
+    <Search value={filter} set={f=>{setFilter(f);setLimit(50);setOnly(false)}}/>
+    <div className={s.tools}>
+      <h3>{only?"담은 상품":"상품"} <span className={s.teal}>{results.length.toLocaleString("ko-KR")}</span>개</h3>
+      {only ? <button className={s.textButton} onClick={()=>setOnly(false)}>전체 보기</button> :
+        <select aria-label="정렬" value={filter.order} onChange={e=>setFilter({...filter,order:e.target.value})}>
+          <option value="">추천순</option><option>낮은 가격순</option><option>높은 가격순</option>
+        </select>}
+      {!only && results.length>0 && <button className={s.add} disabled={busy} onClick={()=>{
+        const next={...chosen};
+        for (const p of results.filter(p=>!chosen[p.model]).slice(0,20)) next[p.model]=p.listings[0].code;
+        choose(next);
+      }}>+ 최대 20개 담기</button>}
+    </div>
+    {results.length ? <div className={s.list}>
+      <div className={s.heading}><span/><span>모델번호 · 상품명</span><span>시즌 · 등록 시기</span><span>도매꾹 · 도매매</span><span>자사몰</span><span/></div>
+      {results.slice(0,limit).map(p=>{
+        const list=p.listings.find(l=>l.code===chosen[p.model]) ?? p.listings[0];
+        const discount=saving(list===p.listings[0]?p.compare:null);
+        const variants=bestVariants(p.listings);
+        const retail=variants.flatMap(v=>retailFor(p,v.variant)?.variant.amount ?? []);
+        const papers=docs(p.model);
+        return <div className={s.product} key={p.model} data-picked={!!chosen[p.model]}>
+          <input aria-label={p.model+" 담기"} type="checkbox" disabled={busy} checked={!!chosen[p.model]} onChange={()=>toggle(p,list.code)}/>
+          <button className={s.name} onClick={()=>setDetail(p)} disabled={busy}>
+            <small>{p.model} · {p.options?"옵션 있음":"단품"}</small>
+            <b>{p.title}</b>
+            {papers.length>0 && <span>{[...new Set(papers.map(d=>d.kind))].join(" · ")} 서류 확인</span>}
+          </button>
+          <div className={s.signal}>
+            {(p.season || p.trend) && <small>{[p.season,p.trend].filter(Boolean).join(" · ")}</small>}
+            {p.peak && <Recommend peak={p.peak}/>}
+          </div>
+          <div className={s.amount}><small>도매가</small><b>{priceRange(variants.map(v=>v.variant.amount))}</b></div>
+          <div className={s.amount}><small>자사몰</small><b>{retail.length?priceRange(retail):"—"}</b>
+            {discount && <em className={discount.diff>0?s.teal:""}>{discount.label}</em>}</div>
+          <button aria-label={p.model+" 상세 보기"} disabled={busy} className={s.more} onClick={()=>setDetail(p)}>›</button>
+        </div>;
+      })}
+      {limit<results.length && <button className={s.load} onClick={()=>setLimit(limit+50)}>상품 더 보기 · {limit} / {results.length}</button>}
+    </div> : <div className={s.empty}>
+      {!data.items.length ? data.admin ? "전체 갱신을 시작하면 판매가 확인된 모델이 여기에 표시됩니다." : "판매 확인을 마친 상품이 없습니다. 공급사에 갱신을 요청해 주세요." :
+        badPrice ? "최고 가격을 최저 가격 이상으로 입력해 주세요." : "조건에 맞는 상품이 없습니다. 검색 조건을 줄여 보세요."}
+    </div>}
+    {!!data.items.length && <p className={s.caption}>가격은 개당 기준입니다. 같은 옵션끼리 비교하며, 판매 이력이 부족하면 추천 시기를 표시하지 않습니다.</p>}
+    {count>0 && <aside className={s.cart}>
+      {notice && <p role="status">{notice}</p>}
+      {copyText && <textarea aria-label="확인된 상품번호" readOnly value={copyText} onFocus={e=>e.target.select()}/>}
+      <div className={s.between}>
+        <button className={s.textButton} onClick={()=>setOnly(!only)}>{only?"전체 보기":"담은 상품 "+count+"개 ›"}</button>
+        <button disabled={busy} className={s.textButton} onClick={()=>choose({})}>비우기</button>
+        <button className={s.primary} disabled={busy} onClick={verify}>{busy?"확인 중…":"판매 확인 후 번호 복사"}</button>
+      </div>
+    </aside>}
+    {detail && <Details product={detail} docs={docs(detail.model)} partner={partner} chosen={chosen[detail.model]}
+      close={()=>setDetail(null)} select={code=>{toggle(detail,code);setDetail(null)}}
+      manage={()=>{setTarget(detail.model);setOpen(true);setDetail(null);requestAnimationFrame(()=>document.getElementById("catalog-admin")?.scrollIntoView())}}/>}
+  </div>;
+}
