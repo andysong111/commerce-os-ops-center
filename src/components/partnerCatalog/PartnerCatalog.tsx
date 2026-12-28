@@ -168,7 +168,7 @@ export default function PartnerCatalog({partner}:{partner:boolean}) {
     const codes:string[]=[],failed:string[]=[];
     try {
       for (let i=0;i<rows.length;i+=20) {
-        setNotice("자사몰 · 도매꾹 · 도매매 판매상태 확인 중 · "+i+" / "+rows.length);
+        setNotice("도매꾹 · 도매매 판매상태 확인 중 · "+i+" / "+rows.length);
         const started=Date.now();
         const result=await api<{codes:string[];failed:string[]}>(partner,{action:"verify",checked:data?.checked,rows:rows.slice(i,i+20)});
         codes.push(...result.codes);
@@ -180,7 +180,7 @@ export default function PartnerCatalog({partner}:{partner:boolean}) {
       const text=codes.join("\n");
       try {
         await navigator.clipboard.writeText(text);
-        setNotice("세 곳에서 판매가 확인된 상품번호 "+codes.length+"개를 복사했습니다."+warning);
+        setNotice("도매꾹·도매매에서 판매가 확인된 상품번호 "+codes.length+"개를 복사했습니다."+warning);
       } catch {
         setCopyText(text);setNotice("확인된 번호를 선택해 직접 복사해 주세요."+warning);
       }
@@ -246,7 +246,7 @@ export default function PartnerCatalog({partner}:{partner:boolean}) {
         const retail=variants.flatMap(v=>retailFor(p,v.variant)?.variant.amount ?? []);
         const papers=docs(p.model);
         return <div className={s.product} key={p.model} data-picked={!!chosen[p.model]}>
-          <input aria-label={p.model+(choice?" 담기":" 자사몰 미확인으로 담기 불가")} type="checkbox" disabled={busy || !choice}
+          <input aria-label={p.model+" 담기"} type="checkbox" disabled={busy || !choice}
             checked={!!chosen[p.model]} onChange={()=>choice && toggle(p,choice)}/>
           <button className={s.name} onClick={()=>setDetail(p)} disabled={busy}>
             <Photo product={p} partner={partner} key={p.image}/>
@@ -262,7 +262,7 @@ export default function PartnerCatalog({partner}:{partner:boolean}) {
             {p.observed && <Recommend peak={p.observed.peak} observed={p.observed}/>}
           </div>
           <div className={s.amount}><small>도매가</small><b>{priceRange(variants.map(v=>v.variant.amount))}</b></div>
-          <div className={s.amount}><small>자사몰</small>{choice && retail.length ? <b>{priceRange(retail)}</b> : <em>미확인 · 복사 불가</em>}
+          <div className={s.amount}><small>자사몰</small>{retail.length ? <b>{priceRange(retail)}</b> : <em>미확인</em>}
             {discount && <em className={discount.diff>0?s.teal:""}>{discount.label}</em>}</div>
           <button aria-label={p.model+" 상세 보기"} disabled={busy} className={s.more} onClick={()=>setDetail(p)}>›</button>
         </div>;

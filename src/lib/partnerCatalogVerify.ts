@@ -1,4 +1,4 @@
-import { clean, codePattern, modelPattern, optionKey, retailFor, single, urls, type Product, type Listing, type Variant } from "./partnerCatalog.ts";
+import { clean, codePattern, modelPattern, optionKey, urls, type Product, type Listing } from "./partnerCatalog.ts";
 import type { StorefrontLink, StorefrontObservation } from "./receiptMarketObservation";
 import { publicOfferObservation } from "./receiptUniverseMarketOffer.ts";
 
@@ -49,18 +49,6 @@ export function cafeObservation(link:StorefrontLink, html:string, address:string
   return { ...result, options, onSale:options.length>0 };
 }
 
-// The published store listing already binds the B code to a Cafe24 product.
-// Check the current offer for that exact option, including split single-item pages.
-export function sameRetail(listing:Listing, variant:Variant, live:StorefrontObservation) {
-  if (live.state!=="observed" || !live.onSale || live.link.code!==listing.code ||
-      live.base!==listing.base || live.base+variant.extra!==variant.amount) return false;
-  if (listing.optionMenu!==undefined && listing.optionMenu!==!!live.options?.length) return false;
-  if (!live.options?.length) return listing.variants.length===1 && variant.extra===0;
-  const matches=live.options.filter(o=>optionKey(o.name)===optionKey(variant.name) ||
-    (single(o.name) && single(variant.name)));
-  return matches.length===1 && matches[0].available && matches[0].surcharge===variant.extra;
-}
-
 export const maxAge = 36*60*60*1000;
 export function fresh(timestamp:string, now = Date.now()) {
   const elapsed = now - Date.parse(timestamp);
@@ -83,7 +71,7 @@ export function selection(items:Product[], requested:unknown, now=Date.now()) {
     if (!product || !listing || !variant || !fresh(listing.checked,now) || !modelPattern.test(model) || !codePattern.test(code) ||
       seen.has(model) || seen.has(code)) throw Error("SELECTION");
     seen.add(model); seen.add(code);
-    return { model, listing, retail:retailFor(product,variant) };
+    return { model, listing, variant };
   });
 }
 export const maxDocumentBytes = 2 * 1024 * 1024;
