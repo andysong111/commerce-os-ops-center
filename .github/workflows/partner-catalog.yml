@@ -9,7 +9,7 @@ on:
       - "src/app/api/partner-catalog/**"
       - "src/app/api/partner-account/**"
       - "src/lib/partnerSite.ts"
-      - "proxy.ts"
+      - "src/proxy.ts"
       - "src/components/partnerCatalog/**"
       - "src/components/AppShellRouteFrame.tsx"
       - "src/lib/partnerCatalog*.ts"
