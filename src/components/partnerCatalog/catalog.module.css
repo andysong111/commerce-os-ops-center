@@ -122,7 +122,17 @@
 .login {margin:clamp(15px,9vh,105px) auto;max-width:435px;border:1px solid var(--line);background:white;border-radius:20px;padding:clamp(19px,5vw,35px);box-shadow:0 9px 35px #17363008}
 .login h1 {margin:31px 0 7px;font-size:26px}
 .login p {color:var(--muted)}
-.login form {display:grid;gap:11px;margin:22px 0 15px}
+.login form {display:grid;gap:11px;margin:15px 0}
+.loginTabs {display:flex;padding:4px;gap:4px;background:#eef4f3;border-radius:12px;margin:23px 0 20px}
+.loginTabs button {flex:1;min-height:40px;background:transparent;border:none;color:#4f6866;font-weight:650}
+.loginTabs button[aria-pressed=true] {color:var(--green);background:#fff;box-shadow:0 1px 4px #1e454320}
+.login .saurus {width:100%;min-height:48px}
+.login .hint {display:block;text-align:center;margin-top:10px;line-height:1.55}
+.login .or {display:flex;align-items:center;gap:12px;color:#647775;font-size:13px;margin-top:24px}
+.or:before,.or:after {content:"";height:1px;flex:1;background:var(--line)}
+.login .emailAction {color:var(--green);border-color:#92c6bb;font-weight:700}
+.signupDone {line-height:1.7;padding:10px 0}
+.login .notice {font-size:14px;margin:12px 0;line-height:1.6}
 .login form input {min-height:46px;font-size:16px}
 .login form button {min-height:47px}
 .login p[role=alert] {color:#9d351a}

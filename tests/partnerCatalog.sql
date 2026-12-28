@@ -15,6 +15,7 @@ create table public.ops_dispatch_tasks (
 );
 \ir ../supabase/migrations/20260918084500_stage8_dispatcher_maintenance_priority_guard.sql
 \ir ../supabase/migrations/20261228090000_partner_catalog.sql
+\ir ../supabase/migrations/20261228133000_partner_catalog_signup.sql
 insert into auth.users values ('11111111-1111-4111-8111-111111111111');
 do $$
 declare
@@ -24,7 +25,7 @@ begin
   if not exists (select 1 from public.ops_dispatch_tasks where task_key='partner-catalog-refresh'
     and workload_class='operational' and priority>140 and priority<200 and enabled=false)
     then raise exception 'Partner catalog must start disabled behind inventory and order processing'; end if;
-  foreach t in array array['partner_catalog_state','partner_catalog_access','partner_catalog_documents','partner_catalog_members','partner_login_windows'] loop
+  foreach t in array array['partner_catalog_state','partner_catalog_access','partner_catalog_documents','partner_catalog_members','partner_login_windows','partner_catalog_handoffs'] loop
     if not (select relrowsecurity from pg_class where oid=t::regclass) then raise exception 'Missing RLS on %',t; end if;
     foreach p in array array['SELECT','INSERT','UPDATE','DELETE'] loop
       if has_table_privilege('anon',t,p) or has_table_privilege('authenticated',t,p)
@@ -50,6 +51,18 @@ begin
   if exists(select 1 from partner_catalog_documents where visible) then raise exception 'Unexpected publication'; end if;
   if not public.partner_login_limit(repeat('e',64),1) then raise exception 'First attempt rejected'; end if;
   if public.partner_login_limit(repeat('e',64),1) then raise exception 'Limit not enforced'; end if;
+  insert into partner_catalog_handoffs(challenge, owner_id, expires_at)
+    select repeat('1',64),owner_id,now()+interval '30 minutes' from partner_catalog_members;
+  begin
+    update partner_catalog_handoffs set digest=repeat('2',64);
+    raise exception 'Incomplete identity accepted';
+  exception when check_violation then null;
+  end;
+  begin
+    update partner_catalog_members set requested=true where active;
+    raise exception 'Pending account already active';
+  exception when check_violation then null;
+  end;
   begin
     insert into partner_catalog_documents(owner_id, model,kind)
     values ('11111111-1111-4111-8111-111111111111','AAA101','KC');

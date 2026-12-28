@@ -44,6 +44,8 @@ export default function PartnerCatalog({partner}:{partner:boolean}) {
   const [data,setData]=useState<Catalog|null>(null);
   const [failure,setFailure]=useState("");
   const invite=useRef("");
+  const transfer=useRef<ReturnType<typeof account>|null>(null);
+  const [loginMessage,setLoginMessage]=useState("");
   const [enroll,setEnroll]=useState<string|null>(null);
   const [filter,setFilter]=useState(initialFilter);
   const [detail,setDetail]=useState<Product|null>(null);
@@ -57,6 +59,20 @@ export default function PartnerCatalog({partner}:{partner:boolean}) {
   const [copyText,setCopyText]=useState("");
   useEffect(()=>{
     let ignore=false;
+    if(partner && location.hash.startsWith("#saurus=")) {
+      const code=location.hash.slice(8);
+      history.replaceState(history.state,"",location.pathname);
+      transfer.current ??= account({action:"saurusFinish",code});
+    }
+    if(partner && transfer.current) {
+      void transfer.current.then(result=>{
+        if(ignore) return;
+        if(!result.pending) {location.replace("/partners/products");return}
+        setLoginMessage("가입 신청이 접수됐습니다. 공급사가 승인하면 AI 사우루스로 다시 로그인해 주세요.");
+        setEnroll("");
+      }).catch(e=>{if(!ignore){setLoginMessage(message(e));setEnroll("")}});
+      return ()=>{ignore=true};
+    }
     if (partner && location.hash.startsWith("#enroll=")) {
       invite.current=location.hash.slice(8);
       history.replaceState(history.state,"",location.pathname);
@@ -85,7 +101,7 @@ export default function PartnerCatalog({partner}:{partner:boolean}) {
     if (result.checked!==data?.checked) {choose({});setDetail(null)}
     setData(result);
   }
-  if (partner && enroll!==null) return <Login invite={enroll}/>;
+  if (partner && enroll!==null) return <Login invite={enroll} initialNotice={loginMessage}/>;
   if (!data) return <div className={s.root}><div className={s.empty} role="status">
     {failure || "상품을 불러오는 중입니다."}
     {failure && !partner && <a href="/login?force=1&next=/partner-catalog">운영자 로그인 ↗</a>}

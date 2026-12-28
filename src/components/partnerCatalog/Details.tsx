@@ -88,6 +88,7 @@ export function Details({product:p,docs,partner,chosen,close,select,manage}:{
         </div>
         <div className={s.links}>
           <a href="https://ai-saurus.com/kr/app" rel="noopener noreferrer" target="_blank">상세페이지 제작 ↗</a>
+          <a href="https://ai-saurus.com/kr/videos" rel="noopener noreferrer" target="_blank">상품 영상 ↗</a>
           <a href="https://ai-saurus.com/kr/keywords" rel="noopener noreferrer" target="_blank">키워드 찾기 ↗</a>
         </div>
         <small>상세페이지는 1688 원본 링크로, 키워드는 상품명으로 시작하세요.</small>

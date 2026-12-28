@@ -9,6 +9,7 @@ export async function account(data:Record<string,unknown>) {
     headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
   const result=await r.json().catch(()=>null);
   if (!r.ok || !result?.ok) throw Error(result?.message || "로그인 상태를 확인해 주세요.");
+  return result as {pending?:boolean;target?:string};
 }
 export async function request(partner:boolean, data?:Record<string,unknown>|FormData) {
   const headers = new Headers();

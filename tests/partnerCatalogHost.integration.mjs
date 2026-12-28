@@ -29,7 +29,7 @@ test("the built server isolates the partner hostname before dispatching OPS page
   }
   assert.equal(home?.status,307);
   assert.equal(home.location,"https://dosomesaurus-partners.vercel.app/partners/products");
-  for (const path of ["/partner-catalog","/api/cron/ops-dispatcher","/login","/api/other"]) {
+  for (const path of ["/partner-catalog","/api/cron/ops-dispatcher","/login","/api/other","/api/partner-account/identity"]) {
     assert.equal((await read(path)).status,404,path);
   }
   assert.equal((await read("/partners/products")).status,200);
