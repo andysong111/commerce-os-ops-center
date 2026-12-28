@@ -54,7 +54,7 @@ test("로그인 후 복귀 경로는 같은 OPS Center 내부 경로만 허용�
 
 test("Next.js Proxy가 요청과 응답 쿠키를 함께 갱신한다", async () => {
   const rootProxy = await readFile(
-    new URL("../proxy.ts", import.meta.url),
+    new URL("../src/proxy.ts", import.meta.url),
     "utf8",
   );
   const sessionProxy = await readFile(

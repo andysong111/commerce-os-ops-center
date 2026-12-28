@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 
 export function AppShellRouteFrame({ children, tools }: { children: ReactNode; tools: ReactNode }) {
   const pathname = usePathname();
+  if (/^\/partners\/products\/?$/.test(pathname)) return <main>{children}</main>;
   if (pathname === "/mobile-work-center" || pathname === "/mobile-work-center/") {
     return <main className="min-h-screen bg-slate-50">{children}</main>;
   }

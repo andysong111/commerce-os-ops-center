@@ -1,0 +1,59 @@
+name: Partner catalog
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: &catalog_paths
+      - ".github/workflows/partner-catalog.yml"
+      - "src/app/partner-catalog/**"
+      - "src/app/partners/products/**"
+      - "src/app/api/partner-catalog/**"
+      - "src/app/api/partner-account/**"
+      - "src/lib/partnerSite.ts"
+      - "src/proxy.ts"
+      - "tests/supabaseSession.test.mjs"
+      - "src/components/partnerCatalog/**"
+      - "src/components/AppShellRouteFrame.tsx"
+      - "src/lib/partnerCatalog*.ts"
+      - "src/lib/receiptUniverseMarkets.ts"
+      - "src/lib/receiptMarketObservation.ts"
+      - "src/lib/receiptUniverseMarketOffer.ts"
+      - "src/lib/opsLoginBypass.ts"
+      - "src/lib/opsAdaptiveDispatcher.ts"
+      - "src/lib/bcodeSalesClaims*.ts"
+      - "src/lib/shopling/shoplingReadClient.ts"
+      - "tests/partnerCatalog*"
+      - "supabase/migrations/*partner_catalog.sql"
+      - "supabase/migrations/*dispatcher_maintenance_priority_guard.sql"
+  push:
+    paths: *catalog_paths
+permissions:
+  contents: read
+jobs:
+  partner-catalog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - name: Catalog matching, publication, pricing and access tests
+        run: node --experimental-strip-types --test tests/partnerCatalog.test.mjs tests/partnerCatalogApi.test.mjs tests/bcodeSalesClaims.test.mjs tests/monthly-price-receipt-universe.test.mjs tests/receipt-on-sale.test.mjs tests/opsAdaptiveDispatcher.test.mjs tests/supabaseSession.test.mjs
+      - name: Check migration and private data permissions on isolated Postgres
+        env:
+          PGPASSWORD: test
+        run: psql -v ON_ERROR_STOP=1 -U postgres -h localhost -d postgres -f tests/partnerCatalog.sql

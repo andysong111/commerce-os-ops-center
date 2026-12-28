@@ -113,6 +113,13 @@ const isolatedBaseModules: readonly CommerceModule[] = extendedModuleRegistry.ma
 
 export const opsModuleRegistry: readonly CommerceModule[] = [
   {
+    id: "partner-catalog", title: "도매매 상품 찾기",
+    description: "모델별 가격과 판매 시기를 비교하고 파트너용 상품번호와 인증서류를 관리합니다.",
+    status: "available", route: "/partner-catalog", category: "판매·가격",
+    inputType: "모델번호, 상품명, B코드, 시즌, 옵션과 가격대", outputType: "판매 확인 상품번호와 옵션별 가격",
+    historySupport: true, externalProject: false, note: null, actionLabel: "상품 찾기",
+  },
+  {
     id: "bcode-sales-claims", title: "B코드별 매출·클레임",
     description: "상품별 주문매출과 반품·취소·교환 접수 추이를 비교합니다.",
     status: "available", route: "/bcode-sales-claims", category: "판매·가격",

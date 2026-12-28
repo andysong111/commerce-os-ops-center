@@ -184,6 +184,9 @@ jobs:
           PRICE_ADJUSTMENT_ENGINE_INTEGRATION_SECRET: ci-price-adjustment-secret
           PRICE_ADJUSTMENT_AUTOMATION_OWNER_ID: 0c23a96b-1cda-44b6-9c08-1fa1c1b45a36
 
+      - name: Verify built partner hostname isolation
+        run: node --test tests/partnerCatalogHost.integration.mjs
+
   picking-inventory-transaction:
     runs-on: ubuntu-latest
     services:

@@ -35,11 +35,26 @@ export async function readReceiptMarkets(
   keys: string[],
   target?: { mall: string; account: string },
 ) {
+  return readLinkedMarkets(config, keys, receiptLinkMarkets, target);
+}
+
+export function readPartnerMarkets(config: ShoplingReadConfig, keys: string[]) {
+  if (!keys.length || keys.length > 40 || keys.some(k => !/^[1-9]\d*$/.test(k)))
+    throw Error("상품 조회 범위 확인 필요");
+  return readLinkedMarkets(config, keys, ["SMALL_00069", "SMALL_00014"]);
+}
+
+async function readLinkedMarkets(
+  config: ShoplingReadConfig,
+  keys: string[],
+  malls: string[],
+  target?: { mall: string; account: string },
+) {
   if (target && (keys.length !== 1 || !PRODUCT_GROUP_MARKET_REGISTRY.some(
     m => m.mallKey === target.mall && m.accountIdLabel === target.account,
   ))) throw Error("등록 연동 조회 범위 확인 필요");
   const targets = keys.flatMap((key) =>
-    (target ? [target.mall] : receiptLinkMarkets).map((m) => field("goods_key", key) + field("mall_key", m)
+    (target ? [target.mall] : malls).map((m) => field("goods_key", key) + field("mall_key", m)
       + (target ? field("mall_login_id", target.account) : "")),
   );
   const body =
@@ -82,7 +97,7 @@ export async function readReceiptMarkets(
   for (const r of rows) {
     if (
       !keys.includes(r.goods_key) ||
-      !receiptLinkMarkets.includes(r.mall_key) ||
+      !malls.includes(r.mall_key) ||
       (target && (r.mall_key !== target.mall || (r.mall_login_id && r.mall_login_id !== target.account))) ||
       r.code !== "000"
     )
