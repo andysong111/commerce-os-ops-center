@@ -24,7 +24,7 @@ const photos=unstable_cache(async (models:string[])=>{
   const requested=new Set(models);
   const images:Record<string,string>={};
   const seen=new Set<string>();
-  for (const row of await loadLegacySeoInventoryCatalog(models, 6000)) {
+  for (const row of await loadLegacySeoInventoryCatalog(models, AbortSignal.timeout(6000))) {
     const model=row.modelNo.trim().toUpperCase();
     if (!requested.has(model)) continue;
     const image=publicPhoto(row.mainImageUrl);

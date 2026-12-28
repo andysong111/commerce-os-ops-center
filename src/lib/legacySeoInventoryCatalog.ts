@@ -160,7 +160,10 @@ function productMasterConnection() {
   return { baseUrl, secret };
 }
 
-export async function loadLegacySeoInventoryCatalog(modelNumbers: unknown[] = [], timeoutMs = 90_000) {
+export async function loadLegacySeoInventoryCatalog(
+  modelNumbers: unknown[] = [],
+  signal = AbortSignal.timeout(90_000),
+) {
   const { baseUrl, secret } = productMasterConnection();
   const url = new URL(`${baseUrl}/api/integrations/inventory-catalog`);
   const requestedModels = [
@@ -176,7 +179,7 @@ export async function loadLegacySeoInventoryCatalog(modelNumbers: unknown[] = []
       "x-commerce-os-integration-secret": secret,
     },
     cache: "no-store",
-    signal: AbortSignal.timeout(timeoutMs),
+    signal,
   });
   const payload = (await response.json().catch(() => ({}))) as InventoryCatalogPayload;
   if (!response.ok || payload.ok !== true || !Array.isArray(payload.products)) {
