@@ -75,7 +75,7 @@ function harness() {
     "./receiptMarketObservation":{readReceiptStorefront:async link=>{
       source.reads.push("dome");
       return {link,checkedAt:new Date().toISOString(),holdMarket:source.hold,state:"observed",base:source.price,
-        onSale:true,stock:15,pack:1,options:[]};
+        onSale:source.domeSold!==link.code,stock:source.domeSold===link.code?0:15,pack:1,options:[]};
     }},
     "./receiptUniverseMarketOffer":{marketProductUrl,readPublicOffer:async(link,address,interpret)=>{
       const store=link.mall===core.cafe;
@@ -83,7 +83,7 @@ function harness() {
       if(store && source.offline) return {state:"unavailable",link,holdMarket:source.blocked};
       const body=store ? '<script type="application/ld+json">'+JSON.stringify({"@type":"Product",url:address,offers:{
         "@type":"Offer",priceCurrency:"KRW",price:source.storePrice,availability:source.sold===link.code?"OutOfStock":"InStock"}})+'</script>' :
-        "상품번호 "+(source.wrongPage?"999":link.code)+" 도소매사우루스 재고수량 50개 구매하기";
+        "상품번호 "+(source.wrongPage?"999":link.code)+" 도소매사우루스 재고수량 "+(source.domemeSold===link.code?0:50)+"개 구매하기";
       return interpret(link,body,address,new Date().toISOString());
     }},
   });
@@ -284,6 +284,85 @@ test("daily refresh is off by default and runs only for an authenticated, enable
   }
   assert.equal((await call()).data.items.length,25);
   assert.equal((await call({action:"automatic",enabled:false})).data.enabled,false);
+});
+test("each automatic publication reflects sales, delisting, restocking and repricing, including open tabs",async()=>{
+  const {source,call,job,member,memory}=harness(),{key}=await member();
+  const request=new Request("https://demo.local/",{headers:{
+    authorization:"Bearer only-test","x-commerce-ops-task":job.taskKey,"x-commerce-ops-dispatcher":"1",
+  }});
+  await call({action:"automatic",enabled:true});
+  const scan=async()=>{
+    for(let i=0;i<20;i++) {
+      const response=await job.scheduledCatalog(request);
+      assert.ok(response.ok);
+      const result=await response.json();
+      if(!result.busy) {
+        assert.ok(result.catalogStartedAt);
+        return;
+      }
+    }
+    assert.fail("worker did not finish");
+  };
+  await scan();
+  const first=(await call(undefined,key)).data;
+  assert.equal(first.items.length,25);
+  assert.equal((await call()).data.admin.lastAutomatic,first.checked);
+  const check={action:"changes",checked:first.checked,count:first.items.length};
+  assert.deepEqual((await call(check,key)).data,{unchanged:true});
+  assert.equal((await call(check,"expired")).status,403);
+  const picks=Object.fromEntries(first.items.slice(0,2).map(p=>[p.model,catalog.copyChoice(p)]));
+  assert.deepEqual(catalog.keepChoices(first.items,first.items,picks),picks);
+  source.price=5100;source.storePrice=4600;source.sold="1001";source.domeSold="102000";source.domemeSold="103000";
+  await scan();
+  const second=(await call(check,key)).data;
+  assert.equal(second.items.length,23);
+  assert.equal(second.admin,undefined);
+  assert.ok(!second.items.some(p=>["TTT103","TTT104"].includes(p.model)));
+  assert.equal(second.items.find(p=>p.model==="TTT101").store,null);
+  assert.deepEqual(second.items.find(p=>p.model==="TTT102").compare,{wholesale:5100,retail:4600});
+  assert.deepEqual(catalog.keepChoices(first.items,second.items,picks),{});
+  source.domeSold=source.domemeSold=source.sold=null;
+  await scan();
+  const current=memory.partner_catalog_state[0].published;
+  current.items[0].trend="하락"; current.items[1].trend="상승"; current.items[2].trend="보합";
+  const third=(await call(undefined,key)).data;
+  assert.equal(third.items.length,25);
+  assert.ok(third.items[0].store);
+  assert.deepEqual(third.items.slice(0,3).map(p=>p.trend),[null,"상승","보합"]);
+  assert.doesNotMatch(JSON.stringify(third),/하락/);
+  assert.equal(current.items[0].trend,"하락");
+});
+test("daily schedule is anchored to the catalog start only after a completed successful dispatch",async()=>{
+  const dispatcher=load("src/lib/opsAdaptiveDispatcher.ts",{"next/server":{},"@/lib/supabase/admin":{}});
+  const calls=[];
+  const db={rpc:async(name,args)=>{
+    calls.push([name,args]);
+    return {data:name==="finish_ops_dispatch_task"?{finished:true}:{woken:true,next_run_at:"anchored"}};
+  }};
+  const input={taskKey:"partner-catalog-refresh",workerId:"test",outcome:"success",
+    result:{body:{catalogStartedAt:new Date(Date.now()-7200_000).toISOString()}}};
+  const result=await dispatcher.finishOpsDispatchTask(db,input);
+  assert.equal(result.next_run_at,"anchored");
+  assert.equal(calls[1][0],"wake_ops_dispatch_task");
+  assert.ok(Math.abs(calls[1][1].p_delay_seconds-22*3600)<5);
+  for (const patch of [{busy:true},{outcome:"failure"},{taskKey:"other"},{result:{}}])
+    await dispatcher.finishOpsDispatchTask(db,{...input,...patch});
+  assert.equal(calls.filter(c=>c[0]==="wake_ops_dispatch_task").length,1);
+});
+test("guide restores after exactly seven days and manual opening does not extend the deadline",()=>{
+  const storage=new Map();
+  const guide=load("src/lib/partnerCatalog.ts",{},{
+    localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
+  });
+  const day=86_400_000,start=Date.now();
+  assert.equal(guide.guideHidden(start),false);
+  assert.ok(guide.saveGuideChoice(true,start));
+  assert.ok(guide.guideHidden(start+7*day-1));
+  guide.saveGuideChoice(true,start+day);
+  assert.equal(guide.guideHidden(start+7*day),false);
+  guide.saveGuideChoice(false,start+day);
+  assert.equal(guide.guideHidden(start+day),false);
+  assert.equal(storage.size,0);
 });
 test("only a completed manual publication advances a pending daily run and leaves other work alone",async()=>{
   const {call,memory,source,publish}=harness();

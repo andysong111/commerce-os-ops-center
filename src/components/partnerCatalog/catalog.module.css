@@ -90,6 +90,16 @@
 .modal::backdrop {background:rgba(17,47,47,.45)}
 .modal>section {padding:23px;display:grid;grid-template-columns:100%;gap:15px}
 .modal .between>div {flex:1;min-width:0}
+.root .guideLink {min-height:30px;padding:4px 10px;color:var(--green);font-size:13px;border-radius:20px}
+.guide {width:min(460px,calc(100vw - 24px))}
+.guide ol {list-style:none;margin:0;padding:0;display:grid;gap:16px;counter-reset:step}
+.guide li {display:flex;align-items:flex-start;gap:12px;counter-increment:step}
+.guide li::before {content:counter(step);display:grid;place-items:center;flex:none;width:27px;height:27px;border-radius:50%;background:var(--mint);color:var(--green);font-weight:700}
+.guide strong {font-size:15px}
+.root .guide p {color:var(--muted);margin-top:3px;line-height:1.6}
+.guide .between:last-child {padding-top:16px;border-top:1px solid var(--line);margin-top:3px}
+.guide label {font-size:13px;color:var(--muted)}
+.guide button.primary {min-width:88px}
 .prices {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border:1px solid var(--line);border-radius:14px;overflow:hidden}
 .prices div {display:grid;gap:3px;padding:16px}
 .prices div:first-child {background:var(--mint);color:var(--green);border-right:1px solid var(--line)}

@@ -1,6 +1,6 @@
 import { useRef, useState, type FormEvent } from "react";
 import { documentKinds, type Catalog, type Progress } from "@/lib/partnerCatalog";
-import { api, download, message } from "./client";
+import { api, download, message, stamp } from "./client";
 import { Members } from "./Accounts";
 import s from "./catalog.module.css";
 
@@ -67,10 +67,16 @@ export function Management({data,initialModel,refresh}:{data:Catalog; initialMod
           return enabled ? "커머스OS에서 매일 갱신합니다. 창을 닫아도 됩니다." : "다음 자동 갱신부터 중지됩니다.";
         });
       }}/> 하루 한 번 자동 갱신</label>
-    <small>판매 확인 후 36시간이 지나면 목록에서 숨깁니다. 자동 갱신은 기존 커머스OS 예약 작업을 사용합니다.</small>
+    {admin.automatic && <small>
+      {admin.lastAutomatic && "최근 자동 갱신 완료 "+stamp(admin.lastAutomatic)+" · "}
+      {admin.lastStatus==="failure" ? "갱신 보류 · 자동 재시도 예정" :
+        admin.lastStatus==="busy" ? "자동 갱신 진행 중" :
+        admin.nextRun ? "다음 갱신 예정 "+stamp(admin.nextRun) : "예약 대기 중"}
+    </small>}
+    <small>판매 확인 후 36시간이 지나면 목록에서 숨깁니다. 새 목록은 확인을 마친 뒤 한 번에 바뀝니다.</small>
     {state?.running && <div role="status">
       <progress max={state.total||1} value={state.done}/> {state.step} · {state.done} / {state.total}
-      <small>창을 닫아도 이전 목록이 유지됩니다. 다음에 이어서 진행하세요.</small>
+      <small>{admin.automatic ? "창을 닫아도 커머스OS가 이어서 확인합니다." : "창을 닫아도 이전 목록이 유지됩니다. 다음에 이어서 진행하세요."}</small>
     </div>}
     {!!admin.counts.master && <p>지난 갱신에서 원장 {admin.counts.master}개 모델 중 {admin.counts.accepted}개 모델을 확인했습니다.
       {" "}B코드 중복·오류 {admin.counts.ambiguous}건 · 상품 연결 보류 {admin.counts.unmatched}건 · 판매처 확인 제외 {admin.counts.excluded}건</p>}

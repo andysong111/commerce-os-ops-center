@@ -253,7 +253,7 @@ export async function finishOpsDispatchTask(
     error?: string;
   },
 ) {
-  return rpcData(
+  const finished = rpcData(
     await admin.rpc("finish_ops_dispatch_task", {
       p_worker_id: input.workerId,
       p_task_key: input.taskKey,
@@ -266,6 +266,25 @@ export async function finishOpsDispatchTask(
     }),
     "OPS dispatcher finish failed",
   );
+  // Catalog scans may span multiple dispatches. Anchor tomorrow's run to the
+  // start of this scan so a slow publication doesn't shift every future run.
+  if (input.taskKey==="partner-catalog-refresh" && finished.finished===true &&
+      input.outcome==="success" && !input.busy) {
+    const start=Date.parse(text(record(input.result?.body).catalogStartedAt));
+    const seconds=Math.ceil((start+86_400_000-Date.now())/1000);
+    if (seconds>0 && seconds<86_400) {
+      try {
+        const wake=rpcData(await admin.rpc("wake_ops_dispatch_task",{
+          p_task_key:input.taskKey,p_delay_seconds:seconds,
+        }),"catalog wake failed");
+        if (wake.woken===true) finished.next_run_at=wake.next_run_at;
+      } catch {
+        // Finish already committed a durable 24-hour fallback.
+        console.warn("[partner-catalog] retained the default next run");
+      }
+    }
+  }
+  return finished;
 }
 
 export async function wakeOpsDispatchTask(taskKey: string, delaySeconds = 0) {

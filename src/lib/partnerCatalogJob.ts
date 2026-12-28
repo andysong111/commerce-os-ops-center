@@ -25,6 +25,11 @@ export async function catalogAutomation(db:Db,enabled?:boolean) {
   }
   return records[0].enabled;
 }
+export async function catalogSchedule(db:Db) {
+  const row=read<{enabled:boolean;next_run_at:string;last_status:string}|null>(
+    await db.from("ops_dispatch_tasks").select("enabled,next_run_at,last_status").eq("task_key",taskKey).maybeSingle());
+  return {automatic:row?.enabled===true,nextRun:row?.next_run_at,lastStatus:row?.last_status};
+}
 export async function runCatalogStep(db:Db,owner:string,mode:JobMode) {
   const automatic=mode==="scheduled";
   if (mode!=="next") read(await db.from(table).upsert({owner_id:owner},{onConflict:"owner_id",ignoreDuplicates:true}).select("revision"));
@@ -41,7 +46,7 @@ export async function runCatalogStep(db:Db,owner:string,mode:JobMode) {
   };
   if (restart) update.models=Array.from(new Map(work.skus.map(s=>[s.model,{model:s.model,title:s.title}])).values())
     .sort((a,b)=>a.model.localeCompare(b.model));
-  if (published) update.published=published;
+  if (published) update.published={...published,automatic};
   const updated=read<unknown[]>(await db.from(table).update(update).eq("owner_id",owner)
     .eq("revision",row.revision).select("revision"));
   if (updated.length!==1) throw Error("CONFLICT");
@@ -72,7 +77,8 @@ export async function scheduledCatalog(request:Request) {
     do {
       if (!await catalogAutomation(db)) return Response.json({ok:true,busy:false});
       const status=await runCatalogStep(db,owner,"scheduled");
-      if (!status || !status.running) return Response.json({ok:true,busy:!status});
+      if (!status) return Response.json({ok:true,busy:true});
+      if (!status.running) return Response.json({ok:true,busy:false,catalogStartedAt:status.since});
       // Reuse quick archive hits within the same turn. Give a slow live
       // collection its own invocation before attempting the next month.
       if (status.step==="월별 주문 확인" && Date.now()-started>=5000) break;
