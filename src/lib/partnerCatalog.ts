@@ -5,9 +5,11 @@ export type Kind = (typeof documentKinds)[number];
 export type Proof = { id: string; model: string; kind: Kind; number: string; file: boolean; visible: boolean };
 export type Sku = { model: string; title: string; b: string; name: string };
 export type Variant = { b: string; name: string; amount: number; extra: number };
-export type Listing = { code: string; base: number; variants: Variant[]; minimum?: number; checked: string };
+export type Choice = { code:string; b:string };
+export type Listing = { code: string; base: number; variants: Variant[]; minimum?: number; checked: string; optionMenu?: boolean };
 export type Signal = { season: Season | null; peak: number | null; trend: "상승" | "보합" | "하락" | null };
 export type Product = Signal & {
+  image?: string;
   observed?: { season: Season; peak: number; first: string; last: string };
   model: string; title: string; options: boolean; listings: Listing[]; store: Listing | null;
   compare: { wholesale: number; retail: number } | null; focusB?:string; stores?:Listing[];
@@ -43,6 +45,11 @@ export function retailFor(p:Product,v:Variant) {
   const candidate = (p.stores ?? (p.store ? [p.store] : [])).flatMap(l=>
     l.variants.filter(t=>t.b===v.b && optionKey(t.name)===optionKey(v.name)).map(t=>({listing:l,variant:t})));
   return candidate.sort((a,b)=>a.variant.amount-b.variant.amount)[0];
+}
+export function copyChoice(p:Product):Choice | undefined {
+  const first=bestVariants(p.listings).find(({variant})=>
+    (!p.focusB || p.focusB===variant.b) && retailFor(p,variant));
+  return first && {code:first.code,b:first.variant.b};
 }
 export const priceRange = (prices: number[]) => {
   if (!prices.length) return "확인 필요";
@@ -86,7 +93,8 @@ export function filterCatalog(data: Catalog, f: Filter) {
       return price !== undefined && price >= lo && price <= hi && keys.every(k => fields.some(value => value.includes(k)));
     });
     if (!matches.length) return [];
-    const {code,variant:ref}=matches[0], first=p.listings.find(l=>l.code===code)!;
+    const {code,variant:ref}=matches.find(m=>retailFor(p,m.variant)) ?? matches[0];
+    const first=p.listings.find(l=>l.code===code)!;
     const retail=retailFor(p,ref);
     const compare = retail ? { wholesale: ref.amount, retail: retail.variant.amount } : null;
     return [{ ...p, compare, store:retail?.listing??p.store, focusB:ref.b, listings: [first, ...p.listings.filter(l=>l!==first)] }];

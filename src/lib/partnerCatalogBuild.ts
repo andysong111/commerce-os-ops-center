@@ -88,7 +88,7 @@ export function matchOffer(g: Goods, o: StorefrontObservation): Offer | null {
   const link = o.link, base = o.base;
   if (g.key !== link.key || !codePattern.test(link.code) || o.state !== "observed" || !o.onSale ||
       !base || !Number.isSafeInteger(base) || base <= 0 || ![cafe,dome].includes(link.mall) ||
-      (link.mall === dome && (o.pack !== 1 || !o.stock || o.stock < 0))) return null;
+      (link.mall === dome && (o.pack !== 1 || !o.stock || o.stock < (o.minimumQuantity ?? 1)))) return null;
   const active = g.hits.filter(h => h.active);
   const variants: Variant[] = [];
   for (const h of active) {
@@ -108,7 +108,8 @@ export function matchOffer(g: Goods, o: StorefrontObservation): Offer | null {
   }
   if (!variants.length) return null;
   variants.sort((a,b) => a.amount - b.amount || a.b.localeCompare(b.b));
-  return { model: g.model, link, listing: { code: link.code, base, variants, minimum: o.minimumQuantity, checked: o.checkedAt } };
+  return { model: g.model, link, listing: { code: link.code, base, variants, minimum: o.minimumQuantity, checked: o.checkedAt,
+    ...(link.mall===cafe ? {optionMenu:!!o.options?.length} : {}) } };
 }
 
 export function monthlyTotals(report: {month:string; through:string; quality:{ordersRead:number}; days:{bcode:string;day:string;orderUnits:number}[]}, end: string): Month {

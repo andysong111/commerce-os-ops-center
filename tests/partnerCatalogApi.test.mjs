@@ -4,6 +4,8 @@ import { loadPurchaseCycleModule as load } from "./helpers/purchaseCycleHarness.
 import * as catalog from "../src/lib/partnerCatalog.ts";
 import * as core from "../src/lib/partnerCatalogBuild.ts";
 import * as verify from "../src/lib/partnerCatalogVerify.ts";
+import { PRODUCT_GROUP_MARKET_REGISTRY } from "../src/lib/productGroupMarketRegistry.ts";
+import { marketProductUrl } from "../src/lib/receiptUniverseMarketOffer.ts";
 import * as identity from "../src/lib/opsLoginBypass.ts";
 import * as accountLib from "../src/lib/partnerCatalogAccounts.ts";
 import * as site from "../src/lib/partnerSite.ts";
@@ -14,7 +16,8 @@ function harness() {
   const memory = {partner_catalog_members:[],partner_catalog_handoffs:[],partner_catalog_state:[],partner_catalog_documents:[],partner_catalog_access:[],
     ops_dispatch_tasks:[{task_key:"partner-catalog-refresh",enabled:false}]};
   const owner=randomUUID();
-  const source={user:owner,bypass:false,hold:false,price:3900,missing:false,wrongPage:false};
+  const source={user:owner,bypass:false,hold:false,price:3900,missing:false,wrongPage:false,storePrice:3800,reads:[]};
+  const account=PRODUCT_GROUP_MARKET_REGISTRY.find(r=>r.mallKey===core.cafe).accountIdLabel;
   class Query {
     constructor(table){this.rows=memory[table];this.match=[]}
     select(){return this}
@@ -64,19 +67,39 @@ function harness() {
       ShoplingReadClient:class {async read(){return products.map((p,i)=>({goods_key:String(100+i),model_no:p.modelNo,
         sale_status:"B",optStatus:"B",optPtnOptCd:p.barcode,optionName:"단품",prod_group:"도매1"}))}},
     },
-    "./productGroupMarketRegistry":{PRODUCT_GROUP_MARKET_REGISTRY:[{productGroupType:"도매",mallKey:core.dome,accountIdLabel:"test"}]},
-    "./receiptUniverseMarkets":{readPartnerMarkets:async(_,keys)=>keys.map(key=>({id:key,key,account:"test",mall:core.dome,code:key+"000"}))},
-    "./receiptMarketObservation":{readReceiptStorefront:async link=>({link,checkedAt:new Date().toISOString(),
-      holdMarket:source.hold,state:"observed",base:source.price,onSale:true,stock:15,pack:1,options:[]})},
-    "./receiptUniverseMarketOffer":{readPublicOffer:async(link,address,interpret)=>interpret(link,
-      "상품번호 "+(source.wrongPage?"999":link.code)+" 도소매사우루스 재고수량 50개 구매하기",address,new Date().toISOString())},
+    "./productGroupMarketRegistry":{PRODUCT_GROUP_MARKET_REGISTRY:[{productGroupType:"도매",mallKey:core.dome,accountIdLabel:"test"},
+      {productGroupType:"도매",mallKey:core.cafe,accountIdLabel:account}]},
+    "./receiptUniverseMarkets":{readPartnerMarkets:async(_,keys)=>[
+      ...keys.map(key=>({id:key,key,account:"test",mall:core.dome,code:key+"000"})),
+      ...keys.slice(0,2).map(key=>({id:key+"c",key,account,mall:core.cafe,code:key+"1"}))]},
+    "./receiptMarketObservation":{readReceiptStorefront:async link=>{
+      source.reads.push("dome");
+      return {link,checkedAt:new Date().toISOString(),holdMarket:source.hold,state:"observed",base:source.price,
+        onSale:true,stock:15,pack:1,options:[]};
+    }},
+    "./receiptUniverseMarketOffer":{marketProductUrl,readPublicOffer:async(link,address,interpret)=>{
+      const store=link.mall===core.cafe;
+      source.reads.push(store?"store":"domeme");
+      if(store && source.offline) return {state:"unavailable",link,holdMarket:source.blocked};
+      const body=store ? '<script type="application/ld+json">'+JSON.stringify({"@type":"Product",url:address,offers:{
+        "@type":"Offer",priceCurrency:"KRW",price:source.storePrice,availability:source.sold===link.code?"OutOfStock":"InStock"}})+'</script>' :
+        "상품번호 "+(source.wrongPage?"999":link.code)+" 도소매사우루스 재고수량 50개 구매하기";
+      return interpret(link,body,address,new Date().toISOString());
+    }},
   });
   const job=load("src/lib/partnerCatalogJob.ts",{
     "./supabase/admin":{createSupabaseAdminClient:async()=>db},
     "./mobileWorkCenterAuth":{mobileWorkCenterConfig:()=>({ownerId:owner})},
     "./opsLoginBypass":identity,"./partnerCatalogSync":sync,"./partnerCatalogVerify":verify,
   },{Buffer,process:{env:{CRON_SECRET:"only-test",VERCEL_ENV:"production"}}});
+  const images=load("src/lib/partnerCatalogImages.ts",{
+    "next/cache":{unstable_cache:f=>f},
+    "./legacySeoInventoryCatalog":{loadLegacySeoInventoryCatalog:async models=>models.map(modelNo=>({
+      modelNo,mainImageUrl:"http://img.shopling.co.kr/prodImg/"+modelNo+".jpg",memo:"fixture-secret",
+    }))},
+  },{URL});
   const route=load("src/app/api/partner-catalog/route.ts",{
+    "@/lib/partnerCatalogImages":images,
     "@/lib/partnerCatalogJob":job,"@/lib/partnerCatalogAccounts":accountLib,"@/lib/partnerSite":site,
     "@/lib/supabase/admin":{createSupabaseAdminClient:async()=>db},
     "@/lib/supabase/currentUser":{getOpsCurrentUser:async()=>({user:source.user?{id:source.user}:null})},
@@ -380,16 +403,45 @@ test("private proof, file, model membership and conditional publication are rech
   await call({action:"remove",id:doc.id});
   assert.equal((await call(download,key)).status,403);
 });
-test("copy rechecks both sales pages and blocks a stale or changed price",async()=>{
+test("copy rechecks all three storefronts and rejects missing, sold out, stale or repriced offers",async()=>{
   const {call,publish,source}=harness();
   await publish();
   const {items,checked}=(await call()).data;
   const first=items[0], code=first.listings[0].code;
-  const command={action:"verify",rows:[{model:first.model,code}],checked};
+  const command={action:"verify",rows:[{model:first.model,code,b:first.listings[0].variants[0].b}],checked};
+  assert.equal(first.image,"https://img.shopling.co.kr/prodImg/"+first.model+".jpg");
+  assert.doesNotMatch(JSON.stringify(items),/fixture-secret/);
+  source.reads.length=0;
   assert.deepEqual((await call(command)).data.codes,[code]);
+  assert.deepEqual(source.reads.sort(),["dome","domeme","store"]);
+  const rows=items.slice(0,3).map(p=>({model:p.model,code:p.listings[0].code,b:p.listings[0].variants[0].b}));
+  source.sold=first.store.code;
+  const partial=(await call({...command,rows})).data;
+  assert.deepEqual(partial.codes,[rows[1].code]);
+  assert.deepEqual(partial.failed,[first.model,rows[2].model]);
+  source.sold=null;
+  source.offline=true;
+  assert.deepEqual((await call(command)).data.codes,[]);
+  source.blocked=true;
+  assert.equal((await call(command)).status,409);
+  source.offline=false;
+  source.storePrice++;
+  assert.deepEqual((await call(command)).data.failed,[first.model]);
+  source.storePrice--;
   source.price++;
   assert.deepEqual((await call(command)).data.failed,[first.model]);
   source.price--;source.wrongPage=true;
   assert.deepEqual((await call(command)).data.codes,[]);
   assert.equal((await call({...command,checked:"stale"})).status,409);
+});
+test("only public product photos pass through to the catalog",()=>{
+  const {publicPhoto}=load("src/lib/partnerCatalogImages.ts",{
+    "next/cache":{unstable_cache:f=>f},"./legacySeoInventoryCatalog":{},
+  },{URL});
+  for(const value of ["https://example.org/a.jpg","https://img.shopling.co.kr/prodImg/a.jpg?token=x",
+    "https://guest@gi.esmplus.com/a.jpg","https://ai-saurus.com/api/private/a","javascript:alert(1)",
+    "https://demo.supabase.co/storage/v1/object/sign/product-launch-assets/a.jpg"])
+    assert.equal(publicPhoto(value),undefined);
+  const photo="https://demo.supabase.co/storage/v1/object/public/product-launch-assets/a.jpg?v=1";
+  assert.equal(publicPhoto(photo),photo);
 });

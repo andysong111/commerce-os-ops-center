@@ -11,7 +11,7 @@ import {
   assemble, cafe, dome, catalogGoods, matchOffer, masterIndex, monthlyTotals, uniqueLinks,
   type Goods, type Month, type Offer,
 } from "./partnerCatalogBuild";
-import { cafeObservation, domemeObservation, fresh, sameListing, selection } from "./partnerCatalogVerify";
+import { cafeObservation, domemeObservation, fresh, sameListing, sameRetail, selection } from "./partnerCatalogVerify";
 
 type Reference = { link: StorefrontLink; goods: Goods };
 export type Published = {
@@ -26,6 +26,7 @@ export type Work = {
 };
 const targets = new Set(PRODUCT_GROUP_MARKET_REGISTRY.filter(m =>
   m.productGroupType === "도매" && [dome,cafe].includes(m.mallKey)).map(m => m.mallKey+"/"+m.accountIdLabel));
+const storeAccount = PRODUCT_GROUP_MARKET_REGISTRY.find(m=>m.productGroupType==="도매" && m.mallKey===cafe)?.accountIdLabel;
 function ranges(today:string) {
   const configured = process.env.SHOPLING_BCODE_CATALOG_START_DATE || "2000-01-01";
   return splitShoplingDateRange(configured < "2000-01-01" ? configured : "2000-01-01", today, 85);
@@ -127,10 +128,15 @@ export async function checkSelection(published:Published, requested:unknown) {
   const codes:string[] = [], failed:string[] = [];
   for (let i=0; i<selected.length; i+=3) {
     const rows = selected.slice(i,i+3);
-    const result = await Promise.all(rows.map(async ({model,listing})=>{
-      const ref = published.refs.find(r=>r.link.code===listing.code && r.goods.model===model);
-      const live = ref && await observe(ref);
-      return live && sameListing(listing,live.listing);
+    const result = await Promise.all(rows.map(async ({model,listing,retail})=>{
+      const ref = published.refs.find(r=>r.link.mall===dome && r.link.code===listing.code && r.goods.model===model);
+      if (!ref || !retail || !fresh(retail.listing.checked) || !storeAccount) return false;
+      const shop:StorefrontLink={id:model,key:model,code:retail.listing.code,mall:cafe,account:storeAccount};
+      const address=marketProductUrl(shop);
+      if (!address) return false;
+      const [live,store]=await Promise.all([observe(ref),readPublicOffer(shop,address,cafeObservation)]);
+      if (store.holdMarket) throw Error("HOLD");
+      return live && sameListing(listing,live.listing) && sameRetail(retail.listing,retail.variant,store);
     }));
     rows.forEach(({model,listing},j)=>result[j] ? codes.push(listing.code) : failed.push(model));
   }

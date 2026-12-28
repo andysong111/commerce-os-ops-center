@@ -1,4 +1,4 @@
-import { clean, codePattern, modelPattern, optionKey, urls, type Product, type Listing } from "./partnerCatalog.ts";
+import { clean, codePattern, modelPattern, optionKey, retailFor, single, urls, type Product, type Listing, type Variant } from "./partnerCatalog.ts";
 import type { StorefrontLink, StorefrontObservation } from "./receiptMarketObservation";
 import { publicOfferObservation } from "./receiptUniverseMarketOffer.ts";
 
@@ -25,7 +25,8 @@ export function cafeObservation(link:StorefrontLink, html:string, address:string
   if (!result.onSale) return result;
   // Only static, independent price labels can identify a Cafe24 option. Never synthesize surcharges.
   const selects = Array.from(html.matchAll(/<select\b[^>]*\bid\s*=\s*["']product_option_id\d+["'][^>]*>([\s\S]*?)<\/select\s*>/gi));
-  if (selects.length !== 1) return result;
+  if (!selects.length) return result;
+  if (selects.length !== 1) return { ...result, onSale:false };
   const options = Array.from(selects[0][1].matchAll(/<option\b([^>]*)>([\s\S]*?)<\/option\s*>/gi)).flatMap(([,attr,text]) => {
     if (!/\bvalue\s*=\s*["'][^*"' ]+["']/i.test(attr)) return [];
     const label = visible(text).replace(/\s*\[품절\]\s*$/,"");
@@ -35,7 +36,19 @@ export function cafeObservation(link:StorefrontLink, html:string, address:string
     return [{ name, available: !/\bdisabled\b/i.test(attr) && !/품절/.test(text),
       surcharge: extra ? Number(extra[2].replaceAll(",","")) * (extra[1] === "-" ? -1 : 1) : 0 }];
   });
-  return { ...result, options };
+  return { ...result, options, onSale:options.length>0 };
+}
+
+// The published store listing already binds the B code to a Cafe24 product.
+// Check the current offer for that exact option, including split single-item pages.
+export function sameRetail(listing:Listing, variant:Variant, live:StorefrontObservation) {
+  if (live.state!=="observed" || !live.onSale || live.link.code!==listing.code ||
+      live.base!==listing.base || live.base+variant.extra!==variant.amount) return false;
+  if (listing.optionMenu!==undefined && listing.optionMenu!==!!live.options?.length) return false;
+  if (!live.options?.length) return listing.variants.length===1 && variant.extra===0;
+  const matches=live.options.filter(o=>optionKey(o.name)===optionKey(variant.name) ||
+    (single(o.name) && single(variant.name)));
+  return matches.length===1 && matches[0].available && matches[0].surcharge===variant.extra;
 }
 
 export const maxAge = 36*60*60*1000;
@@ -53,11 +66,14 @@ export function selection(items:Product[], requested:unknown, now=Date.now()) {
   const seen = new Set<string>();
   return requested.map(row => {
     const model = clean(row?.model), code = clean(row?.code);
-    const listing = items.find(p => p.model === model)?.listings.find(l => l.code === code);
-    if (!listing || !fresh(listing.checked,now) || !modelPattern.test(model) || !codePattern.test(code) ||
+    const product = items.find(p => p.model === model);
+    const listing = product?.listings.find(l => l.code === code);
+    const variant = listing?.variants.find(v => v.b===clean(row?.b)) ??
+      (row?.b==null && listing?.variants.length===1 ? listing.variants[0] : undefined);
+    if (!product || !listing || !variant || !fresh(listing.checked,now) || !modelPattern.test(model) || !codePattern.test(code) ||
       seen.has(model) || seen.has(code)) throw Error("SELECTION");
     seen.add(model); seen.add(code);
-    return { model, listing };
+    return { model, listing, retail:retailFor(product,variant) };
   });
 }
 export const maxDocumentBytes = 2 * 1024 * 1024;

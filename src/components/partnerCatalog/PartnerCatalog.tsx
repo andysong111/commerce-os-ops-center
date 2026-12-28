@@ -2,13 +2,13 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Login } from "./Accounts";
-import { bestVariants, documentKinds, seasons, filterCatalog, initialFilter, priceRange, retailFor, saving, type Catalog, type Filter, type Product } from "@/lib/partnerCatalog";
-import { Details, Recommend } from "./Details";
+import { bestVariants, copyChoice, documentKinds, seasons, filterCatalog, initialFilter, priceRange, retailFor, saving, type Catalog, type Choice, type Filter, type Product } from "@/lib/partnerCatalog";
+import { Details, Photo, Recommend } from "./Details";
 import { Management } from "./Management";
 import { account, api, message, stamp } from "./client";
 import s from "./catalog.module.css";
 
-type Picked = Record<string,string>;
+type Picked = Record<string,Choice>;
 function Search({value:f,set}:{value:Filter;set:(value:Filter)=>void}) {
   const change=(data:Partial<Filter>)=>set({...f,...data});
   const select=(name:"options"|"kind"|"season",title:string,values:readonly string[])=>(
@@ -110,19 +110,19 @@ export default function PartnerCatalog({partner}:{partner:boolean}) {
   const count=Object.keys(chosen).length;
   const results=only ? data.items.filter(p=>chosen[p.model]) : filterCatalog(data,filter);
   const badPrice=!!filter.high && Number(filter.high)<Number(filter.low);
-  function toggle(p:Product,code:string) {
+  function toggle(p:Product,choice:Choice) {
     const next={...chosen};
-    if (chosen[p.model]===code) delete next[p.model];
-    else next[p.model]=code;
+    if (chosen[p.model]?.code===choice.code && chosen[p.model].b===choice.b) delete next[p.model];
+    else next[p.model]=choice;
     choose(next);
   }
   async function verify() {
     setBusy(true);setCopyText("");
-    const rows=Object.entries(chosen).map(([model,code])=>({model,code}));
+    const rows=Object.entries(chosen).map(([model,choice])=>({model,...choice}));
     const codes:string[]=[],failed:string[]=[];
     try {
       for (let i=0;i<rows.length;i+=20) {
-        setNotice("판매 상태 확인 중 · "+i+" / "+rows.length);
+        setNotice("자사몰 · 도매꾹 · 도매매 판매상태 확인 중 · "+i+" / "+rows.length);
         const started=Date.now();
         const result=await api<{codes:string[];failed:string[]}>(partner,{action:"verify",checked:data?.checked,rows:rows.slice(i,i+20)});
         codes.push(...result.codes);
@@ -134,7 +134,7 @@ export default function PartnerCatalog({partner}:{partner:boolean}) {
       const text=codes.join("\n");
       try {
         await navigator.clipboard.writeText(text);
-        setNotice("상품번호 "+codes.length+"개를 복사했습니다."+warning);
+        setNotice("세 곳에서 판매가 확인된 상품번호 "+codes.length+"개를 복사했습니다."+warning);
       } catch {
         setCopyText(text);setNotice("확인된 번호를 선택해 직접 복사해 주세요."+warning);
       }
@@ -168,26 +168,39 @@ export default function PartnerCatalog({partner}:{partner:boolean}) {
         <select aria-label="정렬" value={filter.order} onChange={e=>setFilter({...filter,order:e.target.value})}>
           <option value="">추천순</option><option>낮은 가격순</option><option>높은 가격순</option>
         </select>}
-      {!only && results.length>0 && <button className={s.add} disabled={busy} onClick={()=>{
+      {!only && results.length>0 && <button className={s.add} disabled={busy || !results.some(p=>!chosen[p.model] && copyChoice(p))} onClick={()=>{
         const next={...chosen};
-        for (const p of results.filter(p=>!chosen[p.model]).slice(0,20)) next[p.model]=p.listings[0].code;
+        let added=0;
+        for (const p of results) {
+          if (next[p.model]) continue;
+          const choice=copyChoice(p);
+          if (!choice) continue;
+          next[p.model]=choice;
+          if (++added===20) break;
+        }
         choose(next);
       }}>+ 최대 20개 담기</button>}
     </div>
     {results.length ? <div className={s.list}>
-      <div className={s.heading}><span/><span>모델번호 · 상품명</span><span>시즌 · 등록 시기</span><span>도매꾹 · 도매매</span><span>자사몰</span><span/></div>
+      <div className={s.heading}><span/><span>모델번호 · 상품명</span><span>시즌 · 권장 등록시기</span><span>도매꾹 · 도매매</span><span>자사몰</span><span/></div>
       {results.slice(0,limit).map(p=>{
-        const list=p.listings.find(l=>l.code===chosen[p.model]) ?? p.listings[0];
-        const discount=saving(list===p.listings[0]?p.compare:null);
+        const choice=chosen[p.model] ?? copyChoice(p);
         const variants=bestVariants(p.listings);
+        const selected=variants.find(v=>v.variant.b===choice?.b)?.variant;
+        const store=selected && retailFor(p,selected)?.variant;
+        const discount=saving(selected && store ? {wholesale:selected.amount,retail:store.amount} : null);
         const retail=variants.flatMap(v=>retailFor(p,v.variant)?.variant.amount ?? []);
         const papers=docs(p.model);
         return <div className={s.product} key={p.model} data-picked={!!chosen[p.model]}>
-          <input aria-label={p.model+" 담기"} type="checkbox" disabled={busy} checked={!!chosen[p.model]} onChange={()=>toggle(p,list.code)}/>
+          <input aria-label={p.model+(choice?" 담기":" 자사몰 미확인으로 담기 불가")} type="checkbox" disabled={busy || !choice}
+            checked={!!chosen[p.model]} onChange={()=>choice && toggle(p,choice)}/>
           <button className={s.name} onClick={()=>setDetail(p)} disabled={busy}>
-            <small>{p.model} · {p.options?"옵션 있음":"단품"}</small>
-            <b>{p.title}</b>
-            {papers.length>0 && <span>{[...new Set(papers.map(d=>d.kind))].join(" · ")} 서류 확인</span>}
+            <Photo product={p}/>
+            <span className={s.identity}>
+              <small>{p.model} · {p.options?"옵션 있음":"단품"}</small>
+              <b>{p.title}</b>
+              {papers.length>0 && <span>{[...new Set(papers.map(d=>d.kind))].join(" · ")} 서류 확인</span>}
+            </span>
           </button>
           <div className={s.signal}>
             {(p.season || p.trend || p.observed) && <small>{[p.observed ? p.observed.season+" 강세" : p.season,p.trend].filter(Boolean).join(" · ")}</small>}
@@ -195,7 +208,7 @@ export default function PartnerCatalog({partner}:{partner:boolean}) {
             {p.observed && <Recommend peak={p.observed.peak} observed={p.observed}/>}
           </div>
           <div className={s.amount}><small>도매가</small><b>{priceRange(variants.map(v=>v.variant.amount))}</b></div>
-          <div className={s.amount}><small>자사몰</small><b>{retail.length?priceRange(retail):"—"}</b>
+          <div className={s.amount}><small>자사몰</small>{choice && retail.length ? <b>{priceRange(retail)}</b> : <em>미확인 · 복사 불가</em>}
             {discount && <em className={discount.diff>0?s.teal:""}>{discount.label}</em>}</div>
           <button aria-label={p.model+" 상세 보기"} disabled={busy} className={s.more} onClick={()=>setDetail(p)}>›</button>
         </div>;
@@ -214,7 +227,7 @@ export default function PartnerCatalog({partner}:{partner:boolean}) {
       <div className={s.between}>
         <button className={s.textButton} onClick={()=>setOnly(!only)}>{only?"전체 보기":"담은 상품 "+count+"개 ›"}</button>
         <button disabled={busy} className={s.textButton} onClick={()=>choose({})}>비우기</button>
-        <button className={s.primary} disabled={busy} onClick={verify}>{busy?"확인 중…":"판매 확인 후 번호 복사"}</button>
+        <button className={s.primary} disabled={busy} onClick={verify}>{busy?"확인 중…":"판매상태 확인 후 번호 복사"}</button>
       </div>
     </aside>}
     {detail && <Details product={detail} docs={docs(detail.model)} partner={partner} chosen={chosen[detail.model]}
