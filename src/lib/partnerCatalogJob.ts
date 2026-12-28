@@ -45,6 +45,14 @@ export async function runCatalogStep(db:Db,owner:string,mode:JobMode) {
   const updated=read<unknown[]>(await db.from(table).update(update).eq("owner_id",owner)
     .eq("revision",row.revision).select("revision"));
   if (updated.length!==1) throw Error("CONFLICT");
+  if (published && !automatic) {
+    // A completed manual run satisfies the current day's work. Do not immediately
+    // re-read all storefronts just because the shared dispatcher was backlogged.
+    const due=new Date(Date.parse(work.since)+86400000).toISOString();
+    const schedule=await db.from("ops_dispatch_tasks").update({next_run_at:due})
+      .eq("task_key",taskKey).eq("enabled",true).lt("next_run_at",due);
+    if (schedule.error) console.warn("[partner-catalog] published, next run unchanged");
+  }
   return status;
 }
 
@@ -65,8 +73,9 @@ export async function scheduledCatalog(request:Request) {
       if (!await catalogAutomation(db)) return Response.json({ok:true,busy:false});
       const status=await runCatalogStep(db,owner,"scheduled");
       if (!status || !status.running) return Response.json({ok:true,busy:!status});
-      // A full month can take most of a function invocation. Process it by itself.
-      if (status.step==="월별 주문 확인") break;
+      // Reuse quick archive hits within the same turn. Give a slow live
+      // collection its own invocation before attempting the next month.
+      if (status.step==="월별 주문 확인" && Date.now()-started>=5000) break;
     } while (Date.now()-started<30000);
     return Response.json({ok:true,busy:true});
   } catch(e) {

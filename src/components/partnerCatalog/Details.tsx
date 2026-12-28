@@ -22,6 +22,8 @@ export function Details({product:p,docs,partner,chosen,close,select,manage}:{
   const [code,setCode]=useState(chosen || p.listings[0].code);
   const [b,setB]=useState(p.focusB ?? "");
   const [notice,setNotice]=useState("");
+  const [tools,setTools]=useState(false);
+  const [copyResult,setCopyResult]=useState("");
   const listing=p.listings.find(l=>l.code===code) ?? p.listings[0];
   const selected=listing.variants.find(v=>v.b===b) ?? listing.variants[0];
   const variants=bestVariants(p.listings);
@@ -77,8 +79,25 @@ export function Details({product:p,docs,partner,chosen,close,select,manage}:{
       {!partner && <button className={s.textButton} onClick={manage}>이 모델 인증서류 관리</button>}
       <small className={s.check}>{stamp(listing.checked)} 판매 확인 · 도매매 1개부터{listing.minimum ? " · 도매꾹 "+listing.minimum+"개부터" : ""}</small>
       {notice && <p role="status">{notice}</p>}
+      {tools && <section id="saurus-tools" className={s.docs} aria-label="AI 사우루스 도구">
+        <div className={s.between}><h3>AI 사우루스</h3>
+          <button type="button" className={s.textButton} onClick={async()=>{
+            try {await navigator.clipboard.writeText(p.title);setCopyResult("상품명을 복사했습니다.")}
+            catch {setCopyResult("상품명을 직접 복사해 주세요. "+p.title)}
+          }}>상품명 복사</button>
+        </div>
+        <div className={s.links}>
+          <a href="https://ai-saurus.com/kr/app" rel="noopener noreferrer" target="_blank">상세페이지 제작 ↗</a>
+          <a href="https://ai-saurus.com/kr/keywords" rel="noopener noreferrer" target="_blank">키워드 찾기 ↗</a>
+        </div>
+        <small>상세페이지는 1688 원본 링크로, 키워드는 상품명으로 시작하세요.</small>
+        {copyResult && <small role="status">{copyResult}</small>}
+      </section>}
       <div className={s.actions}>
-        <a href="https://ai-saurus.com/kr" rel="noopener noreferrer" target="_blank">AI 사우루스 ↗</a>
+        <button type="button" aria-expanded={tools} aria-controls="saurus-tools" onClick={()=>{
+          setTools(!tools);setCopyResult("");
+          if(!tools) requestAnimationFrame(()=>document.getElementById("saurus-tools")?.scrollIntoView({block:"nearest"}));
+        }}>{tools?"도구 닫기":"AI 사우루스"}</button>
         <button className={s.primary} onClick={()=>select(listing.code)}>{chosen===listing.code ? "담기 취소" : chosen ? "이 번호로 변경" : "상품 담기"}</button>
       </div>
     </section>

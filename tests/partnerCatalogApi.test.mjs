@@ -131,6 +131,30 @@ test("daily refresh is off by default and runs only for an authenticated, enable
   assert.equal((await call()).data.items.length,25);
   assert.equal((await call({action:"automatic",enabled:false})).data.enabled,false);
 });
+test("only a completed manual publication advances a pending daily run and leaves other work alone",async()=>{
+  const {call,memory,source,publish}=harness();
+  const task=memory.ops_dispatch_tasks[0];
+  const other={task_key:"different-queue",enabled:true,next_run_at:"2020-01-01T00:00:00Z"};
+  memory.ops_dispatch_tasks.push(other);
+  await call({action:"automatic",enabled:true});
+  const before=task.next_run_at;
+  source.hold=true;
+  await call({action:"start"});
+  for(let i=0;i<14;i++) await call({action:"next"});
+  assert.equal((await call({action:"next"})).status,409);
+  assert.equal(task.next_run_at,before);
+  source.hold=false;
+  await call({action:"next"});
+  await call({action:"next"});
+  const since=Date.parse(memory.partner_catalog_state[0].progress.since);
+  assert.equal(Date.parse(task.next_run_at),since+86400000);
+  assert.equal(other.next_run_at,"2020-01-01T00:00:00Z");
+  await call({action:"automatic",enabled:false});
+  const disabled=task.next_run_at;
+  await publish();
+  assert.equal(task.next_run_at,disabled);
+  assert.equal(task.enabled,false);
+});
 test("resumable all-model sync keeps the last complete snapshot on market hold and omits an incomplete season",async()=>{
   const {call,source,publish}=harness();
   await publish();
