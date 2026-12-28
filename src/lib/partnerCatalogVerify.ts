@@ -8,6 +8,16 @@ function visible(html: string) {
     .replace(/&amp;/gi,"&").replace(/\s+/g," ").trim();
 }
 
+// Read the main product thumbnail only, never a gallery, advert or seller banner.
+export function domemePhoto(html:string) {
+  for (const [tag] of html.matchAll(/<img\b[^>]{1,3000}>/gi)) {
+    if (!/\s(?:id\s*=\s*["']lThumbImg["']|alt\s*=\s*["']상품 섬네일 이미지["'])/i.test(tag)) continue;
+    const src=tag.match(/\ssrc\s*=\s*["']((?:https:)?\/\/cdn\d+\.domeggook\.com\/upload\/item\/[a-z0-9/_-]+_img_\d+(?:\?hash=[a-f0-9]{32})?)["']/i)?.[1];
+    if (src) return src.startsWith("//") ? "https:"+src : src;
+  }
+  return null;
+}
+
 // Login-only prices are normal on 도매매. Confirm identity and a purchase signal independently.
 export function domemeObservation(link: StorefrontLink, html:string, address:string, checkedAt:string): StorefrontObservation {
   const expected = new URL(urls(link.code).도매매), actual = new URL(address);

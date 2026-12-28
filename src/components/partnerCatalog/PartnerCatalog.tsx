@@ -195,7 +195,7 @@ export default function PartnerCatalog({partner}:{partner:boolean}) {
           <input aria-label={p.model+(choice?" 담기":" 자사몰 미확인으로 담기 불가")} type="checkbox" disabled={busy || !choice}
             checked={!!chosen[p.model]} onChange={()=>choice && toggle(p,choice)}/>
           <button className={s.name} onClick={()=>setDetail(p)} disabled={busy}>
-            <Photo product={p}/>
+            <Photo product={p} partner={partner} key={p.image}/>
             <span className={s.identity}>
               <small>{p.model} · {p.options?"옵션 있음":"단품"}</small>
               <b>{p.title}</b>
