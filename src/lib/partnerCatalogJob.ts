@@ -61,6 +61,13 @@ export async function runCatalogStep(db:Db,owner:string,mode:JobMode) {
   return status;
 }
 
+// The dispatch lease lasts 300 seconds. Monthly reads can be slow, whereas
+// goods, link and storefront checks persist after every bounded batch.
+export function continueCatalogScan(step:string,elapsedMs:number) {
+  if (step==="월별 주문 확인") return elapsedMs<5_000;
+  return elapsedMs<135_000;
+}
+
 // Used only by the existing dispatcher. There is no extra external HTTP route or Vercel cron.
 export async function scheduledCatalog(request:Request) {
   const key=process.env.CRON_SECRET?.trim();
@@ -74,16 +81,14 @@ export async function scheduledCatalog(request:Request) {
   const owner=mobileWorkCenterConfig()?.ownerId ?? temporaryOpsIdentity().userId;
   try {
     const started=Date.now();
-    do {
+    for (;;) {
       if (!await catalogAutomation(db)) return Response.json({ok:true,busy:false});
       const status=await runCatalogStep(db,owner,"scheduled");
       if (!status) return Response.json({ok:true,busy:true});
       if (!status.running) return Response.json({ok:true,busy:false,catalogStartedAt:status.since});
-      // Reuse quick archive hits within the same turn. Give a slow live
-      // collection its own invocation before attempting the next month.
-      if (status.step==="월별 주문 확인" && Date.now()-started>=5000) break;
-    } while (Date.now()-started<30000);
-    return Response.json({ok:true,busy:true});
+      if (!continueCatalogScan(status.step,Date.now()-started))
+        return Response.json({ok:true,busy:true,step:status.step,done:status.done,total:status.total});
+    }
   } catch(e) {
     const error=e instanceof Error && e.message==="DATABASE" ? "database error" : "상품 갱신 보류";
     return Response.json({ok:false,error},{status:503});
