@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { bestVariants, copyChoice, filterCatalog, initialFilter, registration, retailFor, saving, urls } from "../src/lib/partnerCatalog.ts";
 import { PRODUCT_GROUP_MARKET_REGISTRY } from "../src/lib/productGroupMarketRegistry.ts";
 import { assemble, cafe, catalogGoods, dome, masterIndex, matchOffer, monthlyTotals, seasonSignal, uniqueLinks } from "../src/lib/partnerCatalogBuild.ts";
-import { cafeObservation, documentType, domemeObservation, domemePhoto, maxAge, maxDocumentBytes, sameListing, sameRetail, selection } from "../src/lib/partnerCatalogVerify.ts";
+import { cafeObservation, documentType, domemeObservation, domemePhoto, maxAge, maxDocumentBytes, sameListing, selection } from "../src/lib/partnerCatalogVerify.ts";
 
 const now=new Date().toISOString();
 const sku=(barcode,modelNo,optionName)=>({barcode,modelNo,optionName,skuActive:true,productStatus:"ACTIVE",productName:"시범 상품"});
@@ -113,11 +113,11 @@ test("do not accept mismatched, out-of-stock or login pages at copy time",()=>{
   assert.ok(!domemeObservation(l,ok,"https://example.org/s/123",now).onSale);
   assert.throws(()=>urls("123?other"));
   const requested=[{model:"AAA001",code:"123",b:"BAA1-2"}];
-  assert.equal(selection(data.items,requested)[0].retail.variant.name,"레드");
+  assert.equal(selection(data.items,requested)[0].variant.name,"레드");
   assert.throws(()=>selection(data.items,[{model:"AAA001",code:"123"}]));
   assert.throws(()=>selection(data.items,[{...requested[0],b:"BAA1-99"}]));
   assert.deepEqual(copyChoice(filterCatalog(data,{...initialFilter,q:"BAA1-2"})[0]),{code:"123",b:"BAA1-2"});
-  assert.equal(copyChoice(data.items.find(p=>!p.store)),undefined);
+  assert.deepEqual(copyChoice(data.items.find(p=>!p.store)),{code:"456",b:"BAA1-3"});
   assert.throws(()=>selection(data.items,[...requested,...requested]));
   assert.throws(()=>selection(data.items,[{model:"AAA002",code:"123"}]));
   assert.throws(()=>selection(data.items,requested,Date.parse(now)+maxAge));
@@ -132,14 +132,12 @@ test("Cafe24 independently identifies product and option, never infer option fro
   const select='<select id="product_option_id1"><option value="**">선택</option><option value="1">레드 (+200원)</option></select>';
   const result=matchOffer(goods[0],cafeObservation(l,body+select,url,now));
   assert.equal(result.listing.variants[0].amount,4300);
-  const matches=markup=>sameRetail(result.listing,result.listing.variants[0],cafeObservation(l,body+markup,url,now));
-  assert.ok(matches(select));
-  const zero=matchOffer(goods[0],cafeObservation(l,body+select.replace(" (+200원)",""),url,now)).listing;
-  assert.ok(!sameRetail(zero,zero.variants[0],cafeObservation(l,body,url,now)));
+  const matches=markup=>matchOffer(goods[0],cafeObservation(l,body+markup,url,now))?.listing;
+  assert.ok(sameListing(result.listing,matches(select)));
   assert.equal(matchOffer(goods[0],observed(0,"123",{stock:2,minimumQuantity:3})),null);
   for(const invalid of ["",select+select,select.replace("레드","블루"),select.replace("200","500"),
     select.replace("레드","레드 [품절]"),select.replace('value="1"','disabled value="1"')])
-    assert.ok(!matches(invalid));
+    assert.ok(!matches(invalid) || !sameListing(result.listing,matches(invalid)));
   assert.equal(matchOffer(goods[0],cafeObservation(l,body.replace("789","123")+select,url,now)),null);
 });
 test("only the main store thumbnail may replace an unavailable master photo",()=>{

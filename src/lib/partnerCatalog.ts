@@ -64,7 +64,7 @@ export function retailFor(p:Product,v:Variant) {
 }
 export function copyChoice(p:Product):Choice | undefined {
   const first=bestVariants(p.listings).find(({variant})=>
-    (!p.focusB || p.focusB===variant.b) && retailFor(p,variant));
+    !p.focusB || p.focusB===variant.b);
   return first && {code:first.code,b:first.variant.b};
 }
 // Keep a selection across a new publication only if it is still the same offer.
@@ -73,8 +73,7 @@ export function keepChoices(before:Product[],after:Product[],picked:Record<strin
     const p=items.find(item=>item.model===model);
     const v=p?.listings.find(l=>l.code===choice.code)?.variants.find(v=>v.b===choice.b);
     if (!p || !v) return;
-    const shop=retailFor(p,v);
-    if (shop) return JSON.stringify([v.name,v.amount,shop.listing.code,shop.variant.amount]);
+    return JSON.stringify([v.name,v.amount]);
   }
   return Object.fromEntries(Object.entries(picked).filter(([model,choice])=>{
     const current=offer(after,model,choice);
@@ -123,7 +122,7 @@ export function filterCatalog(data: Catalog, f: Filter) {
       return price !== undefined && price >= lo && price <= hi && keys.every(k => fields.some(value => value.includes(k)));
     });
     if (!matches.length) return [];
-    const {code,variant:ref}=matches.find(m=>retailFor(p,m.variant)) ?? matches[0];
+    const {code,variant:ref}=matches[0];
     const first=p.listings.find(l=>l.code===code)!;
     const retail=retailFor(p,ref);
     const compare = retail ? { wholesale: ref.amount, retail: retail.variant.amount } : null;

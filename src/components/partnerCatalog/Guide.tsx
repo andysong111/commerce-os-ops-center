@@ -30,7 +30,7 @@ export function Guide({close}:{close:()=>void}) {
       <ol>
         <li><div><strong>상품 찾기</strong><p>상품명이나 모델번호로 검색하세요. 시즌·가격·옵션으로도 찾을 수 있어요.</p></div></li>
         <li><div><strong>상품 담기</strong><p>상품을 눌러 옵션과 가격을 확인한 뒤 담으세요. 여러 상품은 목록에서 바로 체크하세요.</p></div></li>
-        <li><div><strong>상품번호 복사하기</strong><p>‘판매상태 확인 후 번호 복사’를 누르세요. 자사몰·도매꾹·도매매 세 곳에서 판매가 확인된 번호만 복사돼요.</p></div></li>
+        <li><div><strong>상품번호 복사하기</strong><p>‘판매상태 확인 후 번호 복사’를 누르세요. 도매꾹과 도매매에서 판매 중인 상품의 공통 번호가 복사돼요. 자사몰 가격이 미확인이어도 복사할 수 있어요.</p></div></li>
       </ol>
       {failed && <small role="alert">이 브라우저에서 설정을 저장할 수 없어요. 안내를 다시 닫아 주세요.</small>}
       <div className={s.between}>

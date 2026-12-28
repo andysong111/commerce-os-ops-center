@@ -62,14 +62,14 @@ export function Details({product:p,docs,partner,chosen,close,select,manage}:{
       <div className={s.prices}>
         <div><span>도매꾹 · 도매매</span><strong>{money(selected.amount)}</strong>
           <small>{selected.name} 기준</small></div>
-        <div><span>자사몰</span><strong>{store ? money(store.amount) : "확인 필요"}</strong>
+        <div><span>자사몰</span><strong>{store ? money(store.amount) : "미확인"}</strong>
           {savingInfo ? <small className={savingInfo.diff>0?s.teal:""}>{savingInfo.diff!==0 && money(Math.abs(savingInfo.diff))+" · "}{savingInfo.label}</small>
-            : <small>같은 옵션 가격 미확인</small>}</div>
+            : null}</div>
       </div>
       <div className={s.links}>
         {Object.entries(links).map(([label,url])=>url ?
           <a key={label} href={url} target="_blank" rel="noopener noreferrer">{label} ↗</a> :
-          <span key={label}>자사몰 미연결</span>)}
+          null)}
       </div>
       <div className={s.between}><h3>{p.options ? "옵션별 판매가" : "단품 판매가"}</h3><small>도매매 상품번호 {listing.code}</small></div>
       <div className={s.variants}>
@@ -111,14 +111,13 @@ export function Details({product:p,docs,partner,chosen,close,select,manage}:{
         <small>상세페이지는 1688 원본 링크로, 키워드는 상품명으로 시작하세요.</small>
         {copyResult && <small role="status">{copyResult}</small>}
       </section>}
-      {!store && <small>자사몰에서 같은 상품이나 옵션을 확인할 수 없어 번호 복사가 제한됩니다.</small>}
       <div className={s.actions}>
         <button type="button" aria-expanded={tools} aria-controls="saurus-tools" onClick={()=>{
           setTools(!tools);setCopyResult("");
           if(!tools) requestAnimationFrame(()=>document.getElementById("saurus-tools")?.scrollIntoView({block:"nearest"}));
         }}>{tools?"도구 닫기":"AI 사우루스"}</button>
-        <button className={s.primary} disabled={!store} onClick={()=>select({code:listing.code,b:selected.b})}>
-          {!store ? "자사몰 미확인" : chosen?.code===listing.code && chosen.b===selected.b ? "담기 취소" : chosen ? "이 옵션으로 변경" : "상품 담기"}
+        <button className={s.primary} onClick={()=>select({code:listing.code,b:selected.b})}>
+          {chosen?.code===listing.code && chosen.b===selected.b ? "담기 취소" : chosen ? "이 옵션으로 변경" : "상품 담기"}
         </button>
       </div>
     </section>

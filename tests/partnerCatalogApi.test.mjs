@@ -499,7 +499,7 @@ test("private proof, file, model membership and conditional publication are rech
   await call({action:"remove",id:doc.id});
   assert.equal((await call(download,key)).status,403);
 });
-test("copy rechecks all three storefronts and rejects missing, sold out, stale or repriced offers",async()=>{
+test("copy ignores missing or offline Cafe24 and checks both wholesale channels",async()=>{
   const {call,publish,source}=harness();
   await publish();
   const {items,checked}=(await call()).data;
@@ -509,21 +509,24 @@ test("copy rechecks all three storefronts and rejects missing, sold out, stale o
   assert.doesNotMatch(JSON.stringify(items),/fixture-secret/);
   source.reads.length=0;
   assert.deepEqual((await call(command)).data.codes,[code]);
-  assert.deepEqual(source.reads.sort(),["dome","domeme","store"]);
+  assert.deepEqual(source.reads.sort(),["dome","domeme"]);
   const rows=items.slice(0,3).map(p=>({model:p.model,code:p.listings[0].code,b:p.listings[0].variants[0].b}));
   source.sold=first.store.code;
-  const partial=(await call({...command,rows})).data;
-  assert.deepEqual(partial.codes,[rows[1].code]);
-  assert.deepEqual(partial.failed,[first.model,rows[2].model]);
-  source.sold=null;
-  source.offline=true;
-  assert.deepEqual((await call(command)).data.codes,[]);
-  source.blocked=true;
-  assert.equal((await call(command)).status,409);
-  source.offline=false;
+  assert.ok(!items[2].store);
+  const picks=Object.fromEntries(rows.map(({model,code,b})=>[model,{code,b}]));
+  assert.deepEqual(catalog.keepChoices(items,items.map(p=>({...p,store:null,stores:[]})),picks),picks);
+  assert.deepEqual((await call({...command,rows})).data.codes,rows.map(r=>r.code));
+  source.offline=source.blocked=true;
   source.storePrice++;
-  assert.deepEqual((await call(command)).data.failed,[first.model]);
-  source.storePrice--;
+  source.reads.length=0;
+  assert.deepEqual((await call({...command,rows})).data.codes,rows.map(r=>r.code));
+  assert.ok(!source.reads.includes("store"));
+  source.domeSold=rows[1].code;
+  source.domemeSold=rows[0].code;
+  const partial=(await call({...command,rows})).data;
+  assert.deepEqual(partial.codes,[rows[2].code]);
+  assert.deepEqual(partial.failed,[first.model,rows[1].model]);
+  source.domeSold=source.domemeSold=null;
   source.price++;
   assert.deepEqual((await call(command)).data.failed,[first.model]);
   source.price--;source.wrongPage=true;
