@@ -58,10 +58,13 @@
 .product:last-child {border-radius:0 0 16px 16px}
 .product:hover {background:#fbfdfc}
 .product[data-picked=true] {background:#f1faf7}
-.root .name {display:flex;flex-direction:column;align-items:flex-start;gap:3px;justify-content:center;width:100%;color:var(--ink)}
+.root .name {display:flex;align-items:center;gap:12px;justify-content:flex-start;width:100%;color:var(--ink)}
+.identity {display:flex;flex-direction:column;align-items:flex-start;min-width:0;gap:3px}
+.photo {display:grid;place-items:center;flex:none;width:52px;height:52px;object-fit:contain;border-radius:9px;background:#f4f7f6;color:var(--muted);font-size:11px;font-weight:400}
+.root input[type=checkbox]:disabled,.root .actions button:disabled,.root .add:disabled {cursor:not-allowed}
 .name b {font-size:15.5px;font-weight:650;line-height:1.4}
 .name small {font-weight:400}
-.name span {font-size:12px;font-weight:600;color:var(--green);background:#e2f4ef;border-radius:5px;padding:2px 6px}
+.identity span {font-size:12px;font-weight:600;color:var(--green);background:#e2f4ef;border-radius:5px;padding:2px 6px}
 .amount {font-variant-numeric:tabular-nums}
 .amount em {font-size:12px;font-style:normal;display:block;color:var(--muted);margin-top:3px}
 .root .amount small {display:none}
@@ -174,7 +177,9 @@
   .amount b {font-size:13px}
   .cart {bottom:6px;padding:9px;font-size:12px}
   .cart .between {gap:5px}
-  .root .cart .primary {padding:9px}
+  .root .cart .primary {padding:9px 7px;font-size:12px}
+  .root .name {gap:9px}
+  .photo {width:46px;height:46px}
   .modal>section {padding:15px;gap:12px}
   .modal h2 {font-size:18px}
   .prices div {padding:11px}

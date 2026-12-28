@@ -1,26 +1,35 @@
 import { useEffect, useRef, useState } from "react";
-import { bestVariants, money, registration, retailFor, saving, urls, type Product, type Proof } from "@/lib/partnerCatalog";
+import Image from "next/image";
+import { bestVariants, money, registration, retailFor, saving, urls, type Choice, type Product, type Proof } from "@/lib/partnerCatalog";
 import { download, message, stamp } from "./client";
 import s from "./catalog.module.css";
+
+export function Photo({product}:{product:Product}) {
+  const [failed,setFailed]=useState("");
+  return product.image && failed!==product.image
+    ? <Image className={s.photo} src={product.image} alt="" width={52} height={52} unoptimized
+        loading="lazy" referrerPolicy="no-referrer" onError={()=>setFailed(product.image!)}/>
+    : <span className={s.photo} aria-label="대표이미지 없음">사진 없음</span>;
+}
 
 export function Recommend({peak,observed}:{peak:number;observed?:Product["observed"]}) {
   const text = observed
     ? observed.first+" ~ "+observed.last+" 주문만 비교했어요. "+peak+"월부터 주문이 많아 두 달 전 등록을 추천해요."
     : peak+"월부터 판매가 늘어나는 경향이 있어요. 준비 기간을 고려해 두 달 전 등록을 추천해요.";
   return <span className={s.tip}>
-    <button type="button" aria-label={registration(peak)+" 등록 추천. "+text} onClick={e=>e.currentTarget.focus()}>
-      {registration(peak)} 등록 <span aria-hidden="true">ⓘ</span>
+    <button type="button" aria-label={registration(peak)+" 등록 권장. "+text} onClick={e=>e.currentTarget.focus()}>
+      {registration(peak)} 등록 권장 <span aria-hidden="true">ⓘ</span>
     </button>
     <span role="tooltip">{text}</span>
   </span>;
 }
 export function Details({product:p,docs,partner,chosen,close,select,manage}:{
-  product:Product; docs:Proof[]; partner:boolean; chosen?:string; close:()=>void;
-  select:(code:string)=>void; manage:()=>void;
+  product:Product; docs:Proof[]; partner:boolean; chosen?:Choice; close:()=>void;
+  select:(choice:Choice)=>void; manage:()=>void;
 }) {
   const modal=useRef<HTMLDialogElement>(null);
-  const [code,setCode]=useState(chosen || p.listings[0].code);
-  const [b,setB]=useState(p.focusB ?? "");
+  const [code,setCode]=useState(chosen?.code ?? p.listings[0].code);
+  const [b,setB]=useState(chosen?.b ?? p.focusB ?? "");
   const [notice,setNotice]=useState("");
   const [tools,setTools]=useState(false);
   const [copyResult,setCopyResult]=useState("");
@@ -39,6 +48,7 @@ export function Details({product:p,docs,partner,chosen,close,select,manage}:{
     onClick={e=>{if(e.target===modal.current) close()}}>
     <section>
       <div className={s.between}>
+        <Photo product={p}/>
         <div><small>{p.model} · {p.options ? "옵션 상품" : "단품"}</small><h2 id="item-title">{p.title}</h2></div>
         <button className={s.close} aria-label="상세 닫기" onClick={close}>×</button>
       </div>
@@ -94,12 +104,15 @@ export function Details({product:p,docs,partner,chosen,close,select,manage}:{
         <small>상세페이지는 1688 원본 링크로, 키워드는 상품명으로 시작하세요.</small>
         {copyResult && <small role="status">{copyResult}</small>}
       </section>}
+      {!store && <small>자사몰에서 같은 상품이나 옵션을 확인할 수 없어 번호 복사가 제한됩니다.</small>}
       <div className={s.actions}>
         <button type="button" aria-expanded={tools} aria-controls="saurus-tools" onClick={()=>{
           setTools(!tools);setCopyResult("");
           if(!tools) requestAnimationFrame(()=>document.getElementById("saurus-tools")?.scrollIntoView({block:"nearest"}));
         }}>{tools?"도구 닫기":"AI 사우루스"}</button>
-        <button className={s.primary} onClick={()=>select(listing.code)}>{chosen===listing.code ? "담기 취소" : chosen ? "이 번호로 변경" : "상품 담기"}</button>
+        <button className={s.primary} disabled={!store} onClick={()=>select({code:listing.code,b:selected.b})}>
+          {!store ? "자사몰 미확인" : chosen?.code===listing.code && chosen.b===selected.b ? "담기 취소" : chosen ? "이 옵션으로 변경" : "상품 담기"}
+        </button>
       </div>
     </section>
   </dialog>;

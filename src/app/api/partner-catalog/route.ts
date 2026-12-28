@@ -5,6 +5,7 @@ import { getOpsCurrentUser } from "@/lib/supabase/currentUser";
 import { isSameOriginOpsRequest, temporaryOpsIdentity } from "@/lib/opsLoginBypass";
 import { mobileWorkCenterConfig } from "@/lib/mobileWorkCenterAuth";
 import { checkSelection, type Published } from "@/lib/partnerCatalogSync";
+import { withCatalogImages } from "@/lib/partnerCatalogImages";
 import { catalogAutomation, runCatalogStep } from "@/lib/partnerCatalogJob";
 import { clean, documentKinds, modelPattern, type Catalog, type DocumentTarget, type Kind, type Progress, type Proof } from "@/lib/partnerCatalog";
 import { documentType, fresh, maxDocumentBytes } from "@/lib/partnerCatalogVerify";
@@ -56,7 +57,7 @@ async function catalog(a:Auth) {
   if (!admin) query.eq("visible",true);
   const docs = checked<(Proof & {mime:string|null})[]>(await query.order("created_at",{ascending:false}));
   const data:Catalog = {
-    items, memberEmail:a.member?.email, checked:published?.checked ?? null, months:published?.months ?? [],
+    items:await withCatalogImages(items), memberEmail:a.member?.email, checked:published?.checked ?? null, months:published?.months ?? [],
     proofs:docs.filter(d=>admin || (d.visible && live.has(d.model))).map(d=>({
       id:d.id,model:d.model,kind:d.kind,number:d.number,visible:d.visible,file:!!d.mime,
     })),
