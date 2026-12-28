@@ -174,8 +174,9 @@ export default function PartnerCatalog({partner}:{partner:boolean}) {
             {papers.length>0 && <span>{[...new Set(papers.map(d=>d.kind))].join(" · ")} 서류 확인</span>}
           </button>
           <div className={s.signal}>
-            {(p.season || p.trend) && <small>{[p.season,p.trend].filter(Boolean).join(" · ")}</small>}
+            {(p.season || p.trend || p.observed) && <small>{[p.observed ? p.observed.season+" 강세" : p.season,p.trend].filter(Boolean).join(" · ")}</small>}
             {p.peak && <Recommend peak={p.peak}/>}
+            {p.observed && <Recommend peak={p.observed.peak} observed={p.observed}/>}
           </div>
           <div className={s.amount}><small>도매가</small><b>{priceRange(variants.map(v=>v.variant.amount))}</b></div>
           <div className={s.amount}><small>자사몰</small><b>{retail.length?priceRange(retail):"—"}</b>
@@ -188,7 +189,9 @@ export default function PartnerCatalog({partner}:{partner:boolean}) {
       {!data.items.length ? data.admin ? "전체 갱신을 시작하면 판매가 확인된 모델이 여기에 표시됩니다." : "판매 확인을 마친 상품이 없습니다. 공급사에 갱신을 요청해 주세요." :
         badPrice ? "최고 가격을 최저 가격 이상으로 입력해 주세요." : "조건에 맞는 상품이 없습니다. 검색 조건을 줄여 보세요."}
     </div>}
-    {!!data.items.length && <p className={s.caption}>가격은 개당 기준입니다. 같은 옵션끼리 비교하며, 판매 이력이 부족하면 추천 시기를 표시하지 않습니다.</p>}
+    {!!data.items.length && <p className={s.caption}>가격은 개당 기준이며 같은 옵션끼리 비교합니다. {data.items.some(p=>p.observed)
+      ? "‘강세’는 주문 이력이 온전히 있는 계절끼리 비교한 결과입니다. ⓘ에서 비교 기간을 확인하세요."
+      : "판매 이력이 부족하면 추천 시기를 표시하지 않습니다."}</p>}
     {count>0 && <aside className={s.cart}>
       {notice && <p role="status">{notice}</p>}
       {copyText && <textarea aria-label="확인된 상품번호" readOnly value={copyText} onFocus={e=>e.target.select()}/>}

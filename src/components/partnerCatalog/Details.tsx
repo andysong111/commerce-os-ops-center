@@ -3,8 +3,10 @@ import { bestVariants, money, registration, retailFor, saving, urls, type Produc
 import { download, message, stamp } from "./client";
 import s from "./catalog.module.css";
 
-export function Recommend({peak}:{peak:number}) {
-  const text = peak+"월부터 판매가 늘어나는 경향이 있어요. 준비 기간을 고려해 두 달 전 등록을 추천해요.";
+export function Recommend({peak,observed}:{peak:number;observed?:Product["observed"]}) {
+  const text = observed
+    ? observed.first+" ~ "+observed.last+" 주문만 비교했어요. "+peak+"월부터 주문이 많아 두 달 전 등록을 추천해요."
+    : peak+"월부터 판매가 늘어나는 경향이 있어요. 준비 기간을 고려해 두 달 전 등록을 추천해요.";
   return <span className={s.tip}>
     <button type="button" aria-label={registration(peak)+" 등록 추천. "+text} onClick={e=>e.currentTarget.focus()}>
       {registration(peak)} 등록 <span aria-hidden="true">ⓘ</span>
@@ -59,10 +61,12 @@ export function Details({product:p,docs,partner,chosen,close,select,manage}:{
         </button>)}
       </div>
       {p.listings.length>1 && <small>판매 페이지가 나뉜 모델입니다. 옵션을 선택하면 해당 상품번호와 링크가 표시됩니다.</small>}
-      {!!(p.season || p.trend || p.peak) && <div className={s.season}>
+      {!!(p.season || p.trend || p.peak || p.observed) && <div className={s.season}>
         {p.season && <span>{p.season} 인기</span>}
+        {p.observed && <span>{p.observed.season} 강세 · 일부 기간</span>}
         {p.trend && <span>주문 {p.trend}</span>}
         {p.peak && <Recommend peak={p.peak}/>}
+        {p.observed && <Recommend peak={p.observed.peak} observed={p.observed}/>}
       </div>}
       {docs.length>0 && <section className={s.docs}><h3>서류 확인</h3>
         {docs.map(d=><div key={d.id} className={s.between}>
