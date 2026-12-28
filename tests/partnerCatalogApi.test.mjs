@@ -332,6 +332,17 @@ test("each automatic publication reflects sales, delisting, restocking and repri
   assert.doesNotMatch(JSON.stringify(third),/하락/);
   assert.equal(current.items[0].trend,"하락");
 });
+test("scheduled catalog uses saved batches within the lease and yields before another slow monthly read",()=>{
+  const {job}=harness();
+  assert.equal(job.continueCatalogScan("월별 주문 확인",4999),true);
+  assert.equal(job.continueCatalogScan("월별 주문 확인",5000),false);
+  for (const step of ["샵플링 상품 조회","마켓 상품번호 연결","실제 판매 페이지 확인"]) {
+    assert.equal(job.continueCatalogScan(step,30_000),true);
+    assert.equal(job.continueCatalogScan(step,134_999),true);
+    assert.equal(job.continueCatalogScan(step,135_000),false);
+    assert.equal(job.continueCatalogScan(step,290_000),false);
+  }
+});
 test("daily schedule is anchored to the catalog start only after a completed successful dispatch",async()=>{
   const dispatcher=load("src/lib/opsAdaptiveDispatcher.ts",{"next/server":{},"@/lib/supabase/admin":{}});
   const calls=[];
