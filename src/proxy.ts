@@ -1,7 +1,8 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { partnerUrl, siteAction } from "@/lib/partnerSite";
+import { updateSession } from "@/lib/supabase/proxy";
 
-export function proxy(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   const action = siteAction(request);
   if (action === "home") return NextResponse.redirect(partnerUrl);
   if (action === "deny") return new NextResponse(null, {status:404});
@@ -12,12 +13,13 @@ export function proxy(request: NextRequest) {
     response.headers.set("Content-Security-Policy","frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
     return response;
   }
-  return NextResponse.next();
+  return updateSession(request);
 }
 
-// Scope this proxy to the dedicated hostname. Existing OPS automation stays on its current path.
+// A single entry point beside src/app for both the production and webpack builds.
 export const config = {
   matcher: [
     {source: "/((?!_next/static/).*)", has: [{type:"host",value:"dosomesaurus-partners\\.vercel\\.app"}]},
+    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
   ],
 };

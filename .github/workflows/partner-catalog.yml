@@ -10,6 +10,7 @@ on:
       - "src/app/api/partner-account/**"
       - "src/lib/partnerSite.ts"
       - "src/proxy.ts"
+      - "tests/supabaseSession.test.mjs"
       - "src/components/partnerCatalog/**"
       - "src/components/AppShellRouteFrame.tsx"
       - "src/lib/partnerCatalog*.ts"
@@ -50,7 +51,7 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Catalog matching, publication, pricing and access tests
-        run: node --experimental-strip-types --test tests/partnerCatalog.test.mjs tests/partnerCatalogApi.test.mjs tests/bcodeSalesClaims.test.mjs tests/monthly-price-receipt-universe.test.mjs tests/receipt-on-sale.test.mjs tests/opsAdaptiveDispatcher.test.mjs
+        run: node --experimental-strip-types --test tests/partnerCatalog.test.mjs tests/partnerCatalogApi.test.mjs tests/bcodeSalesClaims.test.mjs tests/monthly-price-receipt-universe.test.mjs tests/receipt-on-sale.test.mjs tests/opsAdaptiveDispatcher.test.mjs tests/supabaseSession.test.mjs
       - name: Check migration and private data permissions on isolated Postgres
         env:
           PGPASSWORD: test
