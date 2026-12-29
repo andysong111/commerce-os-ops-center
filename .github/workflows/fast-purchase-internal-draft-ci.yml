@@ -68,6 +68,18 @@ jobs:
           tests/alibaba1688CartStaging.test.mjs
           tests/alibaba1688DraftWorkspace.test.mjs
           tests/purchaseAutomationServer.test.mjs
+      - name: Shared regression tests
+        run: >-
+          node --experimental-strip-types --test
+          tests/fastPurchaseDraftHandoff.test.mjs
+      - name: Shared regression lint
+        run: >-
+          npx eslint
+          src/app/api/fast-purchase/drafts/queue/route.ts
+          src/components/fast-purchase-mvp/FastPurchaseDraftActions.tsx
+          src/lib/fastPurchaseDraftHandoff.ts
+          src/lib/productLaunchPurchaseMetadata.ts
+          src/lib/purchasePlanDraftQueue.ts
       - name: Build
         run: npm run build
         env:

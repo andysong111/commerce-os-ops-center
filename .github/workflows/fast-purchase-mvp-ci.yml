@@ -36,6 +36,27 @@ jobs:
           tests/fastPurchaseMvp.test.mjs
           tests/internalChinaPurchaseCycleHandoff.test.mjs
           src/lib/opsModuleRegistry.ts
+      - name: Shared regression lint
+        run: >-
+          npx eslint
+          src/app/stage8-fullcoverage-historical-order-evidence/page.tsx
+          src/app/stage8-historical-goodskey-model-crosswalk/page.tsx
+          src/app/stage8-provisional-estimate-candidate/page.tsx
+          src/app/stage8-purchase-candidate-shopling-identity-audit/page.tsx
+          src/data/stage8FullCoverageHistoricalOrderEvidence.ts
+          src/data/stage8HistoricalGoodsKeyModelEvidence.ts
+          src/data/stage8HistoricalGoodsKeyModelEvidenceExpansion1.ts
+          src/lib/stage8FullCoverageHistoricalOrderEvidence.ts
+          src/lib/stage8HistoricalGoodsKeyModelCrosswalk.ts
+          src/lib/stage8ProvisionalEstimateCandidate.ts
+          src/lib/stage8PurchaseCandidateShoplingIdentityAudit.ts
+      - name: Shared regression tests
+        run: >-
+          node --experimental-strip-types --test
+          tests/stage8FullCoverageHistoricalOrderEvidence.test.mjs
+          tests/stage8HistoricalGoodsKeyModelCrosswalk.test.mjs
+          tests/stage8ProvisionalEstimateCandidate.test.mjs
+          tests/stage8PurchaseCandidateShoplingIdentityAudit.test.mjs
       - name: Build
         run: npm run build
         env:
