@@ -350,20 +350,23 @@
     return buttons(/^선택$/).sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0] || null;
   }
 
-  function applyPreProdMapping() {
+  function applyPreProdMapping(categoryMapping) {
     const required = [
       { name: "쇼핑몰별 상품판매가", pattern: /^쇼핑몰별\s*상품판매가$/ },
       { name: "상품설명", pattern: /^상품설명$/ },
       { name: "쇼핑몰별 상품명", pattern: /^쇼핑몰별\s*상품명$/ },
       { name: "검색어", pattern: /^검색어$/ },
       { name: "옵션명", pattern: /^옵션명$/ },
+    ];
+    if (!categoryMapping) required.push(
       { name: "매핑된 카테고리로 전송", pattern: /^매핑된\s*카테고리로\s*전송$/ },
       { name: "매핑없음 기본카테고리", pattern: /무시하고.*쇼핑몰기본정보.*카테고리로\s*전송/i },
-    ];
+    );
     const missing = [];
     for (const item of required) {
       if (!chooseRadio(item.pattern)) missing.push(item.name);
     }
+    if (categoryMapping && !categoryMapping(document, true)) missing.push("카테고리 매핑과 미매핑 시 기본정보 전송");
     return { ok: missing.length === 0, missing };
   }
 

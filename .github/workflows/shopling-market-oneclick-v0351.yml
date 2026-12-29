@@ -7,6 +7,7 @@ on:
       - 'src/app/api/shopling-market-group-canary/**/download/route.ts'
       - 'src/app/seo-bulk-cloud/SeoBulkShoplingOneClickControl.tsx'
       - 'public/shopling-market-sender-v0337/**'
+      - 'public/shopling-market-group-canary/content-group-canary.mjs'
       - 'tests/shoplingMarketSerialV0351.test.mjs'
       - 'tests/shoplingRegistrationCoverage.test.mjs'
       - 'tests/shoplingRegistrationDatabase.test.mjs'

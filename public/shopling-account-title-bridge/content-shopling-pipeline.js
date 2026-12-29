@@ -484,22 +484,25 @@
     await continueIdChoice(token, context);
   }
 
-  function applyMappingSelections() {
+  function applyMappingSelections(categoryMapping) {
     const required = [
       { name: "쇼핑몰별 상품판매가", pattern: /^쇼핑몰별\s*상품판매가$/ },
       { name: "상품설명", pattern: /^상품설명$/ },
       { name: "쇼핑몰별 상품명", pattern: /^쇼핑몰별\s*상품명$/ },
       { name: "검색어", pattern: /^검색어$/ },
       { name: "옵션명", pattern: /^옵션명$/ },
+    ];
+    if (!categoryMapping) required.push(
       {
         name: "카테고리 미매핑시 기본정보 카테고리",
         pattern: /매핑된\s*카테고리가\s*없을시.*무시하고.*쇼핑몰기본정보의\s*카테고리로\s*전송/,
       },
-    ];
+    );
     const missing = [];
     for (const item of required) {
       if (!selectChoiceByLabel(item.pattern, "radio")) missing.push(item.name);
     }
+    if (categoryMapping && !categoryMapping(document, true)) missing.push("카테고리 매핑과 미매핑 시 기본정보 전송");
     return { ok: missing.length === 0, missing };
   }
 
@@ -526,7 +529,8 @@
       await reportResult(token, "confirm", "market_templates_incomplete", context.profile + " 판매계정·기본정보·배송정보 확인 필요", false);
       return;
     }
-    const mapping = applyMappingSelections();
+    const categoryMapping = context.profile === "도매1" ? globalThis.shoplingRegistrationCoverage.categoryMapping : null;
+    const mapping = applyMappingSelections(categoryMapping);
     if (!mapping.ok) {
       await reportResult(token, "confirm", "mapping_controls_missing", `쇼핑몰 연동 정보 ${mapping.missing.join(", ")} 항목을 정확히 찾지 못했습니다.`, false);
       return;
@@ -549,6 +553,10 @@
     }
     if (!sendButton.isConnected || !(await verifyTemplates(context, document, false))) {
       await reportResult(token, "confirm", "market_templates_changed", "송신 직전 판매계정 또는 양식이 변경되어 중단했습니다.", false);
+      return;
+    }
+    if (context.profile === "도매1" && !categoryMapping?.(document, false)) {
+      await reportResult(token, "confirm", "category_mapping_changed", "송신 직전 도매1 카테고리 매핑 또는 기본정보 전송 설정이 바뀌어 중단했습니다.", false);
       return;
     }
     clickElement(sendButton);
