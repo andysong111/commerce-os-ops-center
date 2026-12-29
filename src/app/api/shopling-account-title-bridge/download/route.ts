@@ -1,4 +1,4 @@
-import { registrationGuardSource } from "../../../../lib/shoplingRegistrationCoverage.ts";
+import { registrationGuardSource, retailWorkerSource } from "../../../../lib/shoplingRegistrationCoverage.ts";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { strToU8, zipSync } from "fflate";
@@ -280,6 +280,10 @@ export async function GET() {
       continue;
     }
 
+    if (fileName === "background-shopling-root.js") {
+      entries[fileName] = strToU8(await readFile(path.join(root, fileName), "utf8") + "\n" + await retailWorkerSource());
+      continue;
+    }
     const bytes = await readFile(path.join(root, fileName));
     entries[fileName] = new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   }

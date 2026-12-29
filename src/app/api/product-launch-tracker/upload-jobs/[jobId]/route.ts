@@ -1,4 +1,5 @@
 import { EXPECTED_MALL_TITLE_COUNT } from "@/lib/productGroupMarketRegistry";
+import { retailQueue } from "@/lib/shoplingRegistrationToss";
 import { NextRequest } from "next/server";
 import { createSupabaseAdminHeaders } from "@/lib/supabase/admin";
 import { dispatchProductLaunchMallSeo } from "@/lib/productLaunchShoplingMallSeo";
@@ -207,6 +208,7 @@ export async function PUT(
       failed_count: failedCount,
       error_message: finalErrorMessage,
       readback_verification: readback.verification,
+      toss_options: retailQueue(job.payload, readback.rows, readback.status, String(job.launch_item_id ?? ""), jobId),
     };
 
     await patchJob(config.value, jobId, {

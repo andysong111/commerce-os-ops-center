@@ -541,6 +541,11 @@
       return;
     }
 
+    const retailReady = await globalThis.shoplingRegistrationCoverage.retailOptions(context, document, sendButton);
+    if (!retailReady) {
+      await reportResult(token, "confirm", "retail_options_unverified", "토스 옵션 저장·쿠팡 보존 또는 A18 옵션명·공용 체크 확인 필요", false);
+      return;
+    }
     const armed = await sendRuntimeMessage({ type: PIPE_MARKET_ARM_SUBMIT_MESSAGE, token });
     if (!armed?.ok) {
       await reportResult(token, "confirm", "durable_submit_lock_failed", `Commerce OS 중복방지 송신 잠금에 실패해 클릭하지 않았습니다: ${text(armed?.message)}`, false);
@@ -557,6 +562,10 @@
     }
     if (context.profile === "도매1" && !categoryMapping?.(document, false)) {
       await reportResult(token, "confirm", "category_mapping_changed", "송신 직전 도매1 카테고리 매핑 또는 기본정보 전송 설정이 바뀌어 중단했습니다.", false);
+      return;
+    }
+    if (!retailReady()) {
+      await reportResult(token, "confirm", "retail_options_changed", "송신 직전 소매 옵션 설정이 바뀌어 중단했습니다. 재전송하지 않습니다.", false);
       return;
     }
     clickElement(sendButton);

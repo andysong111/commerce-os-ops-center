@@ -51,10 +51,7 @@
     return {selectedCount: wanted.size, totalCheckboxCount: wanted.size, selected:[...wanted]};
   }
 
-  // A18 notice 31579. Read the two transmission options, never the per-mall
-  // category template. The first click may enable or replace the second group.
-  function categoryMapping(doc, apply) {
-    function label(radio) {
+  function label(radio) {
       if (radio.labels?.length === 1) return norm(radio.labels[0].textContent);
       if (radio.labels?.length) return "";
       let value = "";
@@ -63,7 +60,57 @@
         value += node.textContent || "";
       }
       return norm(value);
+  }
+
+  // Only the two retail groups use the shared Coupang/Toss switch. The receipt
+  // must come from the independent product readback, never from the A18 preset.
+  async function retailOptions(task, doc, button) {
+    const rule = scope(task);
+    if (!rule?.group.startsWith("retail")) return !/^(소매|SM)/.test(task.profile || "") &&
+      !/^SM/.test(task.searchCode || "") && !/^SM/.test(task.ptnGoodsCd || "") &&
+      !/^retail/.test(task.productGroupKey || "") ? () => true : null;
+    if (!button?.isConnected || !/^\d{5,9}$/.test(task.goodsKey) || !task.launchItemId) return null;
+    const {goodsKey, ptnGoodsCd, launchItemId, profile} = task;
+    const proof = await globalThis.chrome?.runtime?.sendMessage({
+      type:"commerce-os-retail-options-ready", goodsKey, ptnGoodsCd, launchItemId, profile
+    }).catch(() => null);
+    if (proof?.ready !== true || proof.goodsKey !== goodsKey || proof.ptnGoodsCd !== ptnGoodsCd ||
+        proof.profile !== profile || proof.launchItemId !== launchItemId) return null;
+    function one(type, pattern) {
+      const hits = [...doc.querySelectorAll('input[type="' + type + '"]')].filter(c => visible(c) && pattern.test(label(c)));
+      const c = hits[0];
+      return hits.length === 1 && c.form === button.form && !c.disabled && !c.matches(":disabled") ? c : null;
     }
+    const read = () => [
+      one("radio", /^옵션명$/), one("radio", /^쇼핑몰별옵션명$/),
+      one("checkbox", /^쇼핑몰옵션\(쿠팡·토스\)$/),
+      one("checkbox", /^이미등록되었거나전송중인쇼핑몰계정은제외하고등록$/)
+    ];
+    const active = read();
+    const [normal, custom, shared, exclude] = active;
+    if (!normal?.name || normal.name !== custom?.name || !shared || !exclude?.checked ||
+        !button.isConnected || button.disabled) return null;
+    const others = () => [...doc.querySelectorAll('input[type="radio"],input[type="checkbox"],select')]
+      .filter(c => !active.includes(c));
+    const rest = others().map(c => [c, c.checked, c.value, c.disabled, c.name]);
+    const initial = active.map(c => [c.value,c.name]);
+    const intact = () => button.isConnected && !button.disabled && !button.matches(":disabled") &&
+      task.goodsKey === goodsKey && task.ptnGoodsCd === ptnGoodsCd && task.profile === profile &&
+      task.launchItemId === launchItemId && scope(task) === rule &&
+      read().every((c,i) => c === active[i] && c.value === initial[i][0] && c.name === initial[i][1]) &&
+      exclude.checked && normal.name === custom.name && others().length === rest.length &&
+      rest.every(([c,checked,value,disabled,name]) => c.isConnected && c.checked === checked &&
+        c.value === value && c.disabled === disabled && c.name === name);
+    if (!normal.checked) normal.click();
+    if (!intact() || !normal.checked || custom.checked) return null;
+    if (!shared.checked) shared.click();
+    const verify = () => intact() && normal.checked && !custom.checked && shared.checked;
+    return verify() ? verify : null;
+  }
+
+  // A18 notice 31579. Read the two transmission options, never the per-mall
+  // category template. The first click may enable or replace the second group.
+  function categoryMapping(doc, apply) {
     function find(pattern) {
       const matches = [...doc.querySelectorAll('input[type="radio"]')]
         .filter(r => visible(r) && pattern.test(label(r)));
@@ -117,7 +164,8 @@
     if (selected.length !== rule.rows.length) return false;
     const index = selected.indexOf(target.key);
     const controls = [];
-    for (const [pattern, id] of [[/^필수쇼핑몰기본정보$/,rule.basic],[/^선택2쇼핑몰배송정보$/,rule.shipping]]) {
+    // Retail 2 has no SSG template. Keep every saved basic and shipping choice.
+    for (const [pattern, id] of rule.group === "retail2" ? [] : [[/^필수쇼핑몰기본정보$/,rule.basic],[/^선택2쇼핑몰배송정보$/,rule.shipping]]) {
       const bounds = header(pattern)?.getBoundingClientRect();
       if (!bounds) return false;
       const groups = [];
@@ -153,5 +201,5 @@
     return row.isConnected && sellers === norm(row.textContent).replace(/^\[?선택된쇼핑몰\/?ID\]?/i,"") &&
       checks.every(c => c.isConnected && c.checked) && controls.every(c => visible(c) && c.checked && !c.disabled);
   }
-  globalThis.shoplingRegistrationCoverage = Object.freeze({applies, choose, templates, categoryMapping});
+  globalThis.shoplingRegistrationCoverage = Object.freeze({applies, choose, templates, categoryMapping, retailOptions});
 })();

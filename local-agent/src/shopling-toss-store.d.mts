@@ -1,0 +1,1 @@
+export function retailStep(config:{retailOptionsOwnerId:string,supabaseUploadEnabled:boolean,supabaseUrl:string,supabaseSecretKey:string,retailOptionsRefresh?:boolean}, input:unknown,request?:typeof fetch): Promise<unknown>;

@@ -11,7 +11,7 @@ import {reviewMarketReport} from "../src/lib/shoplingRegistrationReadback.ts";
 import {categoryReady,checkSupplierCategory,matchCategory,processCategoryQueue} from "../local-agent/src/onchannel-registration.mjs";
 
 const guardSource = await registrationGuardSource();
-const ctx = {crypto:webcrypto,TextEncoder};
+const ctx = {crypto:webcrypto,TextEncoder,chrome:{runtime:{sendMessage:async m=>({...m,ready:true})}}};
 vm.runInNewContext(guardSource,ctx);
 const guard = ctx.shoplingRegistrationCoverage;
 const identity = group => {
@@ -63,7 +63,9 @@ function mappingPopup() {
   const fallback=add("fallback",fallbackLabel);
   const template=add("mall_category","22477",true);
   template.disabled=true;
-  const doc={querySelectorAll:()=>radios};
+  const boxes=[];
+  const doc={querySelectorAll:selector=>selector.includes("checkbox")?boxes:radios};
+  doc.boxes=boxes;
   return {doc,radios,add,off,map,error,fallback,template};
 }
 
@@ -121,7 +123,15 @@ for (const [route,asset,isSeo] of [[seo,"content-group-canary.mjs",true],[launch
       if(variant==="disabled") p.fallback.disabled=true;
       if(variant==="ignored click") p.map.click=()=>{};
       const state={task,status:"running",stage:"pre_profile_selected",preprodSignature:"[]"};
-      const button={isConnected:true}, failures=[], clicks=[];
+      const button={isConnected:true,matches:()=>false}, failures=[], clicks=[];
+      if (variant==="SSG") {
+        task.launchItemId="ssg-test";
+        p.add("option","옵션명",true);
+        p.add("option","쇼핑몰별 옵션명");
+        for (const r of p.radios) r.matches=()=>false;
+        p.doc.boxes.push({...base,matches:()=>false,labels:[{textContent:"쇼핑몰 옵션(쿠팡·토스)"}]},
+          {...base,matches:()=>false,checked:true,labels:[{textContent:"이미 등록되었거나 전송중인 쇼핑몰 계정은 제외하고 등록"}]});
+      }
       const reset=()=>{
         if(variant==="reset map") p.off.click();
         if(variant==="reset fallback") p.error.click();
@@ -147,6 +157,7 @@ for (const [route,asset,isSeo] of [[seo,"content-group-canary.mjs",true],[launch
       await vm.runInNewContext(fn(apply)+"\n"+fn(worker)+"\n"+worker+(isSeo?"(state)":"('mock',task)"),context);
       const allowed=variant==="normal" || variant==="SSG";
       assert.deepEqual(clicks,allowed?[[true,true]]:[],variant);
+      if(variant==="SSG")assert.ok(p.doc.boxes.every(b=>b.checked));
       assert.deepEqual(failures,allowed?[]:[variant.startsWith("reset")?"category_mapping_changed":"mapping_controls_missing"],variant);
       assert.ok(p.template.checked);
     }

@@ -20,11 +20,17 @@ export function registrationMarket(group: keyof typeof registrationTargets) {
 }
 
 // Do not put raw seller logins in the downloadable extension.
+export async function retailWorkerSource() {
+  return readFile(path.join(process.cwd(), "public/shopling-market-sender-v0337/retail-readback.js"), "utf8");
+}
+
 export async function registrationGuardSource() {
   const digest = (value: string) => createHash("sha256")
     .update(value.normalize("NFKC").replace(/\s+/g, "")).digest("hex");
-  const rules = (["wholesale1", "retail1"] as const).map(group => {
-    const { profile, mall, basic, shipping, prefix } = registrationMarket(group);
+  const rules = (["wholesale1", "retail1", "retail2"] as const).map(group => {
+    const { profile, mall, basic, shipping, prefix } = group === "retail2"
+      ? { profile: "소매2", mall: "SMALL_00194", basic: "", shipping: "", prefix: "SM2" }
+      : registrationMarket(group);
     const rows = getMarketsForProductGroup(profile).map(m => {
       const aliases = [m.accountIdLabel];
       if (m.mallKey === "SMALL_00101" && m.accountIdLabel.includes("navercom"))
@@ -33,6 +39,10 @@ export async function registrationGuardSource() {
       if (m.mallKey === "SMALL_00019") names.push("신세계몰", "SSG");
       return { key: m.mallKey, names, accounts: aliases.map(digest) };
     });
+    if (group.startsWith("retail") && (new Set(rows.map(row => row.key)).size !== rows.length ||
+        ["SMALL_00194", "SMALL_00012"].some(key => !rows.some(row => row.key === key)))) {
+      throw new Error("소매 전송 대상 쿠팡·토스 계정 확인 필요");
+    }
     return [profile, { mall, basic, shipping, prefix, group, rows }];
   });
   const guard = await readFile(path.join(process.cwd(), "public/shopling-market-sender-v0337/registration-coverage.js"), "utf8");

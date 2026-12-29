@@ -10,6 +10,14 @@ on:
       - 'public/shopling-market-group-canary/content-group-canary.mjs'
       - 'tests/shoplingMarketSerialV0351.test.mjs'
       - 'tests/shoplingRegistrationCoverage.test.mjs'
+      - 'tests/shoplingRegistrationToss.test.mjs'
+      - 'local-agent/src/shopling-toss*.mjs'
+      - 'local-agent/src/shopling-toss-popup.cjs'
+      - 'local-agent/mobile-work-center/retail-*'
+      - 'local-agent/mobile-work-center/start.mjs'
+      - 'src/app/api/mobile-work-center/retail-options/route.ts'
+      - 'src/app/api/product-launch-tracker/upload-jobs/**'
+      - 'src/app/api/shopling-account-title-bridge/pipeline/route.ts'
       - 'tests/shoplingRegistrationDatabase.test.mjs'
       - 'src/lib/shoplingRegistration*.ts'
       - 'src/lib/receiptUniverseMarkets.ts'
@@ -38,6 +46,7 @@ jobs:
           npx --yes tsx --test
           tests/shoplingMarketSerialV0351.test.mjs
           tests/shoplingRegistrationCoverage.test.mjs
+          tests/shoplingRegistrationToss.test.mjs
           tests/shoplingMarketSingleCoordinatorV0349.test.mjs
           tests/shoplingMarketStaleQueueRecoveryV0348.test.mjs
           tests/shoplingMarketA19LoginLoopV0347.test.mjs
