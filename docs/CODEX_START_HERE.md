@@ -1,6 +1,6 @@
 # Codex Start Here — Commerce OS persistent context
 
-신규 등록 시 도매1 온채널, 소매1 SSG의 A18 계정과 전송 후 확인은 [온채널과 SSG 신규 등록 확인](shopling-registration-review-20261222.md)을 참조한다. 분류 대조 대기를 상품 재전송으로 처리하지 않는다.
+신규 등록 시 도매1 온채널, 소매1 SSG의 A18 계정과 전송 후 확인은 [온채널과 SSG 신규 등록 확인](shopling-registration-review-20261222.md)을 참조한다. 2026-12-29부터 온채널도 표준매핑을 우선하고 미매핑 시 쇼핑몰기본정보의 분류로 전송한다. 분류 대조 대기를 상품 재전송으로 처리하지 않는다.
 
 2026-12-22 샵플링 상품등록·수정 대상 변경안은 [온채널·SSG 계정 대조](shopling-onchannel-ssg-20261222.md)를 참조한다. 신세계몰(SSG)은 기존 소매1과 같은 코드다. 배포 전후와 기존 전송 접수의 범위를 구분한다.
 

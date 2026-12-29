@@ -63,6 +63,9 @@ export function buildShoplingMarketSerialV0351(
       return;
     }
     const basics = recovery.inspectBasics(document);`);
+  content = patch(content, "    const mapping = applyPreProdMapping();", `
+    const categoryMapping = task.profile === "도매1" ? globalThis.shoplingRegistrationCoverage.categoryMapping : null;
+    const mapping = applyPreProdMapping(categoryMapping);`);
   content = patch(content, "    const readback = recovery.inspectBasics(document);", `
     if (!(await verifyTemplates(task, document, false))) {
       await failTask(state, "market_templates_changed", "전송 설정 적용 후 계정 또는 양식이 변경되었습니다.");
@@ -72,6 +75,10 @@ export function buildShoplingMarketSerialV0351(
   content = patch(content, "    click(sendButton);", `
     if (!sendButton.isConnected || optionText(select) !== task.profile || !(await verifyTemplates(task, document, false))) {
       await failTask(armed, "market_templates_stale", "송신 직전 계정과 양식 재확인 필요. 재전송하지 않습니다.");
+      return;
+    }
+    if (task.profile === "도매1" && !categoryMapping?.(document, false)) {
+      await failTask(armed, "category_mapping_changed", "송신 직전 도매1 카테고리 매핑 또는 기본정보 전송 설정이 바뀌어 중단했습니다.");
       return;
     }
     click(sendButton);`);
@@ -202,7 +209,7 @@ export function buildShoplingMarketSerialV0351(
     "<div class=\"sub\">최신 SEO 대량등록 중 fresh pending만 선택합니다. A18 내부 프레임에 직접 연결해 원본 화면을 새로고침하지 않고 최대 3상품/18채널씩 순차 병렬 처리합니다.</div>",
     '<div class="sub">기존 대기 상품코드를 한 개씩 전송하고 원래 Shopling 결과를 확인합니다.</div>');
   manifest.version = "0.3.51";
-  manifest.description = "기존 A18 탭에 연결하고 상품코드 한 개씩 원본 전송 결과를 확인합니다.";
+  manifest.description = "온채널 표준매핑 확인 · 기존 A18 탭에 연결하고 상품코드 한 개씩 원본 전송 결과를 확인합니다.";
   manifest.action.default_title = "Shopling Market Sender v0.3.51";
   output["manifest.json"] = JSON.stringify(manifest, null, 2);
   output["VERSION.txt"] = "Shopling Market Sender v0.3.51\n";

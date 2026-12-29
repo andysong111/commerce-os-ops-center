@@ -200,7 +200,7 @@ function buildV069Manifest(source: Record<string, unknown>) {
     content_scripts?: Array<Record<string, unknown> & { matches?: string[]; js?: string[]; world?: string }>;
   };
   manifest.version = "0.6.9";
-  manifest.description = "기존 상품명·마켓전송·상품 생애주기 자동화를 유지하면서 Shopling 상품 DB 1만 개 사용량을 자동 확인해 SEO 신규등록 한도를 안전하게 지킵니다.";
+  manifest.description = "온채널 표준매핑 확인 · 기존 상품명·마켓전송·상품 생애주기 자동화를 유지하면서 Shopling 상품 DB 1만 개 사용량을 자동 확인해 SEO 신규등록 한도를 안전하게 지킵니다.";
   manifest.permissions = [...new Set([...(manifest.permissions ?? []), "alarms", "scripting"])];
   manifest.host_permissions = [
     ...new Set([

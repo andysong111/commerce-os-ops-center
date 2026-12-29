@@ -51,8 +51,40 @@
     return {selectedCount: wanted.size, totalCheckboxCount: wanted.size, selected:[...wanted]};
   }
 
+  // A18 notice 31579. Read the two transmission options, never the per-mall
+  // category template. The first click may enable or replace the second group.
+  function categoryMapping(doc, apply) {
+    function label(radio) {
+      if (radio.labels?.length === 1) return norm(radio.labels[0].textContent);
+      if (radio.labels?.length) return "";
+      let value = "";
+      for (let node = radio.nextSibling; node; node = node.nextSibling) {
+        if (/^(BR|INPUT|SELECT|LABEL)$/.test(node.tagName) || node.querySelector?.("input,select")) break;
+        value += node.textContent || "";
+      }
+      return norm(value);
+    }
+    function find(pattern) {
+      const matches = [...doc.querySelectorAll('input[type="radio"]')]
+        .filter(r => visible(r) && pattern.test(label(r)));
+      const r = matches[0];
+      return matches.length === 1 && r.name && !r.disabled && !r.matches?.(":disabled") ? r : null;
+    }
+    const mapped = () => find(/^매핑된카테고리로전송(?:\(매핑된카테고리가자동선택되어집니다\.?\))?$/);
+    const fallback = () => find(/^매핑된카테고리가없을시,?무시하고쇼핑몰기본정보의카테고리로전송$/);
+    const first = mapped();
+    if (!first) return false;
+    if (apply && !first.checked) first.click();
+    if (!first.checked || !first.isConnected) return false;
+    const second = fallback();
+    if (!second || first.form !== second.form || first.name === second.name) return false;
+    if (apply && !second.checked) second.click();
+    return first.checked && second.checked && (!apply || (first === mapped() && second === fallback() &&
+      first.form === second.form && first.name !== second.name));
+  }
+
   // The popup presents the selected accounts as "market/login" pairs, then
-  // three independent columns of radio groups. Never change category radios.
+  // three independent columns. Do not override individual category templates.
   async function templates(task, doc, apply) {
     if (!applies(task)) return true;
     const rule = scope(task);
@@ -121,5 +153,5 @@
     return row.isConnected && sellers === norm(row.textContent).replace(/^\[?선택된쇼핑몰\/?ID\]?/i,"") &&
       checks.every(c => c.isConnected && c.checked) && controls.every(c => visible(c) && c.checked && !c.disabled);
   }
-  globalThis.shoplingRegistrationCoverage = Object.freeze({applies, choose, templates});
+  globalThis.shoplingRegistrationCoverage = Object.freeze({applies, choose, templates, categoryMapping});
 })();

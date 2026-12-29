@@ -29,6 +29,7 @@ const reader = (links,products=[product]) => () => ({links:async()=>links,produc
 test("SEO and launch installers ship the identical guard before choosing IDs and immediately before send",async()=>{
   for (const [get,name] of [[seo,"content-group-canary.mjs"],[launch,"content-shopling-pipeline.js"]]) {
     const files=unzipSync(new Uint8Array(await (await get()).arrayBuffer()));
+    assert.match(JSON.parse(strFromU8(files["manifest.json"])).description,/온채널 표준매핑 확인/);
     const script=strFromU8(files[name]);
     assert.ok(script.startsWith(guardSource));
     assert.ok(script.includes("coverage.choose("));
@@ -41,6 +42,116 @@ test("SEO and launch installers ship the identical guard before choosing IDs and
 const base = {isConnected:true,disabled:false,checked:false,
   getClientRects:()=>[{}],ownerDocument:{defaultView:{getComputedStyle:()=>({visibility:"visible"})}},
   click(){ this.checked=!this.checked; }};
+
+// A18 notice 31579. Exercise the delivered popup workers, including the async
+// handoff before the submit button. These controls cannot contact a marketplace.
+const mappedLabel = "매핑된 카테고리로 전송";
+const fallbackLabel = "매핑된 카테고리가 없을시, 무시하고 쇼핑몰기본정보의 카테고리로 전송";
+function mappingPopup() {
+  const radios = [];
+  const add = (name,label,checked=false) => {
+    const radio = {...base,name,labels:[{textContent:label}],value:String(radios.length),checked,
+      click() {
+        for (const peer of radios) if (peer.name === name) peer.checked = peer === this;
+      }};
+    radios.push(radio);
+    return radio;
+  };
+  const off=add("mapping","매핑적용안함",true);
+  const map=add("mapping",mappedLabel);
+  const error=add("fallback","매핑된 카테고리가 없을시 에러 출력",true);
+  const fallback=add("fallback",fallbackLabel);
+  const template=add("mall_category","22477",true);
+  template.disabled=true;
+  const doc={querySelectorAll:()=>radios};
+  return {doc,radios,add,off,map,error,fallback,template};
+}
+
+test("A18 OnChannel 31579 requires two distinct enabled choices and never overrides a reset at readback",()=>{
+  const {doc,map,off,error,fallback,template,add}=mappingPopup();
+  const check=apply=>guard.categoryMapping(doc,apply);
+  assert.equal(check(false),false);
+  assert.equal(check(true),true);
+  assert.ok(map.checked && fallback.checked && !off.checked && !error.checked && template.checked);
+  error.click();
+  assert.equal(check(false),false);
+  assert.ok(error.checked && !fallback.checked);
+  fallback.disabled=true;
+  assert.equal(check(true),false);
+  fallback.disabled=false;
+  fallback.form={};
+  assert.equal(check(true),false);
+  fallback.form=map.form;
+  fallback.name=map.name;
+  assert.equal(check(true),false);
+  fallback.name="fallback";
+  fallback.labels[0].textContent="매핑된 카테고리가 없을시 에러 출력";
+  assert.equal(check(true),false);
+  fallback.labels[0].textContent=fallbackLabel.replace(", ","\n");
+  map.labels=[];
+  map.nextSibling={textContent:mappedLabel,nextSibling:{tagName:"BR",nextSibling:{textContent:"(매핑된 카테고리가 자동 선택되어집니다.)"}}};
+  assert.equal(check(true),true);
+  add("other",mappedLabel);
+  assert.equal(check(false),false);
+});
+
+test("A18 re-reads the fallback group after mapping enables it and detects a competing radio reset",()=>{
+  const {doc,map,fallback}=mappingPopup();
+  fallback.disabled=true;
+  const click=map.click.bind(map);
+  map.click=()=>{click();fallback.disabled=false;};
+  fallback.click=()=>{fallback.checked=true;map.checked=false;};
+  assert.equal(guard.categoryMapping(doc,true),false);
+  assert.ok(fallback.checked && !map.checked);
+});
+
+for (const [route,asset,isSeo] of [[seo,"content-group-canary.mjs",true],[launch,"content-shopling-pipeline.js",false]]) {
+  test((isSeo?"SEO":"Launch")+" A18 OnChannel 31579 checks both category choices after the lock and before the only click",async()=>{
+    const script=strFromU8(unzipSync(new Uint8Array(await (await route()).arrayBuffer()))[asset]);
+    function fn(name) {
+      const start=script.search(new RegExp("  (?:async )?function "+name+"\\("));
+      assert.ok(start>=0,name);
+      return script.slice(start,script.indexOf("\n  }",start)+4);
+    }
+    const worker=isSeo?"drivePreProd":"handlePreProdChoiceWorker";
+    const apply=isSeo?"applyPreProdMapping":"applyMappingSelections";
+    for (const variant of ["normal","SSG","reset map","reset fallback","missing","disabled","ignored click"]) {
+      const p=mappingPopup(), task=identity(variant==="SSG"?"retail1":"wholesale1");
+      if(variant==="missing") p.radios.splice(p.radios.indexOf(p.map),1);
+      if(variant==="disabled") p.fallback.disabled=true;
+      if(variant==="ignored click") p.map.click=()=>{};
+      const state={task,status:"running",stage:"pre_profile_selected",preprodSignature:"[]"};
+      const button={isConnected:true}, failures=[], clicks=[];
+      const reset=()=>{
+        if(variant==="reset map") p.off.click();
+        if(variant==="reset fallback") p.error.click();
+        return {ok:true};
+      };
+      const submit=()=>clicks.push([p.map.checked,p.fallback.checked]);
+      const choose=pattern=>{
+        const hit=p.radios.find(r=>!r.disabled && pattern.test(r.labels[0].textContent));
+        if (!hit) return !pattern.source.includes("카테고리");
+        if (!hit.checked) hit.click();
+        return hit.checked;
+      };
+      const context={document:p.doc, task,state,
+        shoplingRegistrationCoverage:{...guard,templates:async()=>true},
+        chooseRadio:choose,selectChoiceByLabel:choose,
+        buttons:()=>[button],nearestButton:()=>button,click:submit,clickElement:submit,
+        failTask:(_,reason)=>failures.push(reason),reportResult:(_t,_o,reason)=>failures.push(reason),
+        ShoplingRecoveryV0343:{constants:{},inspectBasics:()=>({ok:true,groups:[]}),isDiagnostic:()=>false},
+        storageGet:()=>({}),savedProfileSelect:()=>({}),optionText:()=>task.profile,
+        getWorkerState:()=>state,reserveSerialA18StepV0351:()=>true,
+        patchWorkerState:(_s,patch)=>{if (patch.stage==="submit_clicked") reset();return state;},
+        PIPE_MARKET_ARM_SUBMIT_MESSAGE:"arm",sendRuntimeMessage:()=>({ok:true}),reportStage:reset,setTimeout:()=>{}};
+      await vm.runInNewContext(fn(apply)+"\n"+fn(worker)+"\n"+worker+(isSeo?"(state)":"('mock',task)"),context);
+      const allowed=variant==="normal" || variant==="SSG";
+      assert.deepEqual(clicks,allowed?[[true,true]]:[],variant);
+      assert.deepEqual(failures,allowed?[]:[variant.startsWith("reset")?"category_mapping_changed":"mapping_controls_missing"],variant);
+      assert.ok(p.template.checked);
+    }
+  });
+}
 function inputs(markets) {
   return markets.map(m=>{
     const tr={cells:[{textContent:m.marketName},{textContent:m.accountIdLabel}],innerHTML:m.mallKey};
