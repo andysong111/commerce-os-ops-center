@@ -1,7 +1,18 @@
 name: Stage8 Historical GoodsKey Model Crosswalk CI
 
 on:
+  # The fast-purchase-mvp-ci.yml PR job always covers these tests, lint targets and build profile.
   pull_request:
+    paths:
+      - '.github/workflows/stage8-historical-goodskey-model-crosswalk-ci.yml'
+      - '.github/workflows/fast-purchase-mvp-ci.yml'
+      - 'tests/sharedBuildCoverage.test.mjs'
+      - 'package*.json'
+      - 'next.config.*'
+      - 'tsconfig*.json'
+      - 'scripts/verify-openai-production-keys.mjs'
+      - 'src/lib/supabase*/**'
+      - 'src/lib/supabase*.ts'
   workflow_dispatch:
 
 permissions:

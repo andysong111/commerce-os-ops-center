@@ -176,6 +176,54 @@ jobs:
           tests/seoGroundedReservoirV11.test.mjs
       - name: Test Domeggook period-extension safety
         run: node --experimental-strip-types --test tests/domeggookPeriodExtension.test.mjs tests/domeggookPeriodExtensionSettings.test.mjs tests/domeggookPeriodExtensionCloud.test.mjs tests/domeggookPeriodExtensionControl.test.mjs tests/domeggookSoldOut.test.mjs
+      - name: Verify shared build coverage
+        run: node --test tests/sharedBuildCoverage.test.mjs
+      - name: Shared regression lint
+        run: >-
+          npx eslint
+          src/app/api/cron/receipt-live-price-canary-preflight/route.ts
+          src/app/stage8-inventory-verification-priority/page.tsx
+          src/app/stage8-legacy-order-history-shadow/page.tsx
+          src/app/stage8-proven-sku-sales-gap-live-audit/page.tsx
+          src/app/stage8-provisional-decision-envelope/page.tsx
+          src/app/stage8-provisional-decision-evidence-gate/page.tsx
+          src/app/stage8-provisional-inventory-band-validation/page.tsx
+          src/app/stage8-provisional-inventory-diagnostics/page.tsx
+          src/app/stage8-purchase-candidate-identity-audit/page.tsx
+          src/app/stage8-purchase-candidate-legacy-model-recovery/page.tsx
+          src/app/stage8-receipt-live-price-canary-preflight/page.tsx
+          src/app/stage8-stored-monthly-gap-envelope/page.tsx
+          src/data/stage8LegacyModelIdentityEvidence.ts
+          src/data/stage8LegacyOrderHistoryEvidence.ts
+          src/lib/receiptLivePriceCanaryPreflight.ts
+          src/lib/stage8CanonicalSalesEventSnapshot.ts
+          src/lib/stage8InventoryVerificationPriority.ts
+          src/lib/stage8LegacyOrderHistoryJoinShadow.ts
+          src/lib/stage8ProvenSkuSalesGapLiveAudit.ts
+          src/lib/stage8ProvisionalDecisionEnvelope.ts
+          src/lib/stage8ProvisionalDecisionEnvelopeEngine.ts
+          src/lib/stage8ProvisionalDecisionEvidenceGate.ts
+          src/lib/stage8ProvisionalInventoryBandValidation.ts
+          src/lib/stage8ProvisionalInventoryDiagnostics.ts
+          src/lib/stage8PurchaseCandidateLegacyModelRecovery.ts
+          src/lib/stage8StoredMonthlyGapEnvelope.ts
+      - name: Shared regression tests
+        run: >-
+          node --experimental-strip-types --test
+          tests/receiptLivePriceCanaryPreflight.test.mjs
+          tests/stage8LegacyOrderHistoryJoinShadow.test.mjs
+          tests/stage8ProvenSkuSalesGapLiveAudit.test.mjs
+          tests/stage8ProvisionalDecisionEnvelope.test.mjs
+          tests/stage8ProvisionalExecutionGate.test.mjs
+          tests/stage8ProvisionalInventoryBandValidation.test.mjs
+          tests/stage8ProvisionalInventoryDiagnostics.test.mjs
+          tests/stage8PurchaseCandidateLegacyModelRecovery.test.mjs
+          tests/stage8StoredMonthlyGapEnvelope.test.mjs
+      - name: Shared regression plain JS tests
+        run: >-
+          node --test
+          tests/stage8ProvisionalDecisionEvidenceGate.test.mjs
+          tests/stage8PurchaseCandidateIdentityAudit.test.mjs
       - name: Build
         run: npm run build
         env:
