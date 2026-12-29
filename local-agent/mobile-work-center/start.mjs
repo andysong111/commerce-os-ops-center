@@ -1,4 +1,5 @@
 import { wakePickingDispatch } from "./picking-dispatch.mjs";
+import { pollRetailOptions } from "./retail-options.mjs";
 import { pollRestockSms } from "./restock-sms.mjs";
 import { createServer } from "node:net";
 import { readFile } from "node:fs/promises";
@@ -37,6 +38,8 @@ const adapter = {
 };
 let lastError = "";
 let restockTask;
+let retailTask;
+let nextRetailCheck=0;
 const worker = createMobileWorkWorker({
   ...config, adapter,
   onError(code) {
@@ -54,6 +57,14 @@ for (;;) {
     restockTask = pollRestockSms(config, pc.requestShoplingSession).catch(() => {
       // Accepted SMS attempts are reconciled from G6 on subsequent ticks.
     }).finally(() => { restockTask = undefined; });
+  }
+  if (!worker.isActive() && !retailTask && Date.now()>=nextRetailCheck) {
+    retailTask=pollRetailOptions(config).then(state=>{
+      if(state && state!=="idle"){
+        console.log("mobile-work-center","retail_options",state);
+        if(!["verified","verify","hold"].includes(state))nextRetailCheck=Date.now()+300000;
+      }
+    }).catch(()=>{nextRetailCheck=Date.now()+300000;}).finally(()=>{retailTask=undefined;});
   }
   await delay(worker.isActive() ? 6_000 : 30_000);
 }

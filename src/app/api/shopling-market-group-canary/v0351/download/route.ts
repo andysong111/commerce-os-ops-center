@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { buildShoplingMarketSerialV0351 } from "@/lib/shoplingMarketSerialV0351";
-import { registrationGuardSource } from "@/lib/shoplingRegistrationCoverage";
+import { registrationGuardSource, retailWorkerSource } from "@/lib/shoplingRegistrationCoverage";
 import { GET as previous } from "../../v0350/download/route";
 
 export const runtime = "nodejs";
@@ -22,6 +22,7 @@ export async function GET() {
   );
   const patched = buildShoplingMarketSerialV0351(sources, coordinator, resume);
   patched["content-group-canary.mjs"] = await registrationGuardSource() + patched["content-group-canary.mjs"];
+  patched["background-root.mjs"] += "\n" + await retailWorkerSource();
   for (const [name, source] of Object.entries(patched)) files[name] = strToU8(source);
 
   return new Response(Buffer.from(zipSync(files, { level: 0 })), {

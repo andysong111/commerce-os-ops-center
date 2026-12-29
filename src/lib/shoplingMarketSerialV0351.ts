@@ -72,6 +72,14 @@ export function buildShoplingMarketSerialV0351(
       return;
     }
     const readback = recovery.inspectBasics(document);`);
+  content = patch(content, "    const current = await getWorkerState(state.runId, task.goodsKey);\n    if (!current || current.status !== \"running\" || (await storageGet(recovery.constants.stop))[recovery.constants.stop]) return;", `
+    const retailReady = await globalThis.shoplingRegistrationCoverage.retailOptions(task, document, sendButton);
+    if (!retailReady) {
+      await failTask(state, "retail_options_unverified", "토스 옵션 저장·쿠팡 보존 또는 A18 옵션명·공용 체크 확인 필요");
+      return;
+    }
+    const current = await getWorkerState(state.runId, task.goodsKey);
+    if (!current || current.status !== "running" || (await storageGet(recovery.constants.stop))[recovery.constants.stop]) return;`);
   content = patch(content, "    click(sendButton);", `
     if (!sendButton.isConnected || optionText(select) !== task.profile || !(await verifyTemplates(task, document, false))) {
       await failTask(armed, "market_templates_stale", "송신 직전 계정과 양식 재확인 필요. 재전송하지 않습니다.");
@@ -79,6 +87,10 @@ export function buildShoplingMarketSerialV0351(
     }
     if (task.profile === "도매1" && !categoryMapping?.(document, false)) {
       await failTask(armed, "category_mapping_changed", "송신 직전 도매1 카테고리 매핑 또는 기본정보 전송 설정이 바뀌어 중단했습니다.");
+      return;
+    }
+    if (!retailReady()) {
+      await failTask(armed, "retail_options_changed", "송신 직전 소매 옵션 설정이 바뀌어 중단했습니다. 재전송하지 않습니다.");
       return;
     }
     click(sendButton);`);

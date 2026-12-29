@@ -1,5 +1,6 @@
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { reviewMarketReport } from "@/lib/shoplingRegistrationReadback";
+import { retailReady } from "@/lib/shoplingRegistrationToss";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -87,6 +88,23 @@ export async function POST(request: Request) {
 
   const supabase = await createSupabaseAdminClient();
   if (!supabase) return json({ ok: false, error: "supabase_admin_unavailable" }, 503);
+
+  if (action === "retail-options-ready") {
+    const item = text(payload.launchItemId), key = text(payload.goodsKey), partner = text(payload.ptnGoodsCd);
+    const group = payload.profile === "소매1" ? "retail1" : payload.profile === "소매2" ? "retail2" : "";
+    const hold = () => json({ready:false});
+    if (!group || !/^\d{5,9}$/.test(key) || !item || item.length > 160 || !/^SM[12]_.{1,61}$/.test(partner)) return hold();
+    const ledger = await supabase.from("shopling_market_pipeline_ledger")
+      .select("owner_id,goods_key,launch_item_id,product_group_key,ptn_goods_cd")
+      .eq("launch_item_id", item).eq("goods_key", key).eq("product_group_key", group)
+      .eq("ptn_goods_cd", partner).maybeSingle();
+    const owner = text(record(ledger.data).owner_id);
+    if (ledger.error || !owner) return hold();
+    const job = await supabase.from("product_launch_upload_jobs").select("id,launch_item_id,status,result")
+      .eq("owner_id", owner).eq("launch_item_id", item)
+      .order("created_at", {ascending:false}).limit(1).maybeSingle();
+    return json({ready: !job.error && retailReady(job.data, {...payload,productGroupKey:group})});
+  }
 
   if (action === "canary-claim") {
     const runId = text(payload.runId);
