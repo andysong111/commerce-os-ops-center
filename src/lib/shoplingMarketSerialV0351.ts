@@ -209,8 +209,15 @@ export function buildShoplingMarketSerialV0351(
   output[BACKGROUND] = background;
   output[BRIDGE] = patch(output[BRIDGE], 'version: "0.3.30"', "version: chrome.runtime.getManifest().version")
     .replaceAll(/commerce-os-shopling-market-auto-(probe(?:-ack)?|handoff(?:-ack)?)-v0330/g, "commerce-os-shopling-market-auto-$1-v0351");
-  output["popup.js"] = patch(output["popup.js"], 'host === "a.shopling.co.kr"', '["a.shopling.co.kr", "kt.shopling.co.kr"].includes(host)')
+  const popup = patch(output["popup.js"], 'host === "a.shopling.co.kr"', '["a.shopling.co.kr", "kt.shopling.co.kr"].includes(host)');
+  // The start and diagnostic buttons check the active tab before locating the A18 frame.
+  output["popup.js"] = patch(popup,
+    'if (!tab || !Number.isInteger(tab.id) || !/^https?:\\/\\/a\\.shopling\\.co\\.kr\\//i.test(String(tab.url || ""))) return null;',
+    'if (!tab || tabs.length !== 1 || tab.pendingUrl || !Number.isInteger(tab.id) || !/^https:\\/\\/(?:a|kt)\\.shopling\\.co\\.kr\\//i.test(String(tab.url || ""))) return null;')
     + "\n" + A18_PILOT_POPUP_V0351;
+  output["popup.js"] = patch(output["popup.js"],
+    "Shopling 관리자 A18 탭을 활성화한 뒤 다시 실행하세요.",
+    "현재 탭을 확인하지 못해 시작하지 않았습니다. 샵플링 관리자(a 또는 kt)의 A18 화면이 완전히 열린 뒤 확장을 열어 주세요.");
   output["popup.html"] = patch(output["popup.html"], "<h1>Shopling Market Sender v0.3.43 · 안전 대량전송</h1>",
     "<h1>Shopling Market Sender v0.3.51</h1>\n" +
     '<section class="status" aria-label="첫 마켓전송 확인">' +

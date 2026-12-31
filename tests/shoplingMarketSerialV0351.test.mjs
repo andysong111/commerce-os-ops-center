@@ -215,3 +215,31 @@ test("first install holds transmission and the pilot spends exactly one authoriz
   queue.serialA18V0351 = { task: next };
   assert.equal(await start(next), true);
 });
+
+test("A18 active tab gate accepts KT and original HTTPS only, before exact frame binding", async () => {
+  const popup = asset("popup.js");
+  let tabs = [];
+  const ctx = vm.createContext({ chrome: { tabs: { async query(filter) {
+    assert.deepEqual({...filter}, { active: true, currentWindow: true });
+    return tabs;
+  } } } });
+  const start = popup.indexOf("async function activeA18Tab()");
+  const end = popup.indexOf("function sleep(", start);
+  assert.ok(start >= 0 && end > start);
+  vm.runInContext(popup.slice(start, end), ctx);
+  for (const host of ["a", "kt"]) {
+    for (const path of ["/", "/prodlinkage/goods_mallRegLst.phtml?search=1"]) {
+      tabs = [{id: 17, url: "https://" + host + ".shopling.co.kr" + path}];
+      assert.equal(await ctx.activeA18Tab(), tabs[0], tabs[0].url);
+    }
+  }
+  for (const invalid of ["http://a.shopling.co.kr/", "http://kt.shopling.co.kr/",
+    "https://x.shopling.co.kr/", "https://kt.shopling.co.kr.other.invalid/",
+    "https://kt.shopling.co.kr@other.invalid/", "https://kt.shopling.co.kr:8443/",
+    "https://other.invalid/?https://kt.shopling.co.kr/", "", undefined]) {
+    tabs = [{id: 17, url:invalid}];
+    assert.equal(await ctx.activeA18Tab(), null);
+  }
+  for (tabs of [[], [{url}], [{id: 17,url,pendingUrl:"https://other.invalid/"}],
+    [{id: 17,url}, {id: 19,url}]]) assert.equal(await ctx.activeA18Tab(), null);
+});
