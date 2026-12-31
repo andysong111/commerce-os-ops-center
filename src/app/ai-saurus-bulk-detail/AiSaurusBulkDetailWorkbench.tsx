@@ -4,7 +4,9 @@ import Link from "next/link";
 import AiSaurusResultReview from "./AiSaurusResultReview";
 import AiSaurusInlineReview from "./AiSaurusInlineReview";
 import BackgroundReviewMonitor, { BackgroundProductCard } from "./BackgroundReviews";
-import { backgroundRequest, type BackgroundStatus } from "@/lib/aiSaurusBulkDetailBackground";
+import SaurusProblem from "./SaurusProblem";
+import {checkImporter,linkIssue,saurusIssue} from "@/lib/aiSaurusBulkDetailDiagnostics";
+import { backgroundRequest, confirmPending, type BackgroundStatus } from "@/lib/aiSaurusBulkDetailBackground";
 import AiSaurusCardStatus from "./AiSaurusCardStatus";
 import OpsQualityPanel from "./OpsQualityPanel";
 import AiSaurusCardLinks from "./AiSaurusCardLinks";
@@ -38,6 +40,14 @@ const matching = {
 const textBox = "w-full rounded-lg border border-slate-300 p-2.5 text-sm focus-visible:outline-2 focus-visible:outline-blue-600 disabled:bg-slate-100";
 const secondary = "rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold hover:bg-slate-50 disabled:opacity-50";
 
+async function readBody(response:Response) {
+  if (response.status === 401 || (response.redirected && new URL(response.url).pathname === "/login")) throw Error("OPS-LOGIN");
+  const body = await response.json().catch(()=>null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw Error("OPS-REPLY");
+  if (!response.ok) throw Error(typeof body.message === "string" ? body.message : "OPS-NETWORK");
+  return body;
+}
+
 async function batchRequest(payload: Record<string, unknown>) {
   const signal = AbortSignal.timeout(45_000);
   try {
@@ -45,8 +55,9 @@ async function batchRequest(payload: Record<string, unknown>) {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload), signal,
     });
-    const body = await response.json();
-    if (!response.ok) throw new Error(body.message || "AI 사우루스 작업을 처리하지 못했습니다.");
+    const body = await readBody(response);
+    if (!Array.isArray(body.batch?.products) || body.batch.id !== payload.batchId || !Number.isSafeInteger(body.batch.revision))
+      throw Error("OPS-REPLY");
     return body as { batch: AiSaurusDetailBatch; launchUrl?: string };
   } catch (error) {
     if (signal.aborted) throw new Error("응답이 지연됐습니다. OPS 작업판을 새로고침해 작업 상태를 확인해 주세요.");
@@ -69,6 +80,9 @@ export default function AiSaurusBulkDetailWorkbench({ batchId }: { batchId: stri
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [requiredVersion,setRequiredVersion] = useState("");
+  const [connectionIssue,setConnectionIssue] = useState("");
+  const [checkedVersion,setCheckedVersion] = useState("");
   const [connected, setConnected] = useState(false);
   const [inlineReview, setInlineReview] = useState(false);
   const [background, setBackground] = useState(false);
@@ -84,10 +98,13 @@ export default function AiSaurusBulkDetailWorkbench({ batchId }: { batchId: stri
     const query = batchId ? `?batch=${encodeURIComponent(batchId)}` : "";
     void fetch(AI_SAURUS_BATCH_API + query, { cache: "no-store", signal: controller.signal })
       .then(async (response) => {
-        const body = await response.json();
-        if (!response.ok) throw new Error(body.message || "작업을 불러오지 못했습니다.");
+        const body = await readBody(response);
+        if (!Array.isArray(body.batches) || (batchId && (body.batch?.id !== batchId || !Array.isArray(body.batch.products))))
+          throw Error("OPS-REPLY");
         if (controller.signal.aborted) return;
         const current = body.batch as AiSaurusDetailBatch | null;
+        setRequiredVersion(typeof body.importerVersion === "string" ? body.importerVersion : "");
+        setConnectionIssue(body.connectionIssue ?? "");
         setConnected(body.connection === "connected");
         setInlineReview(body.inlineReview === true);
         setBackground(body.backgroundReview === true);
@@ -112,6 +129,7 @@ export default function AiSaurusBulkDetailWorkbench({ batchId }: { batchId: stri
   const editable = visible.filter((item) => item.reviewOptions !== undefined && !batch?.queuedIds?.includes(item.id) &&
     (item.stage === "draft" || item.stage === "waiting_connection"));
   const chosen = editable.filter((item) => selected.includes(item.id));
+  const valid = chosen.filter(item=>!linkIssue(item.sourceUrl));
   const selectable = view === "success" ? visible.filter((item) => item.stage === "awaiting_review" || item.stage === "approving")
     : view === "failed" ? visible.filter(hasSaurusRetryAvailable) : editable;
   const allSelected = selectable.length > 0 && selectable.every(({ id }) => selected.includes(id));
@@ -183,8 +201,7 @@ export default function AiSaurusBulkDetailWorkbench({ batchId }: { batchId: stri
           edits: chosen.map(({ id }) => ({ id, options: lines(options[id] ?? "") })),
         }),
       });
-      const body = await response.json();
-      if (!response.ok) throw new Error(body.message || "작업 준비를 저장하지 못했습니다.");
+      const body = await readBody(response);
       const saved = body.batch as AiSaurusDetailBatch;
       const savedIds = new Set(chosen.map(({ id }) => id));
       setBatch(saved);
@@ -246,6 +263,39 @@ export default function AiSaurusBulkDetailWorkbench({ batchId }: { batchId: stri
     }
   }
 
+  async function verifyBridge() {
+    setCheckedVersion("");
+    const reply = await backgroundRequest(batchId,"ping");
+    checkImporter(requiredVersion,reply.version);
+    setCheckedVersion(reply.version || "연결 확인");
+  }
+
+  async function recoverItem(id:string, attempt:string, resume:boolean) {
+    if (busy || !batch) return;
+    const row = batch.products.find(item=>item.id === id);
+    if (!row?.dispatch || row.dispatch.attempt !== attempt || row.stage !== "running") throw Error("OPS-CHANGED");
+    setBusy(true);
+    setMessage("");
+    setError("");
+    try {
+      if (resume) {
+        if (row.dispatch.providerJobId || confirmPending(attempt)) throw Error("OPS-PENDING");
+        await verifyBridge();
+        if ((await backgroundRequest(batchId,"read",attempt)).phase !== "missing") throw Error("OPS-CHANGED");
+      }
+      // The server reconciles the original provider receipt before authorizing the same attempt.
+      const saved = await dispatch(resume ? "resume" : "refresh",batch,[id]);
+      const current = saved.batch.products.find(item=>item.id === id);
+      if (!current || current.dispatch?.attempt !== attempt) throw Error("OPS-CHANGED");
+      setBatch(prev => prev && prev.revision > saved.batch.revision ? prev : saved.batch);
+      if (resume && saved.launchUrl && !current.dispatch.providerJobId && current.stage === "running" && !confirmPending(attempt)) {
+        await backgroundRequest(batchId,"open",attempt,{launch:saved.launchUrl});
+        setMessage("같은 상품의 기존 수집 창을 열었습니다.");
+      } else setMessage(current.stage !== "running" ? "기존 작업의 결과를 확인했습니다." : current.dispatch.providerJobId
+        ? "기존 제작 번호를 확인했습니다." : "제작 번호가 아직 확인되지 않았습니다. 새 제작 요청은 보내지 않았습니다.");
+    } finally { setBusy(false); }
+  }
+
   async function connectAction(action: "start" | "continue" | "resume" | "clear_queue") {
     if (!batch || busy) return;
     setBusy(true);
@@ -254,8 +304,9 @@ export default function AiSaurusBulkDetailWorkbench({ batchId }: { batchId: stri
     let popup: Window | null = null;
     try {
       if (action === "start") {
-        const ids = chosen.map(({ id }) => id);
+        const ids = valid.map(({ id }) => id);
         if (!ids.length) return;
+        if (background) await verifyBridge();
         if (background && (running || nextQueued)) {
           const saved = await batchRequest({action:"enqueue", batchId, revision:batch.revision,
             edits:ids.map(id => ({id, options:lines(options[id] ?? "")}))});
@@ -263,8 +314,7 @@ export default function AiSaurusBulkDetailWorkbench({ batchId }: { batchId: stri
           setMessage(`선택한 상품 ${ids.length}개를 1688 수집 대기열에 추가했습니다.`);
           return;
         }
-        if (background) await backgroundRequest(batchId, "ping");
-        else popup = openStudio();
+        if (!background) popup = openStudio();
         const prepared = await batchRequest({
           action: "prepare", batchId, revision: batch.revision,
           edits: ids.map((id) => ({ id, options: lines(options[id] ?? "") })),
@@ -311,6 +361,17 @@ export default function AiSaurusBulkDetailWorkbench({ batchId }: { batchId: stri
     <div className="space-y-4">
       <section className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
         <strong>{connected ? "AI 사우루스 운영 제작" : "준비 모드 · AI 사우루스 연결 대기"}</strong>
+        {connectionIssue && <SaurusProblem reason={connectionIssue} />}
+        {background && batch && connected && <div className="mt-2 flex flex-wrap items-center gap-2">
+          <button type="button" className={secondary} disabled={busy} onClick={async () => {
+            setBusy(true); setError(""); setMessage("");
+            try { await verifyBridge(); }
+            catch (cause) { setError(saurusIssue(cause).code); }
+            finally { setBusy(false); }
+          }}>Importer 연결 검사</button>
+          <span>필요 버전 {requiredVersion || "확인 중"}{checkedVersion && " · 연결됨 " + checkedVersion} · 제작 1건 {maxCredits}크레딧</span>
+          <span>연결 검사에는 크레딧이 들지 않습니다.</span>
+        </div>}
         <p className="mt-1">{inlineReview ? "상품을 순서대로 수집합니다. 이 화면에서 판매 옵션을 검토하고 제작을 시작할 때 상품별 크레딧을 사용합니다." : connected
           ? "같은 Chrome에서 1688 상품을 수집합니다. 이미지와 판매 옵션을 확인하고 제작을 시작할 때 크레딧을 사용합니다."
           : "AI 사우루스 운영 수집 기능을 확인하는 중입니다. 잠시 후 작업판을 새로고침해 주세요."}</p>
@@ -323,15 +384,15 @@ export default function AiSaurusBulkDetailWorkbench({ batchId }: { batchId: stri
           </button>}
         {nextQueued && <button type="button" className={`ml-2 mt-2 ${secondary}`} disabled={busy || !connected}
           onClick={() => void connectAction("clear_queue")}>대기 목록 비우기</button>}
-        {connected && error.includes("OPS에 로그인") &&
+        {saurusIssue(error).code === "OPS-LOGIN" &&
           <Link className="mt-2 inline-block underline" href={`/login?force=1&next=${encodeURIComponent(`${AI_SAURUS_BATCH_PAGE}?batch=${batchId}`)}`}>OPS 로그인</Link>}
       </section>
       {background && batch && connected && <BackgroundReviewMonitor key={batch.id} batch={batch} busy={busy} request={batchRequest} maxCredits={maxCredits}
-        onStates={setBackgroundStates}
+        importerVersion={requiredVersion} onStates={setBackgroundStates}
         onSaved={(next) => setBatch((prev) => !prev || next.id === prev.id && next.revision >= prev.revision ? next : prev)} />}
       {loading && <p role="status" className="text-sm text-slate-600">작업을 불러오는 중입니다.</p>}
-      {error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-900">{error} {background && error.includes("Importer") &&
-        <a className="font-semibold underline" href="https://ai-saurus.com/kr/extension/install" target="_blank" rel="noreferrer">확장프로그램 업데이트</a>}</p>}
+      {error && (saurusIssue(error).code !== "OPS-UNKNOWN" ? <SaurusProblem reason={error} /> :
+        <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-900">{error}</p>)}
       {message && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">{message}</p>}
       {!batch && !loading && !error ? (
         <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">
@@ -363,10 +424,10 @@ export default function AiSaurusBulkDetailWorkbench({ batchId }: { batchId: stri
           {(view === "all" || view === "ready") && (
             <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm text-slate-600">선택 {chosen.length}개</span>
+                <span className="text-sm text-slate-600">선택 {chosen.length}개{valid.length !== chosen.length && " · 링크 확인 필요 " + (chosen.length - valid.length) + "개 제외"}</span>
                 <button type="button" className="rounded-lg bg-blue-700 px-3 py-2 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-50"
-                  disabled={!connected || busy || !chosen.length || (!background && Boolean(running || nextQueued))}
-                  onClick={() => void connectAction("start")}>{background && (running || nextQueued) ? "선택 상품 수집 대기열에 추가" : "선택 상품 1688 정보 수집"}</button>
+                  disabled={!connected || busy || !valid.length || (!background && Boolean(running || nextQueued))}
+                  onClick={() => void connectAction("start")}>{valid.length < chosen.length ? "링크 확인된 " + valid.length + "개만 수집" : background && (running || nextQueued) ? "선택 상품 수집 대기열에 추가" : "선택 상품 1688 정보 수집"}</button>
               </div>
               <details className="space-y-2 text-sm text-slate-600">
                 <summary className="cursor-pointer">검토 화면에 표시할 판매명 편집 (선택)</summary>
@@ -408,7 +469,8 @@ export default function AiSaurusBulkDetailWorkbench({ batchId }: { batchId: stri
                 const attempt = item.dispatch.attempt;
                 return (
                   <li key={item.id} hidden={hidden}>
-                    <BackgroundProductCard key={attempt} batchId={batch.id} product={item}
+                    <BackgroundProductCard key={attempt} batchId={batch.id} product={item} busy={busy}
+                      recover={resume=>recoverItem(item.id,attempt,resume)}
                       status={backgroundStates[attempt] ?? {ok: true, phase: "collecting"}} />
                   </li>
                 );
@@ -432,7 +494,7 @@ export default function AiSaurusBulkDetailWorkbench({ batchId }: { batchId: stri
                   </div>
                   {Boolean(item.bCodes?.length) && <div className="text-xs font-semibold text-slate-600">B코드 {item.bCodes?.join(" · ")}</div>}
                   <AiSaurusCardLinks batchId={batch.id} item={item} />
-                  {item.stage === "running" && item.dispatch?.attention && <OpsQualityPanel key={item.dispatch.attention} batchId={batch.id} item={item} />}
+                  {item.stage === "running" && item.dispatch?.attention && <OpsQualityPanel key={item.dispatch.attempt + ":" + item.dispatch.providerJobId + ":" + item.dispatch.attention} batchId={batch.id} item={item} />}
                   {!background && item === running && reviewAttempt && (
                     <AiSaurusInlineReview key={reviewAttempt} attempt={reviewAttempt} product={item.name || item.id} studio={studio}
                       openCollector={() => {
@@ -456,7 +518,8 @@ export default function AiSaurusBulkDetailWorkbench({ batchId }: { batchId: stri
                     <label htmlFor={`saurus-options-${item.id}`} className="block text-sm font-medium">참고 판매 옵션명</label>
                     <textarea id={`saurus-options-${item.id}`} rows={2} className={`mt-1 ${textBox}`} value={currentText} disabled={busy} onChange={(event) => setItemOptions(item.id, event.target.value)} />
                   </details>}
-                  {item.error && <p className="text-sm text-rose-800">{item.error}</p>}
+                  {canEdit && linkIssue(item.sourceUrl) && <SaurusProblem reason={linkIssue(item.sourceUrl)} />}
+                  {item.error && <SaurusProblem reason={item.error} />}
                   <CompletedProductActions item={item} busy={busy} error={reviewError?.id === item.id ? reviewError.message : ""}
                     decide={(action) => void submitReview(action, [item.id])} onOpen={(trigger) => {
                       reviewTrigger.current = trigger;

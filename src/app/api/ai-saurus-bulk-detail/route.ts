@@ -38,6 +38,8 @@ function result(body: object, status = 200) {
 }
 
 function handleError(error: unknown) {
+  if (error instanceof Error && /^OPS-(?:NETWORK|REPLY|RECEIPT|PROVIDER-AUTH|RELEASE)\b/.test(error.message))
+    return result({ok:false, message:error.message.split(" ")[0]},503);
   if (error instanceof SaurusStoreError) return result({ ok: false, message: error.message }, error.status);
   console.error("[ai-saurus-bulk-detail]", error instanceof Error ? error.name : "unknown");
   return result({ ok: false, message: "AI 사우루스 작업 준비를 처리하지 못했습니다." }, 503);
@@ -116,10 +118,14 @@ export async function GET(request: NextRequest) {
       catch (error) { return result({ ok: false, message: (error as Error).message }, 409); }
       return result({ok: true, links: saurusCardLinks(item, product.sourceUrl), bCodes: saurusProductBCodes(item)});
     }
+    let connectionIssue = connection() === "connected" ? "OPS-RELEASE" : "OPS-CONFIG";
     const [batch, batches, release] = await Promise.all([
       id ? findSaurusBatch(config.value, owner, { id }) : null,
       listSaurusBatches(config.value, owner),
-      connection() === "connected" ? readOpsSaurusRelease().catch(() => null) : null,
+      connection() === "connected" ? readOpsSaurusRelease().catch((error) => {
+        if (error instanceof Error && /^OPS-(?:NETWORK|REPLY|PROVIDER-AUTH)$/.test(error.message)) connectionIssue = error.message;
+        return null;
+      }) : null,
     ]);
     if (id && !batch) return result({ ok: false, message: "작업 묶음을 찾지 못했습니다." }, 404);
     const olderResults = batch?.products.filter((item) => !item.bCodes?.length && item.stage !== "draft") ?? [];
@@ -129,6 +135,7 @@ export async function GET(request: NextRequest) {
       return current ? { ...item, bCodes: saurusProductBCodes(current) } : item;
     }) } : batch;
     return result({ ok: true, connection: release?.sourceReview ? connection() : AI_SAURUS_CONNECTION,
+      connectionIssue: release?.sourceReview ? null : connectionIssue, importerVersion: release?.importer ?? null,
       batches, batch: displayBatch, maxCredits: release?.maxCredits ?? null, inlineReview: release?.inlineReview === true,
       backgroundReview: release?.backgroundReview === true });
   } catch (error) {
@@ -310,7 +317,7 @@ export async function POST(request: NextRequest) {
           if (current.dispatch.maxCredits !== release.maxCredits) {
             return result({ ok: false, message: "제작 크레딧이 바뀌었습니다. 현재 수집 요청을 만료시킨 뒤 다시 준비해 주세요." }, 409);
           }
-          const resumed = current.dispatch.deployment === release.deployment ? current : {
+          const resumed = current.dispatch.deployment === release.deployment && current.dispatch.importer === release.importer ? current : {
             ...current, dispatch: { ...current.dispatch, importer: release.importer, deployment: release.deployment, startedAt: now },
           };
           const launchUrl = browserLaunchUrl(resumed);

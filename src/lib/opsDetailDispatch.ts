@@ -28,11 +28,8 @@ export function opsDetailSecret() {
   return value && value.length >= 32 ? value : "";
 }
 
-export function canonicalOpsOffer(value: string) {
-  const url = URL.parse(value);
-  return url && url.origin === "https://detail.1688.com" && !url.username && !url.password && /^\/offer\/\d+\.html$/.test(url.pathname)
-    ? url.origin + url.pathname : "";
-}
+import { canonicalOpsOffer } from "./aiSaurusBulkDetailDiagnostics.ts";
+export { canonicalOpsOffer };
 
 function validDispatch(value: unknown): value is OpsDetailDispatch {
   if (!value || typeof value !== "object") return false;

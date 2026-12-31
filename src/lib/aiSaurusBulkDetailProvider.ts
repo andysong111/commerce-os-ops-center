@@ -14,9 +14,9 @@ const BROWSER_WINDOW_MS = 90 * 60_000;
 async function productionJson(path: string, init: RequestInit = {}) {
   const response = await fetch(OPS_SAURUS_PRODUCTION + path, {
     ...init, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(18_000),
-  });
-  if (!response.ok) throw new Error("AI 사우루스 운영 연결을 확인하지 못했습니다.");
-  return object(await response.json());
+  }).catch(() => { throw Error("OPS-NETWORK"); });
+  if (!response.ok) throw Error([401,403].includes(response.status) ? "OPS-PROVIDER-AUTH" : "OPS-NETWORK");
+  return object(await response.json().catch(() => { throw Error("OPS-REPLY"); }));
 }
 
 export async function readOpsSaurusRelease() {
@@ -28,7 +28,7 @@ export async function readOpsSaurusRelease() {
       typeof contract.engine !== "string" || !contract.engine ||
       typeof manifest.version !== "string" || !/^\d+\.\d+\.\d+$/.test(manifest.version) ||
       contract.importer !== manifest.version || !Number.isSafeInteger(contract.credits) || Number(contract.credits) <= 0)
-    throw new Error("운영 엔진과 최신 1688 확장의 버전 정보를 확인해 주세요.");
+    throw new Error("OPS-RELEASE · 운영 엔진과 확장 버전을 확인해 주세요.");
   return {
     deployment: contract.deployment, engine: contract.engine, importer: manifest.version, maxCredits: Number(contract.credits),
     ...(contract.sourceReview === true ? { sourceReview: true as const } : {}),
@@ -116,8 +116,14 @@ export function replaceProduct(batch: AiSaurusDetailBatch, product: AiSaurusBatc
     products: batch.products.map((row) => row.id === product.id ? product : row) };
 }
 
+// The provider reports only {state:"collecting"} if its ledger contains no job.
+function contradictsNoJob(state: Record<string, unknown>) {
+  return state.providerJobId !== undefined || state.creditCost !== undefined || state.costReceiptId !== undefined ||
+    state.assetId !== undefined || state.hostedUrl !== undefined;
+}
+
 function expiredWithoutJob(product: AiSaurusBatchProduct, state: Record<string, unknown>, now: number) {
-  return state.state === "collecting" && !state.providerJobId && state.creditCost === undefined &&
+  return state.state === "collecting" && !contradictsNoJob(state) &&
     product.dispatch && !product.dispatch.providerJobId && !product.receipt && !product.run &&
     Date.parse(product.dispatch.startedAt) + BROWSER_WINDOW_MS + 60_000 <= now;
 }
@@ -127,7 +133,7 @@ export function verifySaurusFailedRetry(product: AiSaurusBatchProduct, state: Re
     if (expiredWithoutJob(product, state, now)) return product.dispatch!.attempt;
     throw new Error("크레딧 미사용 만료를 확인하지 못했습니다. 이전 제작 상태를 확인해 주세요.");
   }
-  if (state.state !== "failed" && (state.state !== "collecting" || product.dispatch?.providerJobId)) {
+  if (state.state !== "failed" && (state.state !== "collecting" || contradictsNoJob(state) || product.dispatch?.providerJobId)) {
     throw new Error("이전 제작의 최종 상태가 아직 확인되지 않았습니다.");
   }
 }
@@ -136,6 +142,7 @@ export function reconcileOpsSaurusStatus(product: AiSaurusBatchProduct, state: R
   if (!product.dispatch || product.stage !== "running") return product;
   const dispatch = product.dispatch;
   if (state.state === "collecting") {
+    if (contradictsNoJob(state) || dispatch.providerJobId || product.run || product.receipt) throw Error("OPS-RECEIPT");
     if (expiredWithoutJob(product, state, now)) {
       return { ...product, stage: "failed", error: SAURUS_UNBILLED_EXPIRY };
     }

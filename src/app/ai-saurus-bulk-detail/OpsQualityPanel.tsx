@@ -1,5 +1,7 @@
 "use client";
 
+import SaurusProblem from "./SaurusProblem";
+import { saurusIssue } from "@/lib/aiSaurusBulkDetailDiagnostics";
 import { useEffect, useRef, useState } from "react";
 import { AI_SAURUS_BATCH_API, type AiSaurusBatchProduct } from "@/lib/aiSaurusBulkDetailTypes";
 
@@ -8,7 +10,10 @@ type Gallery = {version:string; continueVersion?:string; resumeAnalysis?:boolean
 async function requestQuality(action: string, batchId: string, itemId: string, jobId: string, fields = {}, signal?: AbortSignal) {
   const response = await fetch(AI_SAURUS_BATCH_API, {method:"POST", headers:{"Content-Type":"application/json"},
     body:JSON.stringify({action, batchId, itemIds:[itemId], jobId, ...fields}), signal, cache:"no-store"});
-  const result = await response.json();
+  if (response.status === 401) throw Error("OPS-LOGIN");
+  const result = await response.json().catch(()=>null);
+  if (!result || typeof result !== "object" || (action === "gallery" && response.ok && !Array.isArray(result.images)))
+    throw Error("OPS-REPLY");
   if (!response.ok) throw Error(result.message || "최신 검수 결과를 불러와 주세요.");
   return result;
 }
@@ -26,7 +31,6 @@ export default function OpsQualityPanel({batchId,item}: {batchId:string; item:Ai
   useEffect(() => {
     if (!jobId || (kind !== "quality" && kind !== "analysis")) return;
     const abort = new AbortController();
-    setGallery(null); setSelected([]); setError("");
     requestQuality("gallery",batchId,item.id,jobId,{},abort.signal).then((value: Gallery) => {
       if (abort.signal.aborted) return;
       setGallery(value);
@@ -85,8 +89,12 @@ export default function OpsQualityPanel({batchId,item}: {batchId:string; item:Ai
           onClick={() => void submit(analysis ? "resume_analysis" : "correct")} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold disabled:opacity-50">
           {analysis ? "저장된 옵션으로 분석 재개" : `선택한 이미지 ${selected.length}장 다시 제작`}</button>}
       </div>}
-    {error && <p role="alert" className="text-sm text-rose-800">{error}</p>}
+    {error && (saurusIssue(error).code === "OPS-UNKNOWN"
+      ? <p role="alert" className="text-sm text-rose-800">{error}</p> : <SaurusProblem reason={error} />)}
     {(!accepted && (error || gallery)) && <button type="button" className="ml-2 text-sm text-blue-800 underline" disabled={sending}
-      onClick={() => setReload(value => value+1)}>검수 결과 새로고침</button>}
+      onClick={() => {
+        setGallery(null); setSelected([]); setError("");
+        setReload(value => value+1);
+      }}>검수 결과 새로고침</button>}
   </section>;
 }

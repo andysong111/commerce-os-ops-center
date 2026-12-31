@@ -117,13 +117,7 @@ function sourcingOptionHints(item: Item, sourceUrl: string): OpsDetailOptionHint
 }
 
 function is1688ProductUrl(value: string) {
-  try {
-    const url = new URL(value);
-    return url.origin === "https://detail.1688.com" && !url.username && !url.password &&
-      /^\/offer\/\d+\.html$/.test(url.pathname);
-  } catch {
-    return false;
-  }
+  return Boolean(canonicalOpsOffer(value));
 }
 
 export function newSaurusBatch(id: string, ids: string[], sourceItems: Item[], now: string): AiSaurusDetailBatch {

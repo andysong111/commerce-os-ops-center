@@ -49,12 +49,14 @@ async function openWorkbench() {
     const imageOverrides = Object.create(null);
     while (ids.length) {
       const response = await fetch("/api/ai-saurus-bulk-detail", {
+        signal: globalThis.AbortSignal?.timeout?.(45000),
         method: "POST", credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "create", itemIds: ids, imageOverrides }),
       });
       const result = await response.json().catch(() => ({}));
-      if (response.status === 401) {
+      if (response.status === 401 || (response.redirected && new URL(response.url).pathname === "/login")) {
+        if (status) status.textContent = "OPS 로그인이 필요합니다. 로그인 후 기존 작업을 확인하세요.";
         const login = "/login?force=1&next=%2Fproduct-launch-tracker";
         try { window.top.location.assign(login); }
         catch { window.location.assign(login); }
@@ -72,7 +74,18 @@ async function openWorkbench() {
         }
         continue;
       }
-      if (!response.ok || !result.batch?.id) throw new Error(result.message || "AI 사우루스 작업 묶음을 열지 못했습니다.");
+      if (response.status === 409 && status && typeof result?.batchId === "string" &&
+          /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(result.batchId)) {
+        const existing = document.createElement("a");
+        existing.href = "/ai-saurus-bulk-detail?batch=" + encodeURIComponent(result.batchId);
+        existing.target = "_top";
+        existing.textContent = "기존 제작 작업 열기";
+        existing.style.textDecoration = "underline";
+        status.textContent = (result.message || "이미 시작된 작업이 있습니다.") + " ";
+        status.append(existing);
+        return;
+      }
+      if (!response.ok || !result?.batch?.id) throw new Error(result?.message || "작업 묶음 응답을 확인하지 못했습니다. AI 사우루스의 최근 준비 작업을 먼저 확인하세요.");
       const href = `/ai-saurus-bulk-detail?batch=${encodeURIComponent(result.batch.id)}`;
       try { window.top.location.assign(href); }
       catch { window.location.assign(href); }
@@ -80,7 +93,9 @@ async function openWorkbench() {
     }
     if (status) status.textContent = "기존 이미지가 있는 상품을 제외해 진행할 상품이 없습니다.";
   } catch (error) {
-    if (status) status.textContent = error instanceof Error ? error.message : "작업 묶음을 열지 못했습니다.";
+    if (status) status.textContent = error?.name === "TimeoutError" || error?.name === "TypeError"
+      ? "OPS 응답이 지연되거나 연결이 끊겼습니다. 다시 누르기 전에 최근 준비 작업에서 접수 여부를 확인하세요."
+      : error instanceof Error ? error.message : "작업 묶음을 열지 못했습니다.";
   } finally {
     pending = false;
     syncButton();

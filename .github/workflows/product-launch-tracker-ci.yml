@@ -70,6 +70,7 @@ on:
       - 'tests/detailPageAssetStorageRetry.test.mjs'
       - 'tests/aiSaurusBulkDetailPreparation.test.mjs'
       - 'tests/aiSaurusBulkDetailLive.test.mjs'
+      - 'tests/aiSaurusBulkDetailDiagnostics.test.mjs'
       - 'tests/aiSaurusCompletedProductCards.ui.mjs'
       - 'tests/aiSaurusSingleProductCard.browser.mjs'
       - 'tests/aiSaurusReviewDecisions.pg.sql'
@@ -147,6 +148,7 @@ jobs:
           tests/detailPageAssetStorageRetry.test.mjs
           tests/aiSaurusBulkDetailPreparation.test.mjs
           tests/aiSaurusBulkDetailLive.test.mjs
+          tests/aiSaurusBulkDetailDiagnostics.test.mjs
           tests/aiSaurusCompletedProductCards.ui.mjs
           tests/detailPageManualDecision.test.mjs
           tests/detailPageOpsV260807Connection.test.mjs
