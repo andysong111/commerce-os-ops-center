@@ -65,6 +65,24 @@ test("official reports, unknown and old Korean messages never leak the raw sourc
   assert.equal(cardDecision({job:false,pending:false,phase:"started",sameVersion:true}).mode,"pending");
 });
 
+test("104 keeps the same collection open after a successful login-only check",()=>{
+  const generic = saurusIssue("1688 상품 탭에 로그인 상태가 적용되었는지 확인하지 못했습니다. 문의코드 AIS-1688-104");
+  assert.equal(generic.code, "AIS-1688-104");
+  assert.match(generic.action, /1688 로그인만 확인/);
+  assert.match(generic.action, /해당 상품의 수집 창 확인.*로그인 후 다시 수집/);
+  assert.doesNotMatch(generic.action, /새로고침/);
+  for (const suffix of ["P","G","A","D","L","N","O","R","T","W","C"]) {
+    const code = "AIS-1688-104-" + suffix;
+    const issue = saurusIssue("로그인 상태가 적용되지 않음 ("+code+") ?token=secret");
+    assert.equal(issue.code, code);
+    assert.doesNotMatch(JSON.stringify(issue), /secret|token/);
+    assert.deepEqual(cardDecision({job:false,pending:false,phase:"attention",issue:code,sameVersion:true}),{mode:"wait",advance:false});
+  }
+  assert.equal(saurusIssue("AIS-1688-104-PRIVATE").code,"AIS-1688-104");
+  assert.equal(saurusIssue("AIS-1688-103").code,"AIS-1688-103");
+  assert.doesNotMatch(saurusIssue("AIS-1688-103").action,/다시 수집/);
+});
+
 test("review bridge validates nested options and rejects stale or malformed states",()=>{
   const single={ok:true,phase:"review",isSingle:true,single:"단품"};
   assert.ok(validRead(single));
