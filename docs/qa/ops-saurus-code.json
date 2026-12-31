@@ -1,0 +1,83 @@
+{
+  "schema": 1,
+  "problem": "OPS 수집 진단코드 일치 판정. 영문 대소문자와 바깥 여백을 허용하고 비슷한 코드와 잘린 값은 거절",
+  "adapter": "matching",
+  "revision": "saurus-code-v1",
+  "data_class": "synthetic",
+  "variables": {
+    "case": [
+      "exact",
+      "fold"
+    ],
+    "space": [
+      "keep",
+      "strip",
+      "collapse"
+    ],
+    "similarity": [
+      900,
+      1000
+    ]
+  },
+  "train": [
+    {
+      "input": [
+        " AIS-1688-202 ",
+        "ais-1688-202"
+      ],
+      "expected": true
+    },
+    {
+      "input": [
+        "AIS-1688-202",
+        "AIS-1688-203"
+      ],
+      "expected": false
+    },
+    {
+      "input": [
+        "AIS-1688-101",
+        "AIS-1688-10"
+      ],
+      "expected": false
+    },
+    {
+      "input": [
+        "ais-gen-201",
+        "AIS-GEN-201"
+      ],
+      "expected": true
+    }
+  ],
+  "holdout": [
+    {
+      "input": [
+        " AiS-1688-103",
+        "AIS-1688-103"
+      ],
+      "expected": true
+    },
+    {
+      "input": [
+        "AIS-1688-201",
+        "AIS-1688-20 1"
+      ],
+      "expected": false
+    },
+    {
+      "input": [
+        "AIS-1688-102",
+        "AIS-1688-101"
+      ],
+      "expected": false
+    }
+  ],
+  "limits": {
+    "tier": "initial",
+    "trials": 20,
+    "workers": 1,
+    "patience": 20,
+    "target_cost": 0,
+    "time_profile": "simple"
+  }
+}

@@ -2,13 +2,16 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { AiSaurusDetailBatch, AiSaurusBatchProduct } from "@/lib/aiSaurusBulkDetailTypes";
-import { backgroundRequest, reviewDraft, type BackgroundStatus, type ReviewDraft } from "@/lib/aiSaurusBulkDetailBackground";
+import {cardDecision,checkImporter,saurusIssue} from "@/lib/aiSaurusBulkDetailDiagnostics";
+import SaurusProblem from "./SaurusProblem";
+import { backgroundRequest, confirmPending, reserveConfirm, reviewDraft, type BackgroundStatus, type ReviewDraft } from "@/lib/aiSaurusBulkDetailBackground";
 
 import AiSaurusCardStatus from "./AiSaurusCardStatus";
 import OpsQualityPanel from "./OpsQualityPanel";
 import AiSaurusCardLinks from "./AiSaurusCardLinks";
 
 type Props = {
+  importerVersion: string;
   onStates: (next: Record<string, BackgroundStatus>) => void;
   batch: AiSaurusDetailBatch; busy: boolean; maxCredits: number | null;
   request: (payload: Record<string, unknown>) => Promise<{batch: AiSaurusDetailBatch; launchUrl?: string}>;
@@ -18,11 +21,21 @@ const control = "rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm f
 const field = "w-full min-w-0 rounded-md border border-slate-300 px-2 py-1.5 text-sm";
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-export function BackgroundProductCard({batchId, product, status}: {batchId:string; product:AiSaurusBatchProduct; status:BackgroundStatus}) {
+function validDraft(saved:ReviewDraft, current:ReviewDraft) {
+  return typeof saved?.single === "string" && Array.isArray(saved.groups) && saved.groups.length === current.groups.length &&
+    saved.groups.every((g,i)=>g?.id === current.groups[i].id && typeof g.displayName === "string" &&
+      Array.isArray(g.values) && g.values.length === current.groups[i].values.length &&
+      g.values.every((v,j)=>v?.id === current.groups[i].values[j].id && typeof v.displayName === "string" && typeof v.selected === "boolean"));
+}
+
+export function BackgroundProductCard({batchId, product, status, busy, recover}: {
+  batchId:string; product:AiSaurusBatchProduct; status:BackgroundStatus; busy:boolean;
+  recover:(resume:boolean)=>Promise<void>;
+}) {
   const dispatch = product.dispatch!;
   const attempt = dispatch.attempt;
   const storageKey = "ops-saurus-review:" + attempt;
-  const groups = status.groups ?? [];
+  const groups = status.phase === "review" ? status.groups ?? [] : [];
   const current = reviewDraft(groups, status.single ?? "");
   const identity = JSON.stringify([status.isSingle, groups.map(g => [g.id, g.values.map(v => v.id)])]);
   const [edited, setEdited] = useState<{identity:string; draft:ReviewDraft} | null>(() => {
@@ -31,9 +44,11 @@ export function BackgroundProductCard({batchId, product, status}: {batchId:strin
   });
   const [sending, setSending] = useState(false);
   const lock = useRef(false);
-  const [sent, setSent] = useState(false);
+  const [sent, setSent] = useState(() => confirmPending(attempt));
+  const job = Boolean(dispatch.providerJobId);
+  const mode = cardDecision({job,pending:sent,phase:status.phase,issue:status.message,sameVersion:true}).mode;
   const [error, setError] = useState("");
-  const draft = edited?.identity === identity ? edited.draft : current;
+  const draft = edited?.identity === identity && validDraft(edited.draft,current) ? edited.draft : current;
   function change(update: (next:ReviewDraft) => void) {
     const next = structuredClone(draft);
     update(next);
@@ -47,37 +62,55 @@ export function BackgroundProductCard({batchId, product, status}: {batchId:strin
     return selected.length ? Boolean(entry.displayName.trim()) && selected.every(v => v.displayName.trim()) : g.optional === true;
   }) && draft.groups.some(g => g.values.some(v => v.selected));
   async function start() {
-    if (lock.current || sent || !complete) return;
+    if (lock.current || busy || mode !== "review" || confirmPending(attempt) || !complete) return;
     lock.current = true;
     setSending(true);
     setError("");
     try {
       const fields = {draft, credits:dispatch.maxCredits};
-      await backgroundRequest(batchId, "apply", attempt, fields);
+      const applied = await backgroundRequest(batchId, "apply", attempt, fields);
+      if (applied.phase !== "review") throw Error("OPS-REVIEW");
       for (let i = 0; i < 12; i++) {
         const reply = await backgroundRequest(batchId, "read", attempt);
-        if (reply.phase === "review" && reply.ready &&
+        if (reply.phase === "attention" || reply.phase === "failed") throw Error(reply.message || "OPS-REVIEW");
+        if (reply.phase === "review" && reply.ready === true &&
             JSON.stringify(reviewDraft(reply.groups ?? [], reply.single ?? "")) === JSON.stringify(draft)) {
+          reserveConfirm(attempt);
+          setSent(true);
           const confirmed = await backgroundRequest(batchId, "confirm", attempt, fields);
           if (confirmed.phase !== "started") throw Error("제작 접수를 확인하지 못했습니다.");
-          setSent(true);
           return;
         }
         await wait(250);
       }
-      throw Error("판매할 필수 옵션과 판매명을 모두 확인해 주세요.");
+      throw Error("OPS-REVIEW");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "제작을 시작하지 못했습니다."); }
     finally { lock.current = false; setSending(false); }
   }
-  const review = status.phase === "review" && !sent && !product.dispatch?.providerJobId;
-  return <article className="rounded-xl border border-blue-200 bg-white p-4">
+  const review = mode === "review" && !status.refreshIssue;
+  const slow = status.slow;
+  const issue = !job && (status.phase === "failed" || status.phase === "attention") ? status.message || "OPS-UNKNOWN"
+    : mode === "resume" ? "OPS-MISSING" : slow && !job && !sent ? "OPS-SLOW" : "";
+  async function recoverItem(resume:boolean) {
+    if (busy || lock.current) return;
+    lock.current = true;
+    setError("");
+    setSending(true);
+    try { await recover(resume); }
+    catch (cause) { setError(saurusIssue(cause).code); }
+    finally { lock.current = false; setSending(false); }
+  }
+  return <article data-product-id={product.id} data-saurus-phase={status.phase} className="rounded-xl border border-blue-200 bg-white p-4">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="font-bold">{[product.model,product.name,product.bCodes?.join(" · ")].filter(Boolean).join(" · ")}</h3>
       <span className="text-xs font-semibold text-blue-800"><AiSaurusCardStatus item={product}
-        phase={sent ? "started" : status.phase} sending={sending} fallback="수집 중" /></span>
+        phase={mode === "pending" ? "started" : status.phase} sending={sending && review} fallback="수집 중" /></span>
     </div>
     <AiSaurusCardLinks batchId={batchId} item={product} />
-    {product.dispatch?.attention && <OpsQualityPanel key={product.dispatch.attention} batchId={batchId} item={product} />}
+    {product.dispatch?.attention && <OpsQualityPanel key={attempt + ":" + dispatch.providerJobId + ":" + dispatch.attention} batchId={batchId} item={product} />}
+    {status.refreshIssue && <SaurusProblem reason={status.refreshIssue} />}
+    {issue && <SaurusProblem reason={issue} />}
+    {mode === "pending" && <SaurusProblem reason="OPS-PENDING" />}
     {review ? <fieldset className="mt-3 space-y-3" disabled={sending}>
       {status.isSingle && <label className="block text-sm font-semibold">단품 판매명<input className={field} value={draft.single} maxLength={100}
         onChange={e => change(d => {d.single = e.target.value;})} /></label>}
@@ -102,12 +135,15 @@ export function BackgroundProductCard({batchId, product, status}: {batchId:strin
             onChange={e => change(d => {d.groups[i].values[j].displayName = e.target.value;})} />
         </div>)}
       </div>)}
-      <button className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-50" type="button" disabled={!complete || sending} onClick={() => void start()}>
+      <button className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-50" type="button" disabled={busy || !complete || sending} onClick={() => void start()}>
         {sending ? "제작 요청 확인 중…" : "검토 완료 · 제작 시작 (" + dispatch.maxCredits + "크레딧)"}</button>
-    </fieldset> : status.message && <p className="mt-2 text-sm text-slate-600">{status.message}</p>}
-    {(status.phase === "attention" || status.phase === "failed") && <button type="button" className={control}
-      onClick={() => void backgroundRequest(batchId, "focus", attempt).catch(e => setError(e.message))}>해당 상품의 수집 창 확인</button>}
-    {error && <p role="alert" className="mt-2 text-sm text-rose-800">{error}</p>}
+    </fieldset> : null}
+    {(issue || status.refreshIssue || mode === "pending" || job || status.phase === "collecting") &&
+      <button type="button" className={control + " mr-2 mt-2"} disabled={busy || sending} onClick={() => void recoverItem(false)}>기존 작업 상태 확인</button>}
+    {mode === "resume" && !status.refreshIssue && <button type="button" className={control} disabled={busy || sending} onClick={() => void recoverItem(true)}>같은 상품 수집 창 다시 열기</button>}
+    {(status.phase === "attention" || status.phase === "failed" || slow) && <button type="button" className={control}
+      onClick={() => void backgroundRequest(batchId, "focus", attempt).then(r=>setError(r.phase==="missing"?"OPS-MISSING":"")).catch(e => setError(saurusIssue(e).code))}>해당 상품의 수집 창 확인</button>}
+    {error && error !== issue && <SaurusProblem reason={error} />}
   </article>;
 }
 
@@ -119,10 +155,13 @@ export default function BackgroundReviewMonitor(props:Props) {
     let active = true;
     let timer:ReturnType<typeof setTimeout>;
     const tracked = new Map<string,number>();
+    const refreshIssues = new Map<string,string>();
+    let blockedStart = "";
+    let startError = "";
     async function tick() {
       let delay = 2000;
       try {
-        const {batch,busy,maxCredits,request,onSaved} = latest.current;
+        const {batch,busy,maxCredits,request,onSaved,importerVersion} = latest.current;
         const rows = batch.products.filter(p => p.stage === "running" && p.dispatch);
         if (busy || (!rows.length && !batch.queuedIds?.length && !tracked.size)) return;
         const rpc = (action:string, attempt:string, fields:Record<string,unknown> = {}) => backgroundRequest(batch.id,action,attempt,fields);
@@ -130,68 +169,77 @@ export default function BackgroundReviewMonitor(props:Props) {
           request({action,batchId:batch.id,revision:batch.revision,itemIds:[id],maxCredits,...extra});
         for (const attempt of tracked.keys()) {
           if (rows.some(row => row.dispatch!.attempt === attempt)) continue;
-          await rpc("close",attempt);
           tracked.delete(attempt);
-        }
-        if (!rows.length && !batch.queuedIds?.length) return;
-        if (rows.some(row => !row.dispatch?.providerJobId) || batch.queuedIds?.length) await rpc("ping","");
-        let advance = true;
-        const snapshots:Record<string,BackgroundStatus> = {};
-        for (const row of rows) {
-          const dispatch = row.dispatch!;
-          const attempt = dispatch.attempt;
-          if (!tracked.has(attempt)) tracked.set(attempt,0);
-          const result:BackgroundStatus = dispatch.providerJobId ? {ok:true,phase:"started"} : await rpc("read",attempt);
+          refreshIssues.delete(attempt);
           if (!active) return;
-          if (result.phase === "missing") {
-            const resumed = await call("resume",row.id);
-            if (!active) return;
-            onSaved(resumed.batch);
-            if (resumed.launchUrl) await rpc("open",attempt,{launch:resumed.launchUrl});
-            return;
-          }
-          snapshots[attempt] = result;
-          if (!["review","started","failed"].includes(result.phase)) advance = false;
+          void rpc("close",attempt).catch(() => {});
+        }
+        const next = batch.queuedIds?.[0];
+        let bridgeError = "";
+        if (rows.some(row => !row.dispatch?.providerJobId) || next) {
+          try { checkImporter(importerVersion,(await rpc("ping","")).version); }
+          catch (cause) { bridgeError = saurusIssue(cause).code; delay = 8000; }
         }
         if (!active) return;
+        const snapshots:Record<string,BackgroundStatus> = {};
+        let advance = !bridgeError;
+        await Promise.all(rows.map(async row => {
+          const {attempt,providerJobId} = row.dispatch!;
+          if (!tracked.has(attempt)) tracked.set(attempt,0);
+          let result:BackgroundStatus;
+          if (providerJobId) result = {ok:true,phase:"started"};
+          else if (bridgeError) result = {ok:false,phase:"attention",message:bridgeError};
+          else {
+            try { result = await rpc("read",attempt); }
+            catch (cause) { result = {ok:false,phase:"attention",message:saurusIssue(cause).code}; }
+          }
+          snapshots[attempt] = {...result,refreshIssue:refreshIssues.get(attempt),
+            slow:result.phase === "collecting" && Date.now()-Date.parse(row.dispatch!.startedAt) > 120000};
+          if (!cardDecision({job:Boolean(providerJobId),pending:confirmPending(attempt),phase:result.phase,
+            issue:result.message,sameVersion:!bridgeError}).advance) advance = false;
+        }));
+        if (!active || latest.current.batch.revision !== batch.revision || latest.current.busy) return;
         latest.current.onStates(snapshots);
-        setError("");
-        const next = batch.queuedIds?.[0];
-        if (next && advance) {
-          const opened = await call("start",next,{backgroundReview:true});
-          if (!active) return;
-          onSaved(opened.batch);
-          const attempt = opened.batch.products.find(p => p.id === next)?.dispatch?.attempt;
-          if (attempt && opened.launchUrl) await rpc("open",attempt,{launch:opened.launchUrl});
+        if (Array.from(refreshIssues.values()).some(code=>["OPS-LOGIN","OPS-PROVIDER-AUTH","OPS-NETWORK","OPS-ACCOUNT"].includes(code))) advance = false;
+        if (blockedStart !== next) { blockedStart = ""; startError = ""; }
+        setError(bridgeError || startError);
+        if (next && advance && blockedStart !== next) {
+          // A lost start reply is not evidence that the request failed. Never replay it from a timer.
+          blockedStart = next;
+          try {
+            const opened = await call("start",next,{backgroundReview:true});
+            if (!active) return;
+            onSaved(opened.batch);
+            const attempt = opened.batch.products.find(p => p.id === next)?.dispatch?.attempt;
+            if (attempt && opened.launchUrl) await rpc("open",attempt,{launch:opened.launchUrl});
+          } catch (cause) { startError = saurusIssue(cause).code; throw cause; }
           return;
         }
+        // Poll existing dispatches as well as known jobs. One server call per tick, even offline.
         const due = rows.filter(row => {
           const attempt = row.dispatch!.attempt;
-          return Date.now() - (tracked.get(attempt) || 0) > (snapshots[attempt].phase === "started" ? 8000 : 45000);
+          const fast = snapshots[attempt].phase === "started" || confirmPending(attempt);
+          return Date.now() - (tracked.get(attempt) || 0) > (fast ? 8000 : 45000);
         }).sort((a,b) => (tracked.get(a.dispatch!.attempt)||0) - (tracked.get(b.dispatch!.attempt)||0))[0];
         if (due) {
-          const saved = await call("refresh",due.id);
-          if (active) { tracked.set(due.dispatch!.attempt,Date.now()); onSaved(saved.batch); }
+          tracked.set(due.dispatch!.attempt,Date.now());
+          const attempt = due.dispatch!.attempt;
+          try {
+            const saved = await call("refresh",due.id);
+            refreshIssues.delete(attempt);
+            if (active) onSaved(saved.batch);
+          } catch (cause) {
+            refreshIssues.set(attempt,saurusIssue(cause).code);
+            if (active) latest.current.onStates({...snapshots,[attempt]:{...snapshots[attempt],refreshIssue:refreshIssues.get(attempt)}});
+          }
         }
       } catch (cause) {
-        // Provider-side jobs can finish or need review even while the browser importer is offline.
-        const {batch,request,onSaved} = latest.current;
-        const due = batch.products.filter(row => row.stage === "running" && row.dispatch?.providerJobId)
-          .sort((a,b) => (tracked.get(a.dispatch!.attempt) || 0) - (tracked.get(b.dispatch!.attempt) || 0))[0];
-        if (active && due?.dispatch && Date.now() - (tracked.get(due.dispatch.attempt) || 0) > 8000) {
-          tracked.set(due.dispatch.attempt,Date.now());
-          try {
-            const reply = await request({action:"refresh",batchId:batch.id,revision:batch.revision,itemIds:[due.id]});
-            if (active) onSaved(reply.batch);
-          } catch { /* Retry on the next poll. */ }
-        }
-        if (active) setError(cause instanceof Error ? cause.message : "수집 연결을 확인해 주세요.");
+        if (active) setError(saurusIssue(cause).code);
         delay = 8000;
       } finally { if (active) timer = setTimeout(() => void tick(),delay); }
     }
     void tick();
     return () => { active = false; clearTimeout(timer); };
   }, [props.batch.id]);
-  return error ? <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm">{error} {error.includes("Importer") &&
-    <a className="underline" target="_blank" rel="noreferrer" href="https://ai-saurus.com/extension/install">확장프로그램 업데이트</a>}</p> : null;
+  return error ? <SaurusProblem reason={error} /> : null;
 }

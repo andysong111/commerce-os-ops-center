@@ -4,12 +4,12 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 
 // CI installs browser tools separately from the application.
-const browserTools = createRequire(resolve(process.argv[2], "package.json"));
+const browserTools = createRequire(resolve(process.argv[2] || process.env.OPS_QA_TOOLS, "package.json"));
 const { build } = browserTools("esbuild");
 const puppeteer = browserTools("puppeteer-core");
 
-test("AAA506 and AAA496 each have one card through review, production and filter changes", async () => {
-  const bundle = await build({
+function workbenchBundle() {
+  return build({
     stdin: {
       resolveDir: process.cwd(), loader: "tsx",
       contents: `import {createRoot} from "react-dom/client";
@@ -19,15 +19,25 @@ test("AAA506 and AAA496 each have one card through review, production and filter
     bundle: true, write: false, jsx: "automatic", platform: "browser",
     define: {"process.env.NODE_ENV": '"production"', "process.env": "{}"},
   });
-  const browser = await puppeteer.launch({
-    executablePath: process.argv[3], headless: true, pipe: true, args: ["--no-sandbox"],
+}
+
+function launch() {
+  return puppeteer.launch({
+    executablePath: process.argv[3] || process.env.OPS_QA_CHROME, headless: true, pipe: true,
+    args:process.platform === "linux" ? ["--no-sandbox"] : [],
   });
+}
+
+test("AAA506 and AAA496 each have one card through review, production and filter changes", async () => {
+  const bundle = await workbenchBundle();
+  const browser = await launch();
   try {
     for (const background of [true, false]) {
       const page = await browser.newPage();
       const products = ["AAA496", "AAA505", "AAA506"].map((model, index) => ({
         id: "p" + index, model, name: ["세탁망", "수납박스", "투명 파우치"][index],
         bCodes: [["BDG6-2"], [], ["BEA7-3"]][index], stage: index === 1 ? "draft" : "running",
+        sourceUrl:"https://detail.1688.com/offer/" + (12000 + index) + ".html",
         catalogOptions: [], options: [], reviewOptions: [],
         dispatch: index === 1 ? undefined : {
           attempt: (index ? "a" : "b").repeat(64), maxCredits: 13,
@@ -41,7 +51,7 @@ test("AAA506 and AAA496 each have one card through review, production and filter
       await page.setRequestInterception(true);
       page.on("request", async req => {
         const path = new URL(req.url()).pathname;
-        if (path === "/workbench") return req.respond({contentType: "text/html", body: '<div id="root"></div><script src="/ui.js"></script>'});
+        if (path === "/workbench") return req.respond({contentType: "text/html", body: '<meta charset="utf-8"><div id="root"></div><script src="/ui.js"></script>'});
         if (path === "/ui.js") return req.respond({contentType: "text/javascript", body: bundle.outputFiles[0].text});
         if (path === "/api/ai-saurus-bulk-detail") {
           if (req.method() === "POST") {
@@ -151,5 +161,130 @@ test("AAA506 and AAA496 each have one card through review, production and filter
       }
       await page.close();
     }
+  } finally { await browser.close(); }
+});
+
+test("missing Studio, product failure and lost confirm never reopen, resubmit or hide independent work",async()=>{
+  const bundle=await workbenchBundle();
+  const browser=await launch();
+  try {
+    const page=await browser.newPage();
+    page.setDefaultTimeout(7000);
+    const events=[],errors=[];
+    let scenario = "recovery";
+    page.on("pageerror",e=>errors.push(e.message));
+    const products = Array.from({length:6},(_,i)=>({
+      id:"p"+i,model:"SKU"+i,name:"품목"+i,stage:i<4?"running":"draft",
+      sourceUrl:i===4?"https://wrong.invalid":("https://detail.1688.com/offer/123"+i+".html"),
+      options:[],catalogOptions:[],reviewOptions:[],
+      ...(i<4?{dispatch:{attempt:String(i).repeat(64),maxCredits:13}}:{}),
+    }));
+    const batch={id:"fixture",revision:5,products,queuedIds:[]};
+    await page.setRequestInterception(true);
+    page.on("request", req=>{
+      const path=new URL(req.url()).pathname;
+      if(path==="/ui.js") return req.respond({contentType:"text/javascript",body:bundle.outputFiles[0].text});
+      if(path==="/workbench") return req.respond({contentType:"text/html",body:'<meta charset="utf-8"><div id="root"></div><script src="/ui.js"></script>'});
+      if(path!=="/api/ai-saurus-bulk-detail") return req.respond({status:404});
+      let launchUrl;
+      if(req.method()==="POST") {
+        const body=JSON.parse(req.postData());
+        events.push(body);
+        if(body.action==="resume") launchUrl="fixture-only";
+        if(body.action==="start" && scenario==="lost") return req.respond({status:503,contentType:"text/html",body:"unavailable"});
+        if(body.action==="prepare") {
+          batch.revision++;
+          products[0].stage="waiting_connection";
+        }
+        if(body.action==="start" && scenario==="success") {
+          batch.revision++;
+          products[0].stage="running";
+          products[0].dispatch={attempt:"f".repeat(64),maxCredits:13,startedAt:new Date().toISOString()};
+          launchUrl="fixture-only";
+        }
+      }
+      return req.respond({contentType:"application/json",body:JSON.stringify({
+        batch,batches:[],launchUrl,connection:"connected",backgroundReview:true,inlineReview:true,maxCredits:13,importerVersion:"0.4.66",
+      })});
+    });
+    await page.evaluateOnNewDocument(()=>{
+      window.rpc=[];
+      window.version="0.4.66";
+      window.addEventListener("message",e=>{
+        if(e.data?.channel!=="ops-background-request") return;
+        const {action,id,attempt}=e.data;
+        window.rpc.push([action,attempt]);
+        let reply={ok:true};
+        if(action==="ping") reply.version=window.version;
+        if(action==="read" && attempt[0]==="f") reply={ok:true,phase:"review",isSingle:true,single:"판매명",ready:true};
+        else if(action==="read") reply=[
+          {ok:true,phase:"missing"},{ok:true,phase:"failed",message:"AIS-1688-202"},
+          {ok:false,message:"1688 로그인이 필요합니다."},{ok:true,phase:"review",isSingle:true,single:"단품",ready:true},
+        ][Number(attempt[0])];
+        if(action==="apply") reply.phase="review";
+        if(action==="confirm") reply=attempt[0]==="f" ? {ok:true,phase:"started"} : {ok:false,message:"connection lost"};
+        window.postMessage({channel:"ops-background-reply",id,reply},location.origin);
+      });
+    });
+    await page.goto("http://localhost/workbench");
+    const issue = code=>page.waitForSelector('[data-issue-code="'+code+'"]').catch(async e=>{
+      const cards = await page.$$eval("article",nodes=>nodes.map(n=>[n.dataset.productId,n.dataset.saurusPhase,n.querySelector("[data-issue-code]")?.dataset.issueCode]));
+      assert.fail(e.message+" "+JSON.stringify({cards,errors}));
+    });
+    const click = async label=>(await page.waitForSelector('button::-p-text('+label+')')).click();
+    await issue("OPS-MISSING");
+    await issue("AIS-1688-202");
+    await issue("AIS-1688-101");
+    await issue("AIS-1688-207");
+    await page.waitForFunction(()=>window.rpc.filter(([a])=>a==="read").length>=8);
+    assert.ok(events.length && events.every(r=>r.action==="refresh"));
+    assert.equal(await page.evaluate(()=>window.rpc.some(([a])=>a==="open")),false);
+    await click("같은 상품 수집 창 다시 열기");
+    await page.waitForFunction(()=>window.rpc.some(([a])=>a==="open"));
+    assert.deepEqual(events.filter(r=>r.action==="resume").map(r=>r.itemIds),[["p0"]]);
+    assert.deepEqual(await page.evaluate(()=>window.rpc.filter(([a])=>a==="open")),[["open","0".repeat(64)]]);
+    await click("검토 완료 · 제작 시작");
+    await issue("OPS-PENDING");
+    assert.equal(await page.evaluate(()=>window.rpc.filter(([a])=>a==="confirm").length),1);
+    await page.reload();
+    await issue("OPS-PENDING");
+    await issue("AIS-1688-202");
+    assert.equal(await page.$("fieldset"),null);
+    await page.evaluate(()=>{ window.version="0.4.64"; });
+    await click("링크 확인된 1개만 수집");
+    await issue("OPS-VERSION");
+    assert.equal(events.some(r=>r.action==="enqueue"),false);
+    await page.evaluate(()=>{window.version="0.4.66";});
+    await click("링크 확인된 1개만 수집");
+    await page.waitForFunction(()=>document.body.innerText.includes("수집 대기열에 추가했습니다"));
+    assert.deepEqual(events.filter(r=>r.action==="enqueue").map(r=>r.edits),[[{id:"p5",options:[]}]]);
+    assert.equal(await page.evaluate(()=>window.rpc.some(([a])=>a==="confirm")),false);
+    // A newly requested normal product can still progress from the same workbench.
+    scenario="success";
+    products.splice(0,products.length,products[5]);
+    await page.reload();
+    await click("Importer 연결 검사");
+    await page.waitForFunction(()=>document.body.innerText.includes("연결됨 0.4.66"));
+    await click("선택 상품 1688 정보 수집");
+    await page.waitForSelector("fieldset input");
+    assert.deepEqual(events.filter(r=>r.action==="start").map(r=>r.itemIds),[["p5"]]);
+    assert.equal(await page.evaluate(()=>window.rpc.some(([a])=>a==="confirm")),false);
+    await click("검토 완료 · 제작 시작");
+    await page.waitForFunction(()=>window.rpc.some(([a])=>a==="confirm"));
+    await issue("OPS-PENDING");
+    products[0].dispatch.providerJobId="job-normal";
+    products[0].dispatch.progress=36;
+    await click("기존 작업 상태 확인");
+    await page.waitForFunction(()=>document.body.innerText.includes("제작 중 36%"));
+    assert.deepEqual(await page.evaluate(()=>window.rpc.filter(([a])=>a==="confirm")),[["confirm","f".repeat(64)]]);
+    // Losing an automatic queue start must not lead to a second POST on the next tick.
+    scenario="lost";
+    products.push({...products[0],dispatch:undefined,stage:"waiting_connection",id:"p6"});
+    batch.queuedIds=["p6"];
+    await page.reload();
+    await issue("OPS-REPLY");
+    await page.waitForFunction(()=>window.rpc.filter(([a])=>a==="ping").length>=2,{timeout:13000});
+    assert.deepEqual(events.filter(r=>r.action==="start").map(r=>r.itemIds),[["p5"],["p6"]]);
+    assert.deepEqual(errors,[]);
   } finally { await browser.close(); }
 });
