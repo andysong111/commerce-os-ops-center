@@ -8,11 +8,11 @@ const browserTools = createRequire(resolve(process.argv[2] || process.env.OPS_QA
 const { build } = browserTools("esbuild");
 const puppeteer = browserTools("puppeteer-core");
 
-function workbenchBundle() {
+function workbenchBundle(entry) {
   return build({
     stdin: {
       resolveDir: process.cwd(), loader: "tsx",
-      contents: `import {createRoot} from "react-dom/client";
+      contents: entry ?? `import {createRoot} from "react-dom/client";
         import Workbench from "./src/app/ai-saurus-bulk-detail/AiSaurusBulkDetailWorkbench";
         createRoot(document.getElementById("root")).render(<Workbench batchId="fixture" />);`,
     },
@@ -20,6 +20,61 @@ function workbenchBundle() {
     define: {"process.env.NODE_ENV": '"production"', "process.env": "{}"},
   });
 }
+
+test("AAA508 compares original 1688 pack sizes before payment and stops changed source values", async () => {
+  const single = "【单网灰色 单包装】零售/代发拍此选项";
+  const bulk = "【单网灰色 大包装】10个起拍";
+  const bundle = await workbenchBundle(`import {createRoot} from "react-dom/client";
+    import {BackgroundProductCard} from "./src/app/ai-saurus-bulk-detail/BackgroundReviews";
+    const status = window.fixture;
+    const product = {model:"AAA508",name:"강아지바운서",id:"fixture",stage:"running",
+      reviewOptions:[{sourceName:status.groups[0].values[1].sourceName,saleName:"단품 그레이"}],
+      dispatch:{attempt:"a".repeat(64),maxCredits:13}};
+    createRoot(document.getElementById("root")).render(<BackgroundProductCard product={product}
+      batchId="mock" status={status} verifyBridge={async()=>{}} busy={false} />);`);
+  const browser = await launch();
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(6000);
+    await page.setRequestInterception(true);
+    page.on("request", req => {
+      if (req.url() === "http://localhost/card") return req.respond({contentType:"text/html",body:'<meta charset="utf-8"><div id="root"></div>'});
+      return req.abort();
+    });
+    await page.goto("http://localhost/card");
+    await page.evaluate((bulk,single) => {
+      window.fixture = {ok:true,phase:"review",ready:true,isSingle:false,groups:[{
+        id:"group_1",sourceName:"颜色",displayName:"색상",random:false,color:true,
+        values:[bulk,single].map((sourceName,i)=>({sourceName,displayName:"그레이",selected:i===0,id:String(i),imageUrl:""}))
+      }]};
+      window.actions=[];
+      window.addEventListener("message",({data})=>{
+        if (data?.channel!=="ops-background-request") return;
+        window.actions.push(data.action);
+        const reply=structuredClone(window.fixture);
+        // Even matching IDs and display names must not authorize a changed source.
+        reply.groups[0].values[0].sourceName="다른 포장";
+        window.postMessage({channel:"ops-background-reply",id:data.id,reply},location.origin);
+      });
+    },bulk,single);
+    await page.addScriptTag({content:bundle.outputFiles[0].text});
+    await page.waitForSelector("[data-option-mismatch]");
+    const warning = await page.$eval("[data-option-mismatch]",n=>n.innerText);
+    assert.ok(warning.includes(single) && warning.includes(bulk));
+    const checks = await page.$$('input[aria-label$="판매 선택"]');
+    assert.equal(checks.length,2);
+    await checks[1].click();
+    assert.ok(await page.$("[data-option-mismatch]"));
+    await checks[0].click();
+    await page.waitForSelector("[data-option-mismatch]",{hidden:true});
+    await checks[0].click();
+    await checks[1].click();
+    assert.deepEqual(await page.evaluate(()=>window.actions),[]);
+    await page.evaluate(()=>[...document.querySelectorAll("button")].find(b=>b.innerText.includes("검토 완료")).click());
+    await page.waitForSelector('[data-issue-code="OPS-CHANGED"]');
+    assert.deepEqual(await page.evaluate(()=>window.actions),["apply","read"]);
+  } finally {await browser.close();}
+});
 
 function launch() {
   return puppeteer.launch({

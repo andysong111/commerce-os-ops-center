@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { AiSaurusDetailBatch, AiSaurusBatchProduct } from "@/lib/aiSaurusBulkDetailTypes";
 import {cardDecision,saurusIssue} from "@/lib/aiSaurusBulkDetailDiagnostics";
 import SaurusProblem from "./SaurusProblem";
-import { backgroundRequest, confirmPending, reserveConfirm, reviewDraft, type BackgroundStatus, type ReviewDraft } from "@/lib/aiSaurusBulkDetailBackground";
+import { backgroundRequest, confirmPending, reserveConfirm, reviewDraft, type BackgroundStatus, type ReviewDraft, type ReviewGroup } from "@/lib/aiSaurusBulkDetailBackground";
 
 import AiSaurusCardStatus from "./AiSaurusCardStatus";
 import OpsQualityPanel from "./OpsQualityPanel";
@@ -20,6 +20,10 @@ type Props = {
 const control = "rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold disabled:opacity-50";
 const field = "w-full min-w-0 rounded-md border border-slate-300 px-2 py-1.5 text-sm";
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+function optionIdentity(single:boolean | undefined, groups:ReviewGroup[]) {
+  return JSON.stringify([single, groups.map(g => [g.id,g.sourceName,g.values.map(v => [v.id,v.sourceName])])]);
+}
 
 function validDraft(saved:ReviewDraft, current:ReviewDraft) {
   return typeof saved?.single === "string" && Array.isArray(saved.groups) && saved.groups.length === current.groups.length &&
@@ -38,7 +42,7 @@ export function BackgroundProductCard({batchId, product, status, busy, recover, 
   const storageKey = "ops-saurus-review:" + attempt;
   const groups = status.phase === "review" ? status.groups ?? [] : [];
   const current = reviewDraft(groups, status.single ?? "");
-  const identity = JSON.stringify([status.isSingle, groups.map(g => [g.id, g.values.map(v => v.id)])]);
+  const identity = optionIdentity(status.isSingle,groups);
   const [edited, setEdited] = useState<{identity:string; draft:ReviewDraft} | null>(() => {
     try { return JSON.parse(sessionStorage.getItem(storageKey) || "null"); }
     catch { return null; }
@@ -50,6 +54,14 @@ export function BackgroundProductCard({batchId, product, status, busy, recover, 
   const mode = cardDecision({job,pending:sent,phase:status.phase,issue:status.message,sameVersion:true}).mode;
   const [error, setError] = useState("");
   const draft = edited?.identity === identity && validDraft(edited.draft,current) ? edited.draft : current;
+  // A supplier can use the same retail colour for different pack sizes.
+  // Multiple option groups cannot be safely compared to flat sourcing rows.
+  const hints = groups.length === 1 && !status.isSingle ? product.reviewOptions ?? [] : [];
+  const savedNames = new Set(hints.map(hint => hint.sourceName));
+  const chosen = hints.length ? groups[0].values.filter((_,i) => draft.groups[0].values[i].selected) : [];
+  const different = chosen.length > 0 && (chosen.length !== savedNames.size ||
+    new Set(chosen.map(value=>value.sourceName)).size !== chosen.length ||
+    chosen.some(value => !savedNames.has(value.sourceName)));
   function change(update: (next:ReviewDraft) => void) {
     const next = structuredClone(draft);
     update(next);
@@ -76,6 +88,7 @@ export function BackgroundProductCard({batchId, product, status, busy, recover, 
       for (let i = 0; i < 12; i++) {
         const reply = await backgroundRequest(batchId, "read", attempt);
         if (reply.phase === "attention" || reply.phase === "failed") throw Error(reply.message || "OPS-REVIEW");
+        if (reply.phase === "review" && optionIdentity(reply.isSingle,reply.groups ?? []) !== identity) throw Error("OPS-CHANGED");
         if (reply.phase === "review" && reply.ready === true &&
             JSON.stringify(reviewDraft(reply.groups ?? [], reply.single ?? "")) === JSON.stringify(draft)) {
           reserveConfirm(attempt);
@@ -133,11 +146,18 @@ export function BackgroundProductCard({batchId, product, status, busy, recover, 
         {group.values.map((v,j) => <div key={v.id} className="grid grid-cols-[auto_1fr] items-center gap-2 border-t border-slate-100 pt-2 sm:grid-cols-[auto_minmax(9rem,1fr)_minmax(12rem,2fr)]">
           <input type="checkbox" aria-label={v.sourceName + " 판매 선택"} checked={draft.groups[i].values[j].selected}
             onChange={e => change(d => {d.groups[i].values[j].selected = e.target.checked;})} />
-          <span className="flex items-center gap-2 break-words text-sm">{v.imageUrl && <img src={v.imageUrl} alt="" loading="lazy" referrerPolicy="no-referrer" className="h-10 w-10 rounded object-cover" />}{v.sourceName}</span>
+          <span className="flex items-center gap-2 break-words text-sm">{v.imageUrl && <img src={v.imageUrl} alt="" loading="lazy" referrerPolicy="no-referrer" className="h-10 w-10 rounded object-cover" />}{v.sourceName}
+            {savedNames.has(v.sourceName) && <strong className="shrink-0 text-xs text-teal-800">원장 옵션</strong>}
+          </span>
           <input className={field + " col-span-2 sm:col-span-1"} aria-label={v.sourceName + " 판매 옵션명"} maxLength={120} value={draft.groups[i].values[j].displayName}
             onChange={e => change(d => {d.groups[i].values[j].displayName = e.target.value;})} />
         </div>)}
       </div>)}
+      {different && <div role="alert" data-option-mismatch className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+        <strong>원장과 선택한 옵션이 다릅니다. 제작 전에 포장·수량·규격을 확인하세요.</strong>
+        <p className="mt-1 break-words">상품 원장 · {hints.map(h => h.sourceName).join(" / ")}</p>
+        <p className="break-words">현재 선택 · {chosen.map(v => v.sourceName).join(" / ")}</p>
+      </div>}
       <button className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-50" type="button" disabled={busy || !complete || sending} onClick={() => void start()}>
         {sending ? "제작 요청 확인 중…" : "검토 완료 · 제작 시작 (" + dispatch.maxCredits + "크레딧)"}</button>
     </fieldset> : null}
