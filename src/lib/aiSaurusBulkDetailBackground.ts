@@ -12,7 +12,7 @@ export function reviewDraft(groups: ReviewGroup[], single: string): ReviewDraft 
 }
 export type BackgroundStatus = {
   ok:boolean; phase:"missing"|"collecting"|"attention"|"failed"|"review"|"started";
-  slow?:boolean; refreshIssue?:string; message?:string; groups?:ReviewGroup[]; single?:string; isSingle?:boolean; ready?:boolean; version?:string;
+  bridgeUnavailable?:boolean; slow?:boolean; refreshIssue?:string; message?:string; groups?:ReviewGroup[]; single?:string; isSingle?:boolean; ready?:boolean; version?:string;
 };
 export function validRead(reply:BackgroundStatus) {
   if (!reply || reply.ok !== true || !["missing","collecting","attention","failed","review","started"].includes(reply.phase)) return false;
@@ -39,11 +39,21 @@ export function reserveConfirm(attempt:string) {
 export function backgroundRequest(batch:string,action:string,attempt="",fields:Record<string,unknown>={}):Promise<BackgroundStatus> {
   return new Promise((resolve,reject)=>{
     const id=crypto.randomUUID();
-    const cleanup=()=>{window.removeEventListener("message",listen);window.clearTimeout(timeout);};
+    let settle:number | undefined;
+    const cleanup=()=>{window.removeEventListener("message",listen);window.clearTimeout(timeout);window.clearTimeout(settle);};
     const listen=(event:MessageEvent)=>{
       if(event.origin!==location.origin||event.source!==window||event.data?.channel!=="ops-background-reply"||event.data.id!==id)return;
-      cleanup();
       const reply=event.data.reply;
+      // Every active copy receives the same request. Don't pick a random winner for an immediate double reply.
+      if (action === "ping") {
+        if (settle !== undefined) { cleanup(); reject(Error("OPS-MULTIPLE")); return; }
+        if (reply?.ok === true) {
+          window.clearTimeout(timeout);
+          settle=window.setTimeout(()=>{cleanup();resolve(reply);},200);
+          return;
+        }
+      }
+      cleanup();
       if (reply?.errorCode && typeof reply.errorCode === "string") reply.message = reply.errorCode;
       if(reply?.ok === true) {
         if (action === "read" && !validRead(reply)) return reject(Error("OPS-REPLY"));

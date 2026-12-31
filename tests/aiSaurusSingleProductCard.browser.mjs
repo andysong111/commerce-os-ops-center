@@ -224,6 +224,9 @@ test("missing Studio, product failure and lost confirm never reopen, resubmit or
         if(action==="apply") reply.phase="review";
         if(action==="confirm") reply=attempt[0]==="f" ? {ok:true,phase:"started"} : {ok:false,message:"connection lost"};
         window.postMessage({channel:"ops-background-reply",id,reply},location.origin);
+        if(action==="ping" && window.doubleImporter) window.postMessage({
+          channel:"ops-background-reply",id,reply:{ok:true,version:"0.4.68"},
+        },location.origin);
       });
     });
     await page.goto("http://localhost/workbench");
@@ -250,11 +253,19 @@ test("missing Studio, product failure and lost confirm never reopen, resubmit or
     await issue("OPS-PENDING");
     await issue("AIS-1688-202");
     assert.equal(await page.$("fieldset"),null);
-    await page.evaluate(()=>{ window.version="0.4.64"; });
+    await page.evaluate(()=>{ window.version="0.4.69"; });
     await click("링크 확인된 1개만 수집");
     await issue("OPS-VERSION");
+    await click("Importer 연결 검사");
+    await page.waitForFunction(()=>document.body.innerText.includes("현재 응답 0.4.69") &&
+      [...document.querySelectorAll("button")].some(b=>b.innerText==="Importer 연결 검사" && !b.disabled));
+    assert.equal((await page.$$('[data-issue-code="OPS-VERSION"]')).length,1);
+    await page.evaluate(()=>{window.version="0.4.66";window.doubleImporter=true;});
+    await click("링크 확인된 1개만 수집");
+    await issue("OPS-MULTIPLE");
+    assert.equal((await page.$$('[data-issue-code="OPS-MULTIPLE"]')).length,1);
     assert.equal(events.some(r=>r.action==="enqueue"),false);
-    await page.evaluate(()=>{window.version="0.4.66";});
+    await page.evaluate(()=>{window.doubleImporter=false;});
     await click("링크 확인된 1개만 수집");
     await page.waitForFunction(()=>document.body.innerText.includes("수집 대기열에 추가했습니다"));
     assert.deepEqual(events.filter(r=>r.action==="enqueue").map(r=>r.edits),[[{id:"p5",options:[]}]]);
@@ -266,6 +277,14 @@ test("missing Studio, product failure and lost confirm never reopen, resubmit or
     await click("Importer 연결 검사");
     await page.waitForFunction(()=>document.body.innerText.includes("연결됨 0.4.66"));
     await click("선택 상품 1688 정보 수집");
+    await page.waitForSelector("fieldset input");
+    await page.evaluate(()=>{window.doubleImporter=true;});
+    await click("검토 완료 · 제작 시작");
+    await issue("OPS-MULTIPLE");
+    assert.equal(await page.evaluate(()=>window.rpc.some(([a])=>a==="apply" || a==="confirm")),false);
+    await page.evaluate(()=>{window.doubleImporter=false;});
+    await click("Importer 연결 검사");
+    await page.waitForFunction(()=>document.body.innerText.includes("연결됨 0.4.66"));
     await page.waitForSelector("fieldset input");
     assert.deepEqual(events.filter(r=>r.action==="start").map(r=>r.itemIds),[["p5"]]);
     assert.equal(await page.evaluate(()=>window.rpc.some(([a])=>a==="confirm")),false);
