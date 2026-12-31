@@ -229,6 +229,13 @@ export async function POST(request: NextRequest) {
       if (selected.some((product) => !product || (product.dispatch && product.dispatch.email !== email))) {
         return result({ ok: false, message: "이 계정으로 선택한 제작 작업을 사용할 수 없습니다." }, 403);
       }
+      const reviewed = input.noChildReview;
+      if ((input.action==="approve" && selected.some(p=>p?.stage==="awaiting_review") &&
+        (!Array.isArray(reviewed) || reviewed.length!==ids.length || selected.some((p,i)=>
+          !p?.receipt?.sha256 || p.receipt.sha256!==reviewed[i]))) ||
+          (input.action==="manual_save" && input.manualNoChildren!==true)) {
+        return result({ok:false,message:"최신 상세페이지와 대표·부가 이미지의 아동 등장 여부를 확인해 주세요."},409);
+      }
       if (qualityRequest) {
         const product = selected[0];
         if (ids.length !== 1 || !product?.dispatch?.providerJobId || product.stage !== "running" ||
