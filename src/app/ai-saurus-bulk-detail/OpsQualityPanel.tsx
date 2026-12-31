@@ -43,8 +43,10 @@ export default function OpsQualityPanel({batchId,item}: {batchId:string; item:Ai
     ? "저장된 원본 자료와 판매 옵션을 확인해 주세요."
     : "이전 AI 호출의 결과가 확인되지 않아 제작이 멈췄습니다. 작업 기록 확인이 필요합니다."}</p> : null;
   const analysis = kind === "analysis";
+  const canCorrect = !analysis && !!gallery?.images.some(image => image.failed);
+  const held = !analysis && !!gallery && !gallery.continueVersion && !canCorrect;
   async function submit(action: "use_images" | "correct" | "resume_analysis") {
-    if (!gallery || !jobId || locked.current || accepted) return;
+    if (!gallery || !jobId || locked.current || accepted || held) return;
     if (action === "use_images" && (!gallery.continueVersion || selected.length)) return;
     if (action === "correct" && !selected.length) return;
     locked.current = true; setSending(true); setError("");
@@ -57,8 +59,15 @@ export default function OpsQualityPanel({batchId,item}: {batchId:string; item:Ai
   }
   return <section aria-label={analysis ? "분석 복구" : "이미지 품질 검수"} className="mt-3 space-y-3 border-t border-slate-200 pt-3">
     <h4 className="font-bold">{analysis ? "저장된 1688 옵션으로 분석 재개" : "이미지 품질 검수"}</h4>
-    {!analysis && gallery && <p className="text-sm text-slate-700">현재 이미지를 그대로 사용하면 추가 AI 생성 없이 상세페이지를 조립합니다. 바꾸고 싶은 이미지만 선택해 다시 만들 수도 있습니다.</p>}
-    {gallery?.summary && <p className="text-sm text-slate-700">{gallery.summary}</p>}
+    {held ? <div role="alert" className="space-y-1 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+      <strong>상세페이지 조립 보류</strong>
+      {gallery?.summary && <p>{gallery.summary}</p>}
+      <p>현재 조립하거나 다시 제작할 수 없습니다. 기존 작업과 이미지는 유지됩니다.</p>
+    </div> : <>
+      {!analysis && gallery?.continueVersion && <p className="text-sm text-slate-700">현재 이미지를 그대로 사용하면 추가 AI 생성 없이 상세페이지를 조립합니다.</p>}
+      {canCorrect && <p className="text-sm text-slate-700">확인 필요로 표시된 사진 중 다시 만들 이미지를 선택하세요.</p>}
+      {gallery?.summary && <p className="text-sm text-slate-700">{gallery.summary}</p>}
+    </>}
     {!gallery && !error && <p role="status" className="text-sm">{analysis ? "이전 호출 기록을 확인하는 중…" : "제작된 이미지를 불러오는 중…"}</p>}
     {analysis && gallery && <p className="text-sm">{gallery.resumeAnalysis
       ? "이전 복구 요청이 옵션 검사에서 멈췄습니다. 기존 제작 건과 선택한 판매 옵션을 이어서 사용합니다."
@@ -80,12 +89,12 @@ export default function OpsQualityPanel({batchId,item}: {batchId:string; item:Ai
     {accepted ? <p role="status" className="text-sm text-blue-800">{accepted === "use_images"
       ? "상세페이지 조립을 접수했습니다. 완성본은 승인 대기에서 확인해 주세요."
       : analysis ? "기존 작업의 분석 재개를 접수했습니다." : "부분 재제작을 접수했습니다. 제작 후 전체 이미지를 다시 검수합니다."}</p>
-      : gallery && <div className="flex flex-wrap items-center gap-2">
+      : gallery && !held && <div className="flex flex-wrap items-center gap-2">
         {!analysis && gallery.continueVersion && <button type="button" disabled={sending || selected.length > 0}
           onClick={() => void submit("use_images")} className="rounded-lg bg-blue-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50">
           현재 이미지로 상세페이지 제작 계속</button>}
         {!analysis && !gallery.continueVersion && gallery.images.length > 0 && <p className="text-sm text-amber-900">조립에 필요한 이미지 확인을 마치지 못했습니다. 검수 결과를 새로고침해 주세요.</p>}
-        {(!analysis || gallery.resumeAnalysis) && <button type="button" disabled={(!analysis && !selected.length) || sending}
+        {(canCorrect || (analysis && gallery.resumeAnalysis)) && <button type="button" disabled={(!analysis && !selected.length) || sending}
           onClick={() => void submit(analysis ? "resume_analysis" : "correct")} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold disabled:opacity-50">
           {analysis ? "저장된 옵션으로 분석 재개" : `선택한 이미지 ${selected.length}장 다시 제작`}</button>}
       </div>}

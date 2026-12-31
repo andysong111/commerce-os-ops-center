@@ -76,6 +76,39 @@ test("AAA508 compares original 1688 pack sizes before payment and stops changed 
   } finally {await browser.close();}
 });
 
+test("AAA508 shows the audience hold without suggesting assembly or a paid retry", async () => {
+  const bundle = await workbenchBundle(`import {createRoot} from "react-dom/client";
+    import Panel from "./src/app/ai-saurus-bulk-detail/OpsQualityPanel";
+    createRoot(document.getElementById("root")).render(<Panel batchId="fixture"
+      item={{id:"p508",dispatch:{providerJobId:"job-508",attention:"quality"}}}/>);`);
+  const browser = await launch();
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(6000);
+    const actions = [];
+    await page.setRequestInterception(true);
+    page.on("request", req => {
+      if (req.url() === "http://localhost/qa") return req.respond({contentType:"text/html",body:'<meta charset="utf-8"><div id="root"></div>'});
+      if (req.method() !== "POST") return req.abort();
+      actions.push(JSON.parse(req.postData()).action);
+      return req.respond({contentType:"application/json",body:JSON.stringify({version:"held",continueVersion:"",
+        summary:"반려동물용 상품이 유아용으로 분석되어 조립을 중단했습니다.",
+        images:Array.from({length:9},(_,i)=>({role:String(i),label:"사진"+i,failed:false,reason:"",url:"/fixture"}))})});
+    });
+    await page.goto("http://localhost/qa");
+    await page.addScriptTag({content:bundle.outputFiles[0].text});
+    await page.waitForSelector('[role="alert"]');
+    assert.match(await page.$eval('[role="alert"]',el=>el.innerText),/조립 보류[\s\S]*유아용/);
+    assert.equal((await page.$$("img")).length,9);
+    assert.deepEqual(await page.$$eval("button",els=>els.map(el=>el.innerText)),["검수 결과 새로고침"]);
+    const refresh = page.waitForResponse(response => response.request().method() === "POST");
+    await page.click("button");
+    await refresh;
+    await page.waitForSelector('[role="alert"]');
+    assert.deepEqual(actions,["gallery","gallery"]);
+  } finally {await browser.close();}
+});
+
 function launch() {
   return puppeteer.launch({
     executablePath: process.argv[3] || process.env.OPS_QA_CHROME, headless: true, pipe: true,
