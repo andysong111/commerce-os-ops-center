@@ -83,6 +83,8 @@ export default function AiSaurusBulkDetailWorkbench({ batchId }: { batchId: stri
   const [requiredVersion,setRequiredVersion] = useState("");
   const [connectionIssue,setConnectionIssue] = useState("");
   const [checkedVersion,setCheckedVersion] = useState("");
+  const [bridgeIssue,setBridgeIssue] = useState("");
+  const probe = useRef<{batch:string; version:string; request:Promise<BackgroundStatus>} | null>(null);
   const [connected, setConnected] = useState(false);
   const [inlineReview, setInlineReview] = useState(false);
   const [background, setBackground] = useState(false);
@@ -264,10 +266,26 @@ export default function AiSaurusBulkDetailWorkbench({ batchId }: { batchId: stri
   }
 
   async function verifyBridge() {
-    setCheckedVersion("");
-    const reply = await backgroundRequest(batchId,"ping");
-    checkImporter(requiredVersion,reply.version);
-    setCheckedVersion(reply.version || "연결 확인");
+    let check = probe.current;
+    if (!check || check.batch !== batchId || check.version !== requiredVersion) {
+      check = {batch:batchId,version:requiredVersion,request:backgroundRequest(batchId,"ping")};
+      probe.current = check;
+    }
+    let found = "";
+    try {
+      const reply = await check.request;
+      if (typeof reply.version === "string" && /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(reply.version)) found = reply.version;
+      checkImporter(requiredVersion,found);
+      if (probe.current && probe.current !== check) throw Error("OPS-CHANGED");
+      setCheckedVersion(found || "연결 확인");
+      setBridgeIssue("");
+    } catch (cause) {
+      if (probe.current === check) {
+        setCheckedVersion(found);
+        setBridgeIssue(saurusIssue(cause).code);
+      }
+      throw cause;
+    } finally { if (probe.current === check) probe.current = null; }
   }
 
   async function recoverItem(id:string, attempt:string, resume:boolean) {
@@ -302,11 +320,12 @@ export default function AiSaurusBulkDetailWorkbench({ batchId }: { batchId: stri
     setError("");
     setMessage("");
     let popup: Window | null = null;
+    let checkingBridge = false;
     try {
       if (action === "start") {
         const ids = valid.map(({ id }) => id);
         if (!ids.length) return;
-        if (background) await verifyBridge();
+        if (background) { checkingBridge = true; await verifyBridge(); checkingBridge = false; }
         if (background && (running || nextQueued)) {
           const saved = await batchRequest({action:"enqueue", batchId, revision:batch.revision,
             edits:ids.map(id => ({id, options:lines(options[id] ?? "")}))});
@@ -351,7 +370,7 @@ export default function AiSaurusBulkDetailWorkbench({ batchId }: { batchId: stri
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : "작업을 진행하지 못했습니다.";
       showSaurusPopupMessage(popup, "AI 사우루스 수집 오류", message);
-      setError(message);
+      if (!checkingBridge) setError(message);
     } finally {
       setBusy(false);
     }
@@ -366,12 +385,13 @@ export default function AiSaurusBulkDetailWorkbench({ batchId }: { batchId: stri
           <button type="button" className={secondary} disabled={busy} onClick={async () => {
             setBusy(true); setError(""); setMessage("");
             try { await verifyBridge(); }
-            catch (cause) { setError(saurusIssue(cause).code); }
+            catch { /* verifyBridge reports one shared diagnostic for manual and background checks. */ }
             finally { setBusy(false); }
           }}>Importer 연결 검사</button>
-          <span>필요 버전 {requiredVersion || "확인 중"}{checkedVersion && " · 연결됨 " + checkedVersion} · 제작 1건 {maxCredits}크레딧</span>
+          <span>필요 버전 {requiredVersion || "확인 중"}{checkedVersion && (bridgeIssue ? " · 현재 응답 " : " · 연결됨 ") + checkedVersion} · 제작 1건 {maxCredits}크레딧</span>
           <span>연결 검사에는 크레딧이 들지 않습니다.</span>
         </div>}
+        {bridgeIssue && <SaurusProblem reason={bridgeIssue} />}
         <p className="mt-1">{inlineReview ? "상품을 순서대로 수집합니다. 이 화면에서 판매 옵션을 검토하고 제작을 시작할 때 상품별 크레딧을 사용합니다." : connected
           ? "같은 Chrome에서 1688 상품을 수집합니다. 이미지와 판매 옵션을 확인하고 제작을 시작할 때 크레딧을 사용합니다."
           : "AI 사우루스 운영 수집 기능을 확인하는 중입니다. 잠시 후 작업판을 새로고침해 주세요."}</p>
@@ -388,10 +408,10 @@ export default function AiSaurusBulkDetailWorkbench({ batchId }: { batchId: stri
           <Link className="mt-2 inline-block underline" href={`/login?force=1&next=${encodeURIComponent(`${AI_SAURUS_BATCH_PAGE}?batch=${batchId}`)}`}>OPS 로그인</Link>}
       </section>
       {background && batch && connected && <BackgroundReviewMonitor key={batch.id} batch={batch} busy={busy} request={batchRequest} maxCredits={maxCredits}
-        importerVersion={requiredVersion} onStates={setBackgroundStates}
+        verifyBridge={verifyBridge} onStates={setBackgroundStates}
         onSaved={(next) => setBatch((prev) => !prev || next.id === prev.id && next.revision >= prev.revision ? next : prev)} />}
       {loading && <p role="status" className="text-sm text-slate-600">작업을 불러오는 중입니다.</p>}
-      {error && (saurusIssue(error).code !== "OPS-UNKNOWN" ? <SaurusProblem reason={error} /> :
+      {error && saurusIssue(error).code !== bridgeIssue && (saurusIssue(error).code !== "OPS-UNKNOWN" ? <SaurusProblem reason={error} /> :
         <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-900">{error}</p>)}
       {message && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">{message}</p>}
       {!batch && !loading && !error ? (
@@ -469,7 +489,7 @@ export default function AiSaurusBulkDetailWorkbench({ batchId }: { batchId: stri
                 const attempt = item.dispatch.attempt;
                 return (
                   <li key={item.id} hidden={hidden}>
-                    <BackgroundProductCard key={attempt} batchId={batch.id} product={item} busy={busy}
+                    <BackgroundProductCard key={attempt} batchId={batch.id} product={item} busy={busy} verifyBridge={verifyBridge}
                       recover={resume=>recoverItem(item.id,attempt,resume)}
                       status={backgroundStates[attempt] ?? {ok: true, phase: "collecting"}} />
                   </li>

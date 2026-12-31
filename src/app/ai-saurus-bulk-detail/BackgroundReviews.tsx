@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { AiSaurusDetailBatch, AiSaurusBatchProduct } from "@/lib/aiSaurusBulkDetailTypes";
-import {cardDecision,checkImporter,saurusIssue} from "@/lib/aiSaurusBulkDetailDiagnostics";
+import {cardDecision,saurusIssue} from "@/lib/aiSaurusBulkDetailDiagnostics";
 import SaurusProblem from "./SaurusProblem";
 import { backgroundRequest, confirmPending, reserveConfirm, reviewDraft, type BackgroundStatus, type ReviewDraft } from "@/lib/aiSaurusBulkDetailBackground";
 
@@ -11,7 +11,7 @@ import OpsQualityPanel from "./OpsQualityPanel";
 import AiSaurusCardLinks from "./AiSaurusCardLinks";
 
 type Props = {
-  importerVersion: string;
+  verifyBridge:()=>Promise<void>;
   onStates: (next: Record<string, BackgroundStatus>) => void;
   batch: AiSaurusDetailBatch; busy: boolean; maxCredits: number | null;
   request: (payload: Record<string, unknown>) => Promise<{batch: AiSaurusDetailBatch; launchUrl?: string}>;
@@ -28,7 +28,8 @@ function validDraft(saved:ReviewDraft, current:ReviewDraft) {
       g.values.every((v,j)=>v?.id === current.groups[i].values[j].id && typeof v.displayName === "string" && typeof v.selected === "boolean"));
 }
 
-export function BackgroundProductCard({batchId, product, status, busy, recover}: {
+export function BackgroundProductCard({batchId, product, status, busy, recover, verifyBridge}: {
+  verifyBridge:Props["verifyBridge"];
   batchId:string; product:AiSaurusBatchProduct; status:BackgroundStatus; busy:boolean;
   recover:(resume:boolean)=>Promise<void>;
 }) {
@@ -67,6 +68,8 @@ export function BackgroundProductCard({batchId, product, status, busy, recover}:
     setSending(true);
     setError("");
     try {
+      // The user may have switched Importers since the last automatic poll.
+      try { await verifyBridge(); } catch { return; }
       const fields = {draft, credits:dispatch.maxCredits};
       const applied = await backgroundRequest(batchId, "apply", attempt, fields);
       if (applied.phase !== "review") throw Error("OPS-REVIEW");
@@ -109,7 +112,7 @@ export function BackgroundProductCard({batchId, product, status, busy, recover}:
     <AiSaurusCardLinks batchId={batchId} item={product} />
     {product.dispatch?.attention && <OpsQualityPanel key={attempt + ":" + dispatch.providerJobId + ":" + dispatch.attention} batchId={batchId} item={product} />}
     {status.refreshIssue && <SaurusProblem reason={status.refreshIssue} />}
-    {issue && <SaurusProblem reason={issue} />}
+    {issue && (status.bridgeUnavailable ? <p className="my-2 text-sm text-amber-900">상단의 Importer 연결 안내를 확인하세요.</p> : <SaurusProblem reason={issue} />)}
     {mode === "pending" && <SaurusProblem reason="OPS-PENDING" />}
     {review ? <fieldset className="mt-3 space-y-3" disabled={sending}>
       {status.isSingle && <label className="block text-sm font-semibold">단품 판매명<input className={field} value={draft.single} maxLength={100}
@@ -141,7 +144,7 @@ export function BackgroundProductCard({batchId, product, status, busy, recover}:
     {(issue || status.refreshIssue || mode === "pending" || job || status.phase === "collecting") &&
       <button type="button" className={control + " mr-2 mt-2"} disabled={busy || sending} onClick={() => void recoverItem(false)}>기존 작업 상태 확인</button>}
     {mode === "resume" && !status.refreshIssue && <button type="button" className={control} disabled={busy || sending} onClick={() => void recoverItem(true)}>같은 상품 수집 창 다시 열기</button>}
-    {(status.phase === "attention" || status.phase === "failed" || slow) && <button type="button" className={control}
+    {!status.bridgeUnavailable && (status.phase === "attention" || status.phase === "failed" || slow) && <button type="button" className={control}
       onClick={() => void backgroundRequest(batchId, "focus", attempt).then(r=>setError(r.phase==="missing"?"OPS-MISSING":"")).catch(e => setError(saurusIssue(e).code))}>해당 상품의 수집 창 확인</button>}
     {error && error !== issue && <SaurusProblem reason={error} />}
   </article>;
@@ -161,7 +164,7 @@ export default function BackgroundReviewMonitor(props:Props) {
     async function tick() {
       let delay = 2000;
       try {
-        const {batch,busy,maxCredits,request,onSaved,importerVersion} = latest.current;
+        const {batch,busy,maxCredits,request,onSaved,verifyBridge} = latest.current;
         const rows = batch.products.filter(p => p.stage === "running" && p.dispatch);
         if (busy || (!rows.length && !batch.queuedIds?.length && !tracked.size)) return;
         const rpc = (action:string, attempt:string, fields:Record<string,unknown> = {}) => backgroundRequest(batch.id,action,attempt,fields);
@@ -177,7 +180,7 @@ export default function BackgroundReviewMonitor(props:Props) {
         const next = batch.queuedIds?.[0];
         let bridgeError = "";
         if (rows.some(row => !row.dispatch?.providerJobId) || next) {
-          try { checkImporter(importerVersion,(await rpc("ping","")).version); }
+          try { await verifyBridge(); }
           catch (cause) { bridgeError = saurusIssue(cause).code; delay = 8000; }
         }
         if (!active) return;
@@ -188,7 +191,7 @@ export default function BackgroundReviewMonitor(props:Props) {
           if (!tracked.has(attempt)) tracked.set(attempt,0);
           let result:BackgroundStatus;
           if (providerJobId) result = {ok:true,phase:"started"};
-          else if (bridgeError) result = {ok:false,phase:"attention",message:bridgeError};
+          else if (bridgeError) result = {ok:false,phase:"attention",message:bridgeError,bridgeUnavailable:true};
           else {
             try { result = await rpc("read",attempt); }
             catch (cause) { result = {ok:false,phase:"attention",message:saurusIssue(cause).code}; }
@@ -202,7 +205,7 @@ export default function BackgroundReviewMonitor(props:Props) {
         latest.current.onStates(snapshots);
         if (Array.from(refreshIssues.values()).some(code=>["OPS-LOGIN","OPS-PROVIDER-AUTH","OPS-NETWORK","OPS-ACCOUNT"].includes(code))) advance = false;
         if (blockedStart !== next) { blockedStart = ""; startError = ""; }
-        setError(bridgeError || startError);
+        setError(startError);
         if (next && advance && blockedStart !== next) {
           // A lost start reply is not evidence that the request failed. Never replay it from a timer.
           blockedStart = next;
