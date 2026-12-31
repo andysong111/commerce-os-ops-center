@@ -12,11 +12,20 @@ const source = "상품출시 진행관리에서 같은 상품의 다른 1688 상
 const check = "다시 제작하지 말고 기존 작업 상태와 크레딧 사용 내역을 확인하세요.";
 const extension = "이 Chrome에서 AI 사우루스 Importer를 업데이트한 뒤 OPS 탭을 새로고침하세요.";
 const unknown = ["원인 미확인", "수집 창과 기존 작업 상태를 확인하세요. 반복되면 상품코드와 문의코드를 알려주세요."];
+const confirmSession = "1688 상품 탭에서 Importer의 ‘1688 로그인만 확인’을 누르세요. 확인에 성공하면 ‘해당 상품의 수집 창 확인’ → ‘로그인 후 다시 수집’을 한 번 누르세요.";
+// Importer 0.4.69 may supply a more specific reason. Studio can also send just 104.
+const sessionReasons: Record<string,string> = {
+  P:"상품의 전체 옵션을 보려면 로그인 필요", G:"상품 탭과 구매자센터의 로그인 표시가 다름",
+  A:"구매자센터에 로그인 요청이 표시됨", D:"구매자센터 이동 확인 불가",
+  L:"구매자센터 메뉴 인식 실패", W:"구매자센터 로딩 지연", N:"확인 중 구매자센터 탭이 변경됨",
+  O:"구매자센터 탭 열기 실패", R:"구매자센터 탭 읽기 실패",
+  T:"1688 상품 탭 확인 불가", C:"1688 상품 탭과 Importer 연결 확인 필요",
+};
 const copy:Record<string,string[]> = {
   "AIS-1688-101":["1688 로그인 필요","같은 Chrome의 1688 상품 탭에서 로그인하고 수집 창으로 돌아오세요."],
   "AIS-1688-102":["1688 접근 제한","반복 요청을 멈추고 상품 페이지 접근이 가능한지 확인하세요."],
   "AIS-1688-103":["1688 보안 확인 필요","열린 1688 상품 탭에서 직접 보안 확인을 마쳐 주세요."],
-  "AIS-1688-104":["1688 로그인 확인 불가","1688 상품 탭을 새로고침하고 로그인 상태를 확인하세요."],
+  "AIS-1688-104":["수집 당시 1688 로그인 확인 불가", confirmSession],
   "AIS-1688-201":["상품 정보 확인 불가",source],
   "AIS-1688-202":["수집 이미지 부족","상품 전체가 선명하게 나온 사진이 필요합니다. " + source],
   "AIS-1688-203":["판매 옵션 확인 불가",source],
@@ -86,7 +95,12 @@ const legacy:[RegExp,string][] = [
 ];
 export function saurusIssue(input:unknown) {
   const text = (input instanceof Error ? input.message : typeof input === "string" ? input : "").slice(0,4000).trim();
-  const explicit = text.match(/\b(?:AIS-(?:1688|GEN)-\d{3}|OPS-[A-Z]+(?:-[A-Z]+)*)\b/i)?.[0]?.toUpperCase();
+  const match = text.match(/\b(?:AIS-1688-104-([A-Z])|AIS-(?:1688|GEN)-\d{3}|OPS-[A-Z]+(?:-[A-Z]+)*)\b/i);
+  const reason = match?.[1]?.toUpperCase();
+  if (reason && Object.hasOwn(sessionReasons, reason)) {
+    return {code: "AIS-1688-104-" + reason, title: sessionReasons[reason], action: confirmSession};
+  }
+  const explicit = reason ? "AIS-1688-104" : match?.[0].toUpperCase();
   const code = explicit ?? legacy.find(([rule])=>rule.test(text))?.[1] ?? "OPS-UNKNOWN";
   const [title,action] = copy[code] ?? unknown;
   return {code:copy[code] || /^AIS-/.test(code) ? code : "OPS-UNKNOWN", title,action};
