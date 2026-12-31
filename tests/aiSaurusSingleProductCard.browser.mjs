@@ -147,6 +147,39 @@ test("AAA508 dog repair sends three bound roles once without starting another jo
   } finally {await browser.close();}
 });
 
+test("AAA508 recheck keeps existing images and submits only the separate audit version",async()=>{
+  const bundle=await workbenchBundle(`import {createRoot} from "react-dom/client";
+    import Panel from "./src/app/ai-saurus-bulk-detail/OpsQualityPanel";
+    createRoot(document.getElementById("root")).render(<Panel batchId="batch"
+      item={{id:"item",dispatch:{providerJobId:"prior",attention:"quality"}}}/>);`);
+  const browser=await launch();
+  try {
+    const page=await browser.newPage();
+    page.setDefaultTimeout(6000);
+    const calls=[], audit="audit-"+"z".repeat(43), hook="checkpoint_detail_hook";
+    await page.setRequestInterception(true);
+    page.on("request",req=>{
+      if (req.url()==="http://localhost/qa") return req.respond({contentType:"text/html",body:'<meta charset="utf-8"><div id="root"></div>'});
+      if (req.method()!=="POST") return req.abort();
+      calls.push(JSON.parse(req.postData()));
+      return req.respond({contentType:"application/json",body:JSON.stringify({version:"old",coverAuditVersion:audit,
+        summary:"연령 확인 필요",images:[{role:hook,url:"/test",label:"첫 이미지",reason:"검수",failed:true}]})});
+    });
+    await page.goto("http://localhost/qa");
+    await page.addScriptTag({content:bundle.outputFiles[0].text});
+    await page.waitForSelector("input");
+    await page.click("input");
+    const blocked=()=>page.evaluate(()=>[...document.querySelectorAll("button")].find(b=>b.innerText.includes("그대로 재검수")).disabled);
+    assert.equal(await blocked(),true);
+    await page.click("input");
+    assert.equal(await blocked(),false);
+    await page.evaluate(()=>{const btn=[...document.querySelectorAll("button")].find(b=>b.innerText.includes("그대로 재검수"));btn.click();btn.click()});
+    await page.waitForFunction(()=>document.body.innerText.includes("사진 변경 없이 재검수를 접수"));
+    assert.equal(calls.length,2);
+    assert.deepEqual(calls[1],{action:"correct",batchId:"batch",itemIds:["item"],jobId:"prior",version:audit,roles:[hook]});
+  } finally {await browser.close();}
+});
+
 function launch() {
   return puppeteer.launch({
     executablePath: process.argv[3] || process.env.OPS_QA_CHROME, headless: true, pipe: true,

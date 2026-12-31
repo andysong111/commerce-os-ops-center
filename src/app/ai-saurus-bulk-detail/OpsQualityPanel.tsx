@@ -5,7 +5,7 @@ import { saurusIssue } from "@/lib/aiSaurusBulkDetailDiagnostics";
 import { useEffect, useRef, useState } from "react";
 import { AI_SAURUS_BATCH_API, type AiSaurusBatchProduct } from "@/lib/aiSaurusBulkDetailTypes";
 
-type Gallery = {version:string; petRoles?:string[]; continueVersion?:string; resumeAnalysis?:boolean; summary:string; images:{role:string; url:string; label:string; reason:string; failed:boolean}[]};
+type Gallery = {version:string; petRoles?:string[]; coverAuditVersion?:string; continueVersion?:string; resumeAnalysis?:boolean; summary:string; images:{role:string; url:string; label:string; reason:string; failed:boolean}[]};
 
 const dogScenes = ["checkpoint_detail_hook","checkpoint_detail_usage_filler_1","checkpoint_detail_usage_filler_2"];
 function dogRepairReady(gallery:Gallery) {
@@ -56,15 +56,22 @@ export default function OpsQualityPanel({batchId,item}: {batchId:string; item:Ai
   const petRepair = !analysis && !!gallery && scoped && dogRepairReady(gallery);
   const canCorrect = !analysis && !scoped && !!gallery?.images.some(image => image.failed);
   const held = scoped ? !petRepair : !analysis && !!gallery && !gallery.continueVersion && !canCorrect;
-  async function submit(action: "use_images" | "correct" | "resume_analysis") {
+  const coverAudit = canCorrect && !gallery?.continueVersion && /^audit-[a-zA-Z0-9_-]{43}$/.test(gallery?.coverAuditVersion??"") &&
+    gallery?.images.filter(image=>image.role===dogScenes[0] && image.failed && image.url).length===1;
+  async function submit(action: "use_images" | "correct" | "resume_analysis" | "audit") {
     if (!gallery || !jobId || locked.current || accepted || held) return;
     if (action === "use_images" && (!gallery.continueVersion || selected.length)) return;
     if (scoped && (!petRepair || action!=="correct")) return;
+    if (action==="audit" && (!coverAudit || selected.length)) return;
     if (action === "correct" && !petRepair && !selected.length) return;
     locked.current = true; setSending(true); setError("");
     try {
       const version = action === "use_images" ? gallery.continueVersion : gallery.version;
-      await requestQuality(action,batchId,item.id,jobId,{version,roles:action === "correct" ? (petRepair ? gallery.petRoles : selected) : []});
+      if (action==="audit") {
+        await requestQuality("correct",batchId,item.id,jobId,{version:gallery.coverAuditVersion,roles:[dogScenes[0]]});
+      } else {
+        await requestQuality(action,batchId,item.id,jobId,{version,roles:action === "correct" ? (petRepair ? gallery.petRoles : selected) : []});
+      }
       setAccepted(action);
     } catch(e) { setGallery(null); setError(e instanceof Error ? e.message : "재개 요청을 접수하지 못했습니다."); }
     finally { locked.current = false; setSending(false); }
@@ -77,7 +84,8 @@ export default function OpsQualityPanel({batchId,item}: {batchId:string; item:Ai
       <p>현재 조립하거나 다시 제작할 수 없습니다. 기존 작업과 이미지는 유지됩니다.</p>
     </div> : <>
       {!analysis && gallery?.continueVersion && <p className="text-sm text-slate-700">현재 이미지를 그대로 사용하면 추가 AI 생성 없이 상세페이지를 조립합니다.</p>}
-      {canCorrect && <p className="text-sm text-slate-700">확인 필요로 표시된 사진 중 다시 만들 이미지를 선택하세요.</p>}
+      {canCorrect && !coverAudit && <p className="text-sm text-slate-700">확인 필요로 표시된 사진 중 다시 만들 이미지를 선택하세요.</p>}
+      {coverAudit && <p className="text-sm text-blue-950">첫 이미지 위아래에 사람이 전혀 없는 경우, 사진을 선택하지 않고 아래에서 한 번만 재검수할 수 있습니다.</p>}
       {gallery?.summary && <p className="text-sm text-slate-700">{gallery.summary}</p>}
       {petRepair && <div className="rounded-lg bg-blue-50 p-3 text-sm text-blue-950">
         <strong>기존 9장 중 3장만 교체 · 추가 크레딧 0 · 외부 AI 비용 발생</strong>
@@ -106,6 +114,7 @@ export default function OpsQualityPanel({batchId,item}: {batchId:string; item:Ai
     </div>}
     {accepted ? <p role="status" className="text-sm text-blue-800">{accepted === "use_images"
       ? "상세페이지 조립을 접수했습니다. 완성본은 승인 대기에서 확인해 주세요."
+      : accepted==="audit" ? "사진 변경 없이 재검수를 접수했습니다. 판정이 불확실하면 승인이 계속 보류됩니다."
       : analysis ? "기존 작업의 분석 재개를 접수했습니다." : "부분 재제작을 접수했습니다. 제작 후 전체 이미지를 다시 검수합니다."}</p>
       : gallery && !held && <div className="flex flex-wrap items-center gap-2">
         {!analysis && gallery.continueVersion && <button type="button" disabled={sending || selected.length > 0}
@@ -113,7 +122,13 @@ export default function OpsQualityPanel({batchId,item}: {batchId:string; item:Ai
           현재 이미지로 상세페이지 제작 계속</button>}
         {petRepair && <button type="button" disabled={sending} onClick={()=>void submit("correct")}
           className="rounded-lg bg-blue-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50">반려견용 3장 보정</button>}
-        {!analysis && !petRepair && !gallery.continueVersion && gallery.images.length > 0 && <p className="text-sm text-amber-900">조립에 필요한 이미지 확인을 마치지 못했습니다. 검수 결과를 새로고침해 주세요.</p>}
+        {coverAudit && <div className="w-full space-y-2 rounded-lg border border-blue-300 bg-blue-50 p-3 text-sm">
+          <strong>사진 변경 없이 첫 이미지 단독 검사와 전체 검사를 함께 진행합니다.</strong>
+          <p>추가 크레딧 0 · 외부 AI 검수 비용 발생 · 1회 한정</p>
+          <button type="button" disabled={sending || selected.length>0} onClick={()=>void submit("audit")}
+            className="rounded-lg bg-blue-700 px-3 py-2 font-bold text-white disabled:opacity-50">사람 없음 확인 · 사진 그대로 재검수</button>
+        </div>}
+        {!analysis && !petRepair && !canCorrect && !gallery.continueVersion && gallery.images.length > 0 && <p className="text-sm text-amber-900">조립에 필요한 이미지 확인을 마치지 못했습니다. 검수 결과를 새로고침해 주세요.</p>}
         {(canCorrect || (analysis && gallery.resumeAnalysis)) && <button type="button" disabled={(!analysis && !selected.length) || sending}
           onClick={() => void submit(analysis ? "resume_analysis" : "correct")} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold disabled:opacity-50">
           {analysis ? "저장된 옵션으로 분석 재개" : `선택한 이미지 ${selected.length}장 다시 제작`}</button>}
