@@ -109,6 +109,44 @@ test("AAA508 shows the audience hold without suggesting assembly or a paid retry
   } finally {await browser.close();}
 });
 
+test("AAA508 dog repair sends three bound roles once without starting another job", async () => {
+  const bundle = await workbenchBundle(`import {createRoot} from "react-dom/client";
+    import Panel from "./src/app/ai-saurus-bulk-detail/OpsQualityPanel";
+    createRoot(document.getElementById("root")).render(<Panel batchId="fixture"
+      item={{id:"p508",dispatch:{providerJobId:"job-508",attention:"quality"}}}/>);`);
+  const browser = await launch();
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(6000);
+    const calls = [], version = "pet-"+"a".repeat(43);
+    const roles = ["checkpoint_detail_hook","checkpoint_detail_usage_filler_1","checkpoint_detail_usage_filler_2"];
+    await page.setRequestInterception(true);
+    page.on("request",req=>{
+      if (req.url()==="http://localhost/qa") return req.respond({contentType:"text/html",body:'<meta charset="utf-8"><div id="root"></div>'});
+      if (req.method()!=="POST") return req.abort();
+      const data=JSON.parse(req.postData()); calls.push(data);
+      const response=data.action==="gallery" ? {version,petRoles:calls.length===1 ? [...roles,"other"] : roles,summary:"",
+        images:Array.from({length:9},(_,i)=>({role:roles[i]??String(i),label:"사진"+i,failed:false,reason:"",url:"/fixture"}))} : {ok:true};
+      return req.respond({contentType:"application/json",body:JSON.stringify(response)});
+    });
+    await page.goto("http://localhost/qa");
+    await page.addScriptTag({content:bundle.outputFiles[0].text});
+    await page.waitForSelector('[role="alert"]');
+    assert.deepEqual(await page.$$eval("button",els=>els.map(el=>el.innerText)),["검수 결과 새로고침"]);
+    await page.click("button");
+    await page.waitForFunction(()=>document.body.innerText.includes("반려견용 3장 보정"));
+    const body=await page.$eval("body",e=>e.innerText);
+    assert.match(body,/추가 크레딧 0.*외부 AI 비용/);
+    assert.equal(body.split("강아지 장면으로 교체").length-1,3);
+    assert.equal(body.split("기존 이미지 유지").length-1,6);
+    assert.equal((await page.$$("input")).length,0);
+    await page.evaluate(()=>{const b=[...document.querySelectorAll("button")].find(e=>e.textContent.includes("3장 보정"));b.click();b.click();});
+    await page.waitForFunction(()=>document.body.innerText.includes("재제작을 접수"));
+    assert.deepEqual(calls.map(c=>c.action),["gallery","gallery","correct"]);
+    assert.deepEqual(calls[2],{action:"correct",batchId:"fixture",itemIds:["p508"],jobId:"job-508",version,roles});
+  } finally {await browser.close();}
+});
+
 function launch() {
   return puppeteer.launch({
     executablePath: process.argv[3] || process.env.OPS_QA_CHROME, headless: true, pipe: true,

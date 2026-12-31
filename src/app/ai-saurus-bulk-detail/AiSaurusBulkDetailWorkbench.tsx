@@ -221,12 +221,17 @@ export default function AiSaurusBulkDetailWorkbench({ batchId }: { batchId: stri
 
   async function submitReview(action: ReviewAction | "manual_save", ids: string[], images?: ManualImages) {
     if (!batch || busy || !ids.length) return;
+    const noChildReview = action === "approve" ? ids.map(id=>products.find(row=>row.id===id)?.receipt?.sha256) : undefined;
+    if ((action === "approve" || action === "manual_save") && !window.confirm(
+      "선택한 상품 "+ids.length+"건의 상세페이지와 대표·부가 이미지 전체를 확인하셨나요?\nKC 인증이 확인되지 않은 상품은 배경에도 아기나 어린이가 등장할 수 없습니다. 아동이 없음을 확인한 경우에만 저장하세요."
+    )) return;
     setBusy(true);
     setError("");
     setMessage("");
     setReviewError(null);
     try {
-      const { batch: saved } = await batchRequest({ action, batchId, revision: batch.revision, itemIds: ids, images,
+      const { batch: saved } = await batchRequest({ action, batchId, revision: batch.revision, itemIds: ids, images, noChildReview,
+        ...(action === "manual_save" ? {manualNoChildren:true} : {}),
         enqueueExpired: action === "retry" && background });
       setBatch(saved);
       setReviewedId("");
