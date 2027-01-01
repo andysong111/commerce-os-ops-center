@@ -36,6 +36,8 @@ on:
       - 'src/lib/legacySeoShoplingPayload.ts'
       - 'tests/seoBatchHandoff.test.mjs'
       - 'tests/seoFreshPortfolio.test.mjs'
+      - 'tests/seoKeywordUsage.test.mjs'
+      - 'src/lib/seoKeywordUsage.ts'
       - 'tests/seoOneClick.browser.mjs'
       - 'tests/productGroupPricePolicy.test.mjs'
       - 'src/lib/seoRequiredKeywords.ts'
@@ -133,6 +135,7 @@ jobs:
           tests/productGroupPricePolicy.test.mjs
           tests/productLaunchOptionPayload.test.mjs
           tests/seoBatchHandoff.test.mjs
+          tests/seoKeywordUsage.test.mjs
           tests/seoFreshPortfolio.test.mjs
           tests/productLaunchOptionBarcodeRegistry.test.mjs
           tests/productLaunchShoplingMallSeo.test.mjs

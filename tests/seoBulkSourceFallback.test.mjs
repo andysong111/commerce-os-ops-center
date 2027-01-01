@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import test from "node:test";
+import * as seoUsage from "../src/lib/seoKeywordUsage.ts";
 import * as v2 from "../src/lib/keywordEngineElonLabV2.ts";
 import * as receiptSeoCardScope from "../src/lib/receiptSeoCardScope.ts";
 import { isSameOriginOpsRequest } from "../src/lib/opsLoginBypass.ts";
@@ -563,7 +564,10 @@ test("normal worker wiring, checkpoint resume, FINAL guards and independent regi
   assert.match(readFileSync(".github/workflows/seo-title-inventory-ledger-ci.yml", "utf8"), /tests\/seoBulkSourceFallback.test.mjs/);
 });
 
-test("actual durable worker carries Shopling/tracker fallback through checkpoints to ready without registering", async () => {
+test("actual durable worker carries Shopling/tracker fallback through checkpoints to ready without registering", async t => {
+  t.mock.method(globalThis, "fetch", async () => Response.json({
+    model: "mock", usage: { input_tokens: 11, output_tokens: 5 },
+  }));
   for (const shoplingSource of [seed("샵플링 연필꽂이"), null]) {
     let job = { run_id: "seo-run-end-to-end-fixture", launch_item_id: input.launchItemId, model_number: input.modelNumber, product_name: input.productName, source_url: "", status: "running", stage: "collect_source", input_payload: { ...input, sourceUrl: "" }, checkpoint_payload: {}, attempt_count: 0, max_attempts: 2, registration_status: "idle" };
     let claimed = false;
@@ -575,6 +579,7 @@ test("actual durable worker carries Shopling/tracker fallback through checkpoint
     const imports = Object.fromEntries([...original.matchAll(/from\s+["']([^"']+)["']/g)].map((match) => [match[1], {}]));
     const worker = loadModule("src/lib/seoRunWorker.ts", {
       ...imports,
+      "./seoKeywordUsage": seoUsage,
       "@/lib/seoBulkShoplingSource": { loadSeoBulkShoplingSource: async () => shoplingSource },
       "@/lib/seoBulkSourceFallback": chain,
       "@/lib/keywordEngineElonLabV2": v2,
@@ -587,7 +592,10 @@ test("actual durable worker carries Shopling/tracker fallback through checkpoint
           return { collectionMode: data.collectionMode, seoFinal: { generatedAt: "fixture" } };
         },
       },
-      "@/lib/keywordEngineElonLabV2Server": { analyzeKeywordElonIdentity: async () => ({ coreProduct: "연필꽂이" }), generateKeywordElonTitle: async () => ({ title: "연필꽂이" }) },
+      "@/lib/keywordEngineElonLabV2Server": { analyzeKeywordElonIdentity: async () => {
+        await seoUsage.keywordResponse("mock", {});
+        return { coreProduct: "연필꽂이" };
+      }, generateKeywordElonTitle: async () => ({ title: "연필꽂이" }) },
       "@/lib/keywordEngineElonLabV2Discovery": { discoverKeywordElonCandidatesResilient: async () => ({ candidates: ["연필꽂이"] }) },
       "@/lib/keywordEngineElonLabV2Scoring": { scoreKeywordElonCandidatesBatched: async () => ({ candidates }) },
       "@/lib/keywordEngineElonLabV2Step3": { expandKeywordElonFromPassing: async () => ({ newCandidateCount: 0, discovery: { candidates: [] } }) },
@@ -607,6 +615,10 @@ test("actual durable worker carries Shopling/tracker fallback through checkpoint
     assert.equal(job.status, "ready");
     assert.equal(job.result_payload.collectionMode, expectedMode);
     assert.equal(job.checkpoint_payload.collectionMode, expectedMode);
+    assert.equal(job.checkpoint_payload.keywordUsage.length, 1);
+    assert.equal(job.checkpoint_payload.keywordUsage[0].output, 5);
+    assert.equal(job.checkpoint_payload.keywordUsagePending, null);
+    assert.ok(patches.some(p => p.checkpoint_payload?.keywordUsagePending === "analyze_identity"));
     assert.equal(job.registration_status, "idle");
     assert.equal(filterCalls, 1);
     assert.ok(patches.some((patch) => patch.stage === "analyze_identity"));

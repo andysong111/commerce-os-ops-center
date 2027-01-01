@@ -1016,7 +1016,14 @@ async function startSeoShoplingOneClick() {
     button.textContent = "등록 가능 상품 확인 중…";
   }
   try {
-    const selectedCount = await selectFilteredSeoReadyItems();
+    // A manual selection must never expand into the other eligible products.
+    const checked = [...document.querySelectorAll("#launch-table-body tr[data-id] .row-check:checked")];
+    if (state.detailOnlyIds.size || checked.length !== state.selectedIds.size ||
+        checked.some(input => !state.selectedIds.has(input.closest("tr")?.dataset.id))) {
+      showToast("선택한 상품과 화면이 일치하지 않습니다. 등록할 상품만 다시 선택하세요.");
+      return;
+    }
+    const selectedCount = checked.length || await selectFilteredSeoReadyItems();
     if (!selectedCount) return;
     if (button) button.textContent = originalLabel;
     handedOff = true;

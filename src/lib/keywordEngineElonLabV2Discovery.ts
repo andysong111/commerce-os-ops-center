@@ -1,3 +1,4 @@
+import { keywordResponse } from "./seoKeywordUsage";
 import {
   compactKeywordElonKey,
   normalizeKeywordElonText,
@@ -68,7 +69,7 @@ async function discoverAiCandidates(
   const timeout = setTimeout(() => controller.abort(), AI_DISCOVERY_TIMEOUT_MS);
   const model = openAiModel();
   try {
-    const response = await fetch(OPENAI_URL, {
+    const response = await keywordResponse(OPENAI_URL, {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify({

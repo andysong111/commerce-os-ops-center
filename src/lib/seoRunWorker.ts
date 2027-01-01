@@ -1,3 +1,4 @@
+import { withSeoUsage, usageCheckpoint } from "./seoKeywordUsage";
 import { EXPECTED_MALL_TITLE_COUNT } from "@/lib/productGroupMarketRegistry";
 import { loadSeoBulkShoplingSource } from "@/lib/seoBulkShoplingSource";
 import { normalizeSeoBulkCollectionMode, seoBulkSourceLabel } from "@/lib/seoBulkSourceFallback";
@@ -247,6 +248,7 @@ async function checkpoint(
 ) {
   return patchClaimedSeoRunJob(config, job.run_id, workerId, {
     ...patch,
+    checkpoint_payload: usageCheckpoint(record(patch.checkpoint_payload ?? job.checkpoint_payload)),
     error_message: "",
     lease_until: nextLease(),
   });
@@ -510,6 +512,7 @@ async function executeStage(
       stage_index: 8,
       progress_percent: 100,
       message: "서버 FINAL 완료 · 컴퓨터가 꺼져도 결과가 보존됩니다.",
+      checkpoint_payload: usageCheckpoint(state),
       result_payload: result,
       ...buildSeoRunAutoRegistrationPatch(
         job.input_payload,
@@ -565,7 +568,11 @@ async function failOrRetry(
   error: unknown,
 ) {
   const message = error instanceof Error ? error.message : String(error);
+  const state = record(job.checkpoint_payload);
+  const paidStage = Array.isArray(state.keywordUsage) &&
+    state.keywordUsage.some(call => record(call).stage === job.stage);
   const canRetry =
+    !state.keywordUsagePending && !paidStage &&
     retryableError(error) && job.attempt_count < Math.max(1, job.max_attempts);
   if (canRetry) {
     const retryAt = new Date(
@@ -582,6 +589,7 @@ async function failOrRetry(
   }
   return patchClaimedSeoRunJob(config, job.run_id, workerId, {
     status: "failed",
+    checkpoint_payload: job.checkpoint_payload,
     message: `서버 실행 중단 · ${job.stage} 체크포인트 보존`,
     error_message: message.slice(0, 2000),
     lease_owner: null,
@@ -603,7 +611,23 @@ async function processClaimedJob(
       job.stage !== "completed" &&
       Date.now() + minimumStageStartBudgetMs(job.stage) < deadline
     ) {
-      job = await executeStage(config, job, workerId);
+      if (job.run_id.startsWith("seo-run-receipt-")) {
+        job = await executeStage(config, job, workerId);
+        continue;
+      }
+      const state = record(job.checkpoint_payload);
+      job = await withSeoUsage(job.stage, state, async pending => {
+        await patchClaimedSeoRunJob(config, job.run_id, workerId, {
+          checkpoint_payload: pending, lease_until: nextLease(),
+        });
+      }, async () => {
+        try {
+          return await executeStage(config, job, workerId);
+        } catch (error) {
+          job.checkpoint_payload = usageCheckpoint(state, true);
+          throw error;
+        }
+      });
     }
     if (job.status === "running" && job.stage !== "completed") {
       job = await requeueAtBudgetBoundary(config, job, workerId);
