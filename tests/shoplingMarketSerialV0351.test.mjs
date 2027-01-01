@@ -243,3 +243,52 @@ test("A18 active tab gate accepts KT and original HTTPS only, before exact frame
   for (tabs of [[], [{url}], [{id: 17,url,pendingUrl:"https://other.invalid/"}],
     [{id: 17,url}, {id: 19,url}]]) assert.equal(await ctx.activeA18Tab(), null);
 });
+test("A18 uses one live nested document and an unspent pilot never authorizes a different queue", async () => {
+  const pilotKey = "commerceOsShoplingA18PilotV0351";
+  const owner = { tab: { id: 7, url: "https://kt.shopling.co.kr/" }, frameId: 15, documentId: "target", url };
+  const popup = { url: "chrome-extension://fixture/popup.html" };
+  const queue = { status: "running", batchRunId: runId, startedAt: 1 };
+  const lease = { tabId: 7, frameId: 15, scope: "queue:1", expiresAt: Date.now()+60000 };
+  const storage = { queue, lease, [pilotKey]: {status:"armed", runId:runId+"-old"} };
+  const target = {frameId:15, documentId:"target", result:url};
+  let rows = [target];
+  const context = vm.createContext({
+    Date, URL, MARKET_COORDINATOR_QUEUE_KEY_V0349:"queue", MARKET_COORDINATOR_LEASE_KEY_V0349:"lease",
+    chrome: {
+      runtime:{getURL: (path) => "chrome-extension://fixture/"+path}, tabs:{onUpdated:{addListener(){}}},
+      scripting:{async executeScript({target}) {
+        assert.equal(target.tabId,7);
+        assert.equal(target.allFrames,true);
+        return rows;
+      }},
+      storage:{local:{async get(keys) {
+        return Object.fromEntries([keys].flat().map(k=>[k,storage[k]]));
+      },async set(values){Object.assign(storage,values);}}},
+    },
+    marketCoordinatorA18UrlV0349: (address)=>address===url,
+    isAdminControlUrl:(address)=>address===owner.tab.url,
+  });
+  vm.runInContext(background.slice(background.indexOf("let a18BootstrapOperationV0351"),
+    background.indexOf("// No recovery of unrelated/pre-existing result tabs")),context);
+  const start = (from=owner)=>context.verifyA18WorkerStartV0351(runId,task,from);
+  const command = action=>context.changeA18PilotV0351({action},popup);
+  queue.serialA18V0351={task};
+  assert.equal(await start(),false);
+  delete queue.serialA18V0351;
+  assert.equal((await command("status")).status,"waiting");
+  assert.equal(storage[pilotKey].runId,runId+"-old");
+  assert.equal((await command("arm")).ok,true);
+  queue.serialA18V0351={task};
+  for(const bad of [{documentId:"stale"},{frameId:9},{url:url+"-other"},{tab:{id:7,url:"http://kt.shopling.co.kr/"}}])
+    assert.equal(await start({...owner,...bad}),false);
+  rows=[target,{...target,frameId:20}];
+  assert.equal(await start(),false);
+  rows=[];
+  assert.equal(await start(),false);
+  rows=[target];
+  assert.equal(await start(),true);
+  assert.equal(await start(),false);
+  delete queue.serialA18V0351;
+  queue.batchRunId=runId+"-next";
+  assert.equal((await command("arm")).ok,false);
+});
