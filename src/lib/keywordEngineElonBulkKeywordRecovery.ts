@@ -1,3 +1,4 @@
+import { keywordResponse } from "./seoKeywordUsage.ts";
 import {
   compactKeywordElonKey,
   keywordElonUtf8Bytes,
@@ -283,7 +284,7 @@ async function aiSeeds(input: KeywordElonBulkKeywordRecoveryInput) {
   const timeout = setTimeout(() => controller.abort(), OPENAI_TIMEOUT_MS);
   const core = coreParts(input.identity);
   try {
-    const response = await fetch(OPENAI_URL, {
+    const response = await keywordResponse(OPENAI_URL, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiKey}`,

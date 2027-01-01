@@ -1,3 +1,4 @@
+import { keywordResponse } from "./seoKeywordUsage.ts";
 import {
   calculateKeywordElonQuality,
   compactKeywordElonKey,
@@ -131,7 +132,7 @@ async function callScoreOpenAi(input: {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), OPENAI_TIMEOUT_MS);
   try {
-    const response = await fetch(OPENAI_URL, {
+    const response = await keywordResponse(OPENAI_URL, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiKey}`,
