@@ -422,7 +422,9 @@ function oneClickHandoffFixture({ existingBatch = null, responseBody, responseSt
       return {
         ok: responseStatus >= 200 && responseStatus < 300,
         status: responseStatus,
-        json: async () => responseBody,
+        json: async () => typeof responseBody === "function"
+          ? responseBody(JSON.parse(init.body))
+          : responseBody,
       };
     },
     document: { querySelectorAll: () => [] },
@@ -445,15 +447,15 @@ function oneClickHandoffFixture({ existingBatch = null, responseBody, responseSt
 
 test("one-click sends the whole batch to the server before opening the monitor", async () => {
   const fixture = oneClickHandoffFixture({
-    responseBody: {
+    responseBody: ({ batchId, runs }) => ({
       ok: true,
       requestedCount: 1,
       insertedCount: 1,
       existingCount: 0,
       missing: [],
       excluded: [],
-      jobs: [{ run_id: "accepted" }],
-    },
+      jobs: [{ run_id: runs[0].runId, batch_id: batchId, launch_item_id: input.launchItemId }],
+    }),
   });
   await fixture.context.run();
   assert.deepEqual(
@@ -487,6 +489,19 @@ test("one-click keeps the recovery batch and does not open the monitor when serv
   assert.deepEqual(fixture.messages, ["서버 일시 오류"]);
 });
 
+test("a count-only or mismatched response preserves the original one-click selection", async () => {
+  for (const jobs of [[], [{ run_id: "wrong", launch_item_id: "other" }]]) {
+    const fixture = oneClickHandoffFixture({
+      responseBody: { ok: true, requestedCount: 1, insertedCount: 1, existingCount: 0, jobs },
+    });
+    await fixture.context.run();
+    assert.deepEqual(fixture.events, ["server"]);
+    assert.match(fixture.messages[0], /서버 접수 결과/);
+    const saved = JSON.parse(fixture.data.get("commerceOs.seoBulkCloud.batch.v1"));
+    assert.equal(saved.items[0].runId, fixture.requests[0].body.runs[0].runId);
+  }
+});
+
 test("one-click retry reuses the failed batch run id instead of creating a duplicate", async () => {
   const previousRunId = "seo-run-previous-handoff";
   const existingBatch = {
@@ -517,7 +532,7 @@ test("one-click retry reuses the failed batch run id instead of creating a dupli
       existingCount: 1,
       missing: [],
       excluded: [],
-      jobs: [{ run_id: previousRunId }],
+      jobs: [{ run_id: previousRunId, batch_id: existingBatch.batchId, launch_item_id: input.launchItemId }],
     },
   });
   await fixture.context.run();
