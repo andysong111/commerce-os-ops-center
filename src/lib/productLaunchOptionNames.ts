@@ -3,7 +3,7 @@
  * This draft-side classifier is deliberately conservative. Unknown values retain
  * the generic name and the existing shared upload-worker fail-closed check.
  */
-export const OPTION_NAME_RULE_VERSION = "2026-09-13.1";
+export const OPTION_NAME_RULE_VERSION = "2027-01-02.1";
 type Row = Record<string, unknown>;
 const GENERIC = /^(?:옵션\s*\d*|option\s*\d*|구성|선택)$/i;
 const COLORS = new Set((
@@ -19,6 +19,7 @@ const text = (v: unknown) => typeof v === "string" ? v.trim() : "";
 function row(v: unknown): Row { return v !== null && typeof v === "object" && !Array.isArray(v) ? v as Row : {}; }
 function generic(v: string) { return !v || GENERIC.test(v); }
 function color(value: string): boolean {
+  if (/^색상\s*랜덤(?:\s*발송)?$/.test(value)) return true;
   const valueWithoutPins = value.replace(/\s+\d+\s*핀$/i, "").trim().toLowerCase();
   if (["free", "랜덤", "랜덤발송", "sky blue"].includes(valueWithoutPins)) return true;
   return COLORS.has(valueWithoutPins) || COLORS.has(valueWithoutPins.replace(/^(?:진|연|다크|라이트|딥|파스텔|형광)\s*/, ""));
