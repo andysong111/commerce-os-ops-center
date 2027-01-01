@@ -84,3 +84,30 @@ test("구 정책 배수는 실제 정책 소스에 남아 있지 않는다", asy
   assert.doesNotMatch(serverSource, /wholesale1:\s*1\.1,/);
   assert.doesNotMatch(serverSource, /wholesale3:\s*1,/);
 });
+
+test("신규 옵션은 저장된 역배수보다 100·110을 우선하고 기존 연동과 저장 정책은 보존한다", () => {
+  const policy = { channelMultipliers: { wholesale1: 1.1, wholesale3: 1, retail2: 1.45 } };
+  const item = readyItem();
+  const snapshot = structuredClone(policy);
+  for (const price of [3140, 100, 1700, 8200, 1901]) {
+    item.orderOptions[0].baseSalePriceKrw = price;
+    const expected = [100, 115, 110, 130, 130, 145].map(pct => Math.ceil(price * pct / 1000) * 10);
+    const payload = buildProductLaunchShoplingPayload(item, policy, "fresh");
+    for (const [index, channel] of payload.channels.entries()) {
+      assert.equal(channel.orgPrice, Math.ceil(expected[index] / 20) * 10);
+      assert.equal(channel.options[0].finalSalePriceKrw, expected[index]);
+    }
+    const preview = buildShoplingPreview(item, policy);
+    assert.deepEqual(payload.channels.map(c => c.salePrice), expected);
+    assert.deepEqual(preview.channels.map(c => c.salePrice), expected);
+  }
+  item.orderOptions[0].baseSalePriceKrw = 3140;
+  item.shoplingProducts = { wholesale1: { goodsKey: "111111", salePrice: 3460 } };
+  const before = structuredClone(item);
+  const linked = buildProductLaunchShoplingPayload(item, policy, "existing");
+  assert.equal(linked.channels[0].salePrice, 3460);
+  assert.equal(linked.channels[2].salePrice, 3140);
+  assert.equal(buildShoplingPreview(item, policy).channels[0].multiplier, 1.1);
+  assert.deepEqual(item, before);
+  assert.deepEqual(policy, snapshot);
+});

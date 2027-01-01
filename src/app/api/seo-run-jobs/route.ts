@@ -212,9 +212,14 @@ export async function GET(request: NextRequest) {
   const authenticated = await requireSeoTitleLedgerContext(request);
   if (!authenticated.ok) return authenticated.response;
   const includeArchived = request.nextUrl.searchParams.get("includeArchived") === "true";
+  const ids = request.nextUrl.searchParams.getAll("runId");
+  if (ids.length > 20 || ids.some(id => !normalizeRunId(id))) {
+    return Response.json({ ok: false, message: "조회할 등록회차를 확인하세요." }, { status: 400 });
+  }
   const jobs = await listSeoRunJobs(authenticated.value, {
     includeArchived,
-    limit: includeArchived ? 1000 : 600,
+    runIds: ids,
+    limit: ids.length || (includeArchived ? 1000 : 600),
   });
   return Response.json({ ok: true, jobs });
 }
@@ -229,6 +234,9 @@ export async function POST(request: NextRequest) {
   if (action === "enqueue") {
     const fallbackBatchId = normalizeBatchId(body.batchId);
     const requested = normalizeRequestedRuns(body.runs, fallbackBatchId);
+    if (requested.length !== array(body.runs).length) {
+      return Response.json({ ok: false, message: "등록회차 누락·중복 또는 묶음 크기 초과입니다. 선택 목록을 확인하세요." }, { status: 422 });
+    }
     const preparation = body.receiptPreparation === undefined ? null : record(body.receiptPreparation);
     if (preparation && !isSameOriginOpsRequest(request)) return new Response(null,{status:403});
     if (preparation && (!body.receiptDraftId || requested.length !== Object.keys(preparation).length ||
@@ -419,6 +427,17 @@ export async function POST(request: NextRequest) {
       includeArchived: true,
       limit: rows.length,
     });
+    const expected = new Map(rows.map(row => [row.run_id, row]));
+    if (jobs.length !== expected.size || jobs.some(job => {
+      const row = expected.get(job.run_id);
+      return !row || job.archived_at || job.launch_item_id !== row.launch_item_id ||
+        job.batch_id !== row.batch_id || !expected.delete(job.run_id);
+    })) {
+      return Response.json({
+        ok: false, code: "SEO_RUN_RECEIPT_MISMATCH",
+        message: "등록회차의 상품 또는 접수 내역을 확인할 수 없습니다. 새 등록을 누르지 말고 기존 회차를 확인하세요.",
+      }, { status: 409 });
+    }
     scheduleSeoRunWorker(
       `enqueue:${context.identity.userId.slice(0, 8)}:${crypto.randomUUID()}`,
       rows.length,

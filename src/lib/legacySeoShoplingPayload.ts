@@ -63,7 +63,7 @@ export function buildLegacySeoShoplingPayload(
     : [];
 
   if (rawOptions.length <= 1) {
-    return buildProductLaunchShoplingPayload(item, policyInput, requestId, undefined, fixedCosts);
+    return buildProductLaunchShoplingPayload(item, policyInput, requestId, undefined, fixedCosts, "existing");
   }
 
   const optionNames = new Set(
@@ -91,13 +91,13 @@ export function buildLegacySeoShoplingPayload(
       singleItem,
       policyInput,
       `${requestId}:option:${index + 1}`,
-      undefined, fixedCosts,
+      undefined, fixedCosts, "existing",
     );
   });
 
   const base = validated[0];
   if (!base) {
-    return buildProductLaunchShoplingPayload(item, policyInput, requestId, undefined, fixedCosts);
+    return buildProductLaunchShoplingPayload(item, policyInput, requestId, undefined, fixedCosts, "existing");
   }
   const policy = record(policyInput);
   const listPriceMultiplier = positiveNumber(policy.listPriceMultiplier, 1.5);
