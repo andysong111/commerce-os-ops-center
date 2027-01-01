@@ -10,7 +10,13 @@ function changeA18PilotV0351(message, sender) {
     const queueKey = MARKET_COORDINATOR_QUEUE_KEY_V0349;
     const stopKey = "commerceOsShoplingStopV0343";
     const stored = await chrome.storage.local.get([A18_PILOT_KEY_V0351, leaseKey, queueKey, stopKey]);
-    const pilot = stored[A18_PILOT_KEY_V0351] || { status: "waiting" };
+    const previous = stored[A18_PILOT_KEY_V0351];
+    // Arming is specific to one batch. A new queue requires a new manual click.
+    // Never replace a started pilot, its popup or a result awaiting reconciliation.
+    const staleArm = previous?.status === "armed" && previous.runId && !previous.goodsKey
+      && stored[queueKey]?.batchRunId && previous.runId !== stored[queueKey].batchRunId
+      && !stored[queueKey]?.serialA18V0351?.task && !(await isSerialA18RunV0351(previous.runId));
+    const pilot = !previous || staleArm ? { status: "waiting" } : previous;
     const queue = stored[queueKey];
     const queueReady = !stored[stopKey] && queue?.status === "running" && Boolean(queue.batchRunId);
     if (message.action === "result") {
@@ -29,7 +35,7 @@ function changeA18PilotV0351(message, sender) {
     }
     if (sender?.url !== chrome.runtime.getURL("popup.html")) return { ok: false };
     if (message.action === "status") return {
-      ok: true, status: queue?.status === "confirm_needed" && pilot.status === "running" ? "needs_review" : pilot.status,
+      ok: true, status: queue?.status === "confirm_needed" && ["armed", "running"].includes(pilot.status) ? "needs_review" : pilot.status,
       queueReady: queueReady && !queue?.serialA18V0351?.task, goodsKey: pilot.goodsKey,
     };
     if (message.action === "arm" && queueReady && !queue.serialA18V0351?.task
@@ -169,7 +175,35 @@ async function isSerialA18RunV0351(runId) {
   return Boolean((await chrome.storage.local.get(key))[key]);
 }
 
+// The admin home can host A18 in a child frame. Only that live document
+// may use the lease. Never navigate the user's tab or choose among matches.
+async function liveA18OwnerV0351(sender) {
+  if (sender?.frameId === 0) return /^https:\/\//.test(sender.tab?.url) && marketCoordinatorA18UrlV0349(sender.tab.url);
+  if (!Number.isInteger(sender?.frameId) || sender.frameId <= 0 || !sender.documentId
+    || !Number.isInteger(sender.tab?.id) || !/^https:\/\//.test(sender.tab.url)
+    || !isAdminControlUrl(sender.tab.url) || !/^https:\/\//.test(sender.url)
+    || !marketCoordinatorA18UrlV0349(sender.url)) return false;
+  try {
+    const parent = new URL(sender.tab.url);
+    if (parent.origin !== new URL(sender.url).origin || parent.port || parent.username || parent.password) return false;
+    const frames = await chrome.scripting.executeScript({
+      target: { tabId: sender.tab.id, allFrames: true },
+      func: () => {
+        if (location.pathname !== "/prodlinkage/goods_mallRegLst.phtml") return "";
+        const body = document.body?.innerText || "";
+        return /쇼핑몰\s*상품등록/.test(body) && /쇼핑몰\s*미등록\s*검색/.test(body) ? location.href : "";
+      },
+    });
+    const hits = frames.filter(row => row.result && marketCoordinatorA18UrlV0349(row.result));
+    return hits.length === 1 && hits[0].frameId === sender.frameId
+      && hits[0].documentId === sender.documentId && hits[0].result === sender.url;
+  } catch {
+    return false;
+  }
+}
+
 async function verifyA18WorkerStartV0351(runId, task, sender) {
+  if (!(await liveA18OwnerV0351(sender))) return false;
   const key = serialA18RunKeyV0351(runId);
   const stopKey = "commerceOsShoplingStopV0343";
   const storage = await chrome.storage.local.get([
@@ -186,8 +220,7 @@ async function verifyA18WorkerStartV0351(runId, task, sender) {
     || reserved?.goodsKey !== task.goodsKey || reserved?.claimEpoch !== task.claimEpoch
     || reserved?.ptnGoodsCd !== task.ptnGoodsCd || !task.claimEpoch || receipt[task.goodsKey]
     || !lease || lease.tabId !== sender?.tab?.id || lease.frameId !== sender?.frameId
-    || lease.scope !== "queue:" + queue.startedAt || lease.expiresAt <= Date.now()
-    || !marketCoordinatorA18UrlV0349(sender?.tab?.url)) return false;
+    || lease.scope !== "queue:" + queue.startedAt || lease.expiresAt <= Date.now()) return false;
   const writes = { [key]: { ...receipt, [task.goodsKey]: { at: Date.now() } } };
   if (isPilot) writes[A18_PILOT_KEY_V0351] = { ...pilot, status: "running", goodsKey: task.goodsKey };
   await chrome.storage.local.set(writes);
