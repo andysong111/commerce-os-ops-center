@@ -4,6 +4,7 @@ import { buildProductLaunchShoplingPayload } from '../src/lib/productLaunchTrack
 import { buildLegacySeoShoplingPayload } from '../src/lib/legacySeoShoplingPayload.ts';
 
 const cases=[
+  [['색상 랜덤'],'색상'],
   [['라임','블랙','퍼플','블루','카키'],'색상'],
   [['진핑크 6핀','진핑크 3핀','연핑크 6핀','연핑크 3핀','스카이 6핀','스카이 3핀'],'색상'],
   [['액자형1p','볼트형1p'],'형태'],

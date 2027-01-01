@@ -388,6 +388,36 @@ export function composeFreshKeywordElonMallTitles(input: {
 
   selected = diversifyRepeatedRows(selected, attemptResults, excludedTitles, finals, requiredTitleKeywords);
 
+  // Full rotations can keep yielding the same bags of words. Try shorter
+  // subsets locally, retaining the same account, coverage and overlap checks.
+  const repeated = () => selected.rows.length - new Set(selected.rows.map(row => portfolioWords(row.title))).size;
+  if (finals.length >= 8 && repeated()) {
+    const verified = new Set(finals);
+    const subset = [...finals];
+    let state = seed;
+    for (let pass = 0; pass < 12 && repeated(); pass++) {
+      for (let i = subset.length - 1; i > 0; i--) {
+        state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+        const index = state % (i + 1);
+        [subset[i], subset[index]] = [subset[index], subset[i]];
+      }
+      const slice = subset.slice(0, 6 + pass % (finals.length - 6));
+      if (requiredTitleKeywords.some(term => !slice.includes(term))) continue;
+      let candidate: KeywordElonMallTitleSafeComposerResult;
+      try {
+        candidate = composeKeywordElonSafeMallTitles({
+          markets: input.markets, finalKeywords: slice, requiredTitleKeywords,
+          modelName: input.modelName, context: input.context, blockedTerms: input.blockedTerms,
+        });
+      } catch {
+        // A reduced vocabulary may not satisfy a market's constraints.
+        continue;
+      }
+      if (candidate.rows.some(row => row.title.split(/\s+/).some(term => !verified.has(term)))) continue;
+      selected = diversifyRepeatedRows(selected, [candidate], excludedTitles, finals, requiredTitleKeywords);
+    }
+  }
+
   const excludedCanonical = new Set(excludedTitles.map(canonical).filter(Boolean));
   const exactReuse = selected.rows.filter((row) =>
     excludedCanonical.has(canonical(row.title)),
@@ -418,6 +448,7 @@ export function composeFreshKeywordElonMallTitles(input: {
       `SEO_RUN_FRESH_VARIATION_ATTEMPT_POOL:${attemptResults.length}`,
       `SEO_RUN_EXCLUDED_TITLE_COUNT:${excludedTitles.length}`,
       `SEO_RUN_EXACT_TITLE_REUSE:${exactReuse}`,
+      "SEO_RUN_BATCH_WORD_SET_REUSE:" + repeated(),
       `SEO_RUN_REORDER_ONLY_REUSE:${reorderOnly}`,
       `SEO_RUN_REQUIRED_TITLE_KEYWORDS:${requiredTitleKeywords.length}`,
     ],

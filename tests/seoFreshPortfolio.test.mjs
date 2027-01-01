@@ -31,3 +31,16 @@ test("물갈이 시 과거 어순만 바꾼 제목을 피하고 필수 키워드
   assert.ok(next.rows.every(row => wordSet(row.title) !== wordSet(old)));
   assert.ok(hasCurrentMallTitleTargets(next.rows));
 });
+
+test("ten verified terms cover thirty distinct word sets without adding material", () => {
+  const terms = "신발세탁망 운동화세탁망 신발빨래망 운동화빨래망 빨래망 2칸신발세탁망 고밀도융신발세탁망 신발세탁기망 신발세탁주머니 운동화세탁주머니".split(" ");
+  const { rows } = composeFreshKeywordElonMallTitles({
+    ...sample, finalKeywords: terms, modelName: "신발세탁망",
+    context: { ...sample.context, productName: "신발 한켤레 세탁망", optionText: "색상 랜덤" },
+  });
+  assert.ok(hasCurrentMallTitleTargets(rows));
+  assert.equal(new Set(rows.map(row => wordSet(row.title))).size, markets.length);
+  assert.deepEqual(new Set(rows.flatMap(row => row.keywordMaterials)), new Set(terms));
+  assert.deepEqual(new Set(rows.flatMap(row => row.title.split(/\s+/))), new Set(terms));
+  for (const row of rows) assert.equal(Buffer.byteLength(row.title), row.byteLength);
+});
