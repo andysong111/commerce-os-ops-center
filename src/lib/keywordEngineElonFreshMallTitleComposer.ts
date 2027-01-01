@@ -84,7 +84,7 @@ function freshnessScore(
   return exact * 100_000 + reorderOnly * 20_000 + similarity * 100;
 }
 
-/** History is a preference, not a blacklist of previously used words. */
+/** Prefer different word sets even after excluding exact titles. */
 export function preservesKeywordElonHistoricalFreshness(
   current: KeywordElonMallTitleSafeComposerResult,
   proposed: KeywordElonMallTitleSafeComposerResult,
@@ -280,6 +280,7 @@ export function composeFreshKeywordElonMallTitles(input: {
   const excludedTitles = [
     ...new Set((input.excludedTitles ?? []).map(text).filter(Boolean)),
   ].slice(0, 1200);
+  const excludedTitleKeys = new Set(excludedTitles.map(keywordElonSeoCanonical).filter(Boolean));
   const deterministicSeed =
     input.variationSeed ||
     `${input.context.modelNumber ?? ""}:${input.modelName}:${finals.join("|")}`;
@@ -304,6 +305,7 @@ export function composeFreshKeywordElonMallTitles(input: {
     const result = composeKeywordElonSafeMallTitles({
       markets: input.markets,
       finalKeywords: rotate(finals, finalOffset),
+      excludedTitleKeys,
       requiredTitleKeywords,
       titleExpansionPool: rotate(expansion, expansionOffset),
       modelName: input.modelName,
@@ -406,7 +408,7 @@ export function composeFreshKeywordElonMallTitles(input: {
       let candidate: KeywordElonMallTitleSafeComposerResult;
       try {
         candidate = composeKeywordElonSafeMallTitles({
-          markets: input.markets, finalKeywords: slice, requiredTitleKeywords,
+          markets: input.markets, finalKeywords: slice, requiredTitleKeywords, excludedTitleKeys,
           modelName: input.modelName, context: input.context, blockedTerms: input.blockedTerms,
         });
       } catch {
@@ -418,13 +420,14 @@ export function composeFreshKeywordElonMallTitles(input: {
     }
   }
 
-  const excludedCanonical = new Set(excludedTitles.map(canonical).filter(Boolean));
-  const exactReuse = selected.rows.filter((row) =>
-    excludedCanonical.has(canonical(row.title)),
-  ).length;
+  // Recheck after all portfolio and same-mall replacements.
+  const titleKeys = selected.rows.map(row => keywordElonSeoCanonical(row.title));
+  const exactReuse = titleKeys.filter(key => excludedTitleKeys.has(key)).length;
+  if (exactReuse || new Set(titleKeys).size !== titleKeys.length) {
+    throw new Error("이전 상품명 또는 이번 회차의 다른 상품명과 중복되었습니다.");
+  }
   let reorderOnly = 0;
   for (const row of selected.rows) {
-    if (excludedCanonical.has(canonical(row.title))) continue;
     if (excludedTitles.some(previous => jaccard(row.title, previous) >= 0.999)) {
       reorderOnly += 1;
     }

@@ -453,6 +453,7 @@ function selectCandidate(input: {
 export function composeKeywordElonSafeMallTitles(input: {
   markets: KeywordElonSeoMarket[];
   finalKeywords: string[];
+  excludedTitleKeys?: ReadonlySet<string>;
   requiredTitleKeywords?: string[];
   titleExpansionPool?: KeywordElonTitleExpansionMaterial[];
   modelName: string;
@@ -504,7 +505,8 @@ export function composeKeywordElonSafeMallTitles(input: {
 
   const rows: KeywordElonSafeMallTitleRow[] = [];
   const selectedCandidates: TitleCandidate[] = [];
-  const usedCanonical = new Set<string>();
+  // Use the same uniqueness check for earlier launches and this batch.
+  const usedCanonical = new Set(input.excludedTitleKeys);
   const keywordUsage = new Map<string, number>();
   const intentUsage = new Map<KeywordElonTitleIntentClass, number>();
 
@@ -522,6 +524,9 @@ export function composeKeywordElonSafeMallTitles(input: {
       supportingExpansionAvailable,
       preferredRequiredKeys,
     });
+    if (!selected && input.excludedTitleKeys?.size) {
+      throw new Error("이전 상품명을 제외하면 고유한 제목 후보가 부족합니다.");
+    }
     if (!selected) throw new Error("카테고리 정합 상품명 후보가 부족합니다.");
 
     usedCanonical.add(selected.canonical);
