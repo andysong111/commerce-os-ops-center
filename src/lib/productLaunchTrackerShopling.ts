@@ -129,6 +129,7 @@ export function buildProductLaunchShoplingPayload(
   requestId = `product-launch-${randomUUID()}`,
   receiptCosts?: ReadonlyMap<string, ReceiptSeoOptionCost>,
   fixedCosts?: ReadonlyMap<string, RegistrationUnitCost>,
+  pricingScope?: "existing",
 ): ProductLaunchShoplingPayload {
   const item = normalizeProductLaunchOptionNames(asRecord(itemInput));
   const policy = asRecord(policyInput);
@@ -269,6 +270,13 @@ export function buildProductLaunchShoplingPayload(
   }
   if (errors.length) throw new Error([...new Set(errors)].join("\n"));
 
+  // Never rewrite the saved policy: old upload evidence needs the original ratios.
+  const hasGoods = Boolean(text(item.goodsKey)) || Object.values(asRecord(item.shoplingProducts))
+    .some((product) => Boolean(text(asRecord(product).goodsKey)));
+  const recovered = Array.isArray(item.orderOptions) && item.orderOptions.some(
+    (row) => text(asRecord(row).id).startsWith("shopling-history-"),
+  );
+  const newProduct = pricingScope !== "existing" && !hasGoods && !recovered;
   const multipliers = asRecord(policy.channelMultipliers);
   const listPriceMultiplier = positiveNumber(policy.listPriceMultiplier, 1.5);
   const shippingNoticeHtml = text(policy.shippingNoticeHtml) || DEFAULT_SHIPPING_NOTICE_HTML;
@@ -279,17 +287,19 @@ export function buildProductLaunchShoplingPayload(
   const seoProductName = seoFinal?.productName || modelName;
 
   const channels = PRODUCT_LAUNCH_CHANNELS.map((channel) => {
-    const multiplier = positiveNumber(
-      multipliers[channel.key],
-      DEFAULT_MULTIPLIERS[channel.key],
-    );
+    const fixedGroup = channel.key === "wholesale1" || channel.key === "wholesale3";
+    const multiplier = newProduct && fixedGroup
+      ? DEFAULT_MULTIPLIERS[channel.key]
+      : positiveNumber(multipliers[channel.key], DEFAULT_MULTIPLIERS[channel.key]);
     const pricedOptions = options.map(option => {
       const basis = fixedCosts?.get(option.barcode) ?? receiptCosts?.get(option.barcode);
       const finalSalePriceKrw = option.bundleCost ? internalPriceGroupTarget({
         latestCostKrw: option.bundleCost, unitsPerOrder: 1, productGroup: channel.label,
       }) : basis ? internalPriceGroupTarget({
         latestCostKrw: basis.unitCostKrw, unitsPerOrder: basis.unitsPerOrder, productGroup: channel.label,
-      }) : roundUpShoplingPriceKrw(option.baseSalePriceKrw * multiplier);
+      }) : roundUpShoplingPriceKrw(newProduct
+        ? option.baseSalePriceKrw * Math.round(multiplier * 1e6) / 1e6
+        : option.baseSalePriceKrw * multiplier);
       return { ...option, finalSalePriceKrw };
     });
     const salePrice = Math.min(...pricedOptions.map((option) => option.finalSalePriceKrw));

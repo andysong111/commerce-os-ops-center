@@ -178,6 +178,77 @@ function buildSparseModelSupports(input: {
   return supports;
 }
 
+// Reuse only rows already validated for this exact account. Permuting words
+// or changing a common spelling does not give a shop a different title.
+function portfolioWords(value: string) {
+  return text(value).toLowerCase().replaceAll("브러쉬", "브러시").split(/\s+/).sort().join("|");
+}
+
+function diversifyRepeatedRows(
+  selected: KeywordElonMallTitleSafeComposerResult,
+  attempts: KeywordElonMallTitleSafeComposerResult[],
+  history: string[],
+  finals: string[],
+  required: string[],
+) {
+  const rows = [...selected.rows];
+  const previous = new Set(history.map(portfolioWords));
+  const previousExact = new Set(history.map(canonical));
+  const coverage = seoTwoRequiredTitleCoverage(required, rows);
+  const keys = finals.map(keywordElonSeoCanonical);
+  const conflicts = (title: string, others: typeof rows) => {
+    const words = portfolioWords(title);
+    return previous.has(words) || previousExact.has(canonical(title)) ||
+      others.some(other => portfolioWords(other.title) === words || canonical(other.title) === canonical(title));
+  };
+  let changed = 0;
+  for (let i = 0; i < rows.length; i++) {
+    const current = rows[i];
+    const others = rows.filter((_, index) => index !== i);
+    if (!conflicts(current.title, others)) continue;
+    const covered = new Set(others.flatMap(row => row.keywordMaterials.map(keywordElonSeoCanonical)));
+    const needed = keys.filter(key => !covered.has(key));
+    const peers = others.filter(row => row.mallKey === current.mallKey);
+    const overlap = (title: string, pool: typeof rows) =>
+      Math.max(0, ...pool.map(row => jaccard(row.title, title)));
+    const peerLimit = overlap(current.title, peers);
+    const tried = new Set<string>();
+    let best = current;
+    let score = Infinity;
+    for (const attempt of attempts) {
+      const row = attempt.rows[i];
+      if (!row || row.mallKey !== current.mallKey || row.productGroup !== current.productGroup ||
+          row.accountIdLabel !== current.accountIdLabel || tried.has(row.title)) continue;
+      tried.add(row.title);
+      if (conflicts(row.title, others)) continue;
+      const materials = row.keywordMaterials.map(keywordElonSeoCanonical);
+      if (needed.some(key => !materials.includes(key))) continue;
+      if (seoTwoRequiredTitleCoverage(required, [...others, row]) < coverage) continue;
+      const sameMall = overlap(row.title, peers);
+      // Prefer a different word set over a historical duplicate, but never
+      // introduce a new near-duplicate within the same marketplace.
+      if (sameMall > peerLimit && sameMall >= 0.8) continue;
+      const penalty = sameMall * 2 + overlap(row.title, others);
+      if (penalty < score) {
+        best = row;
+        score = penalty;
+      }
+    }
+    if (best !== current) {
+      rows[i] = best;
+      changed++;
+    }
+  }
+  if (!changed) return selected;
+  return {
+    ...selected, rows,
+    uniqueTitleCount: new Set(rows.map(row => canonical(row.title))).size,
+    nearDuplicateCount: rows.filter((row, i) =>
+      rows.slice(0, i).some(other => jaccard(row.title, other.title) >= 0.8)).length,
+    warnings: [...selected.warnings, "SEO_RUN_DISTINCT_WORD_REPLACEMENTS:" + changed],
+  };
+}
+
 export function composeFreshKeywordElonMallTitles(input: {
   markets: KeywordElonSeoMarket[];
   finalKeywords: string[];
@@ -224,9 +295,11 @@ export function composeFreshKeywordElonMallTitles(input: {
   let bestAttempt = 0;
 
   for (let attempt = 0; attempt < attempts; attempt += 1) {
-    const finalOffset = finals.length ? (seed + attempt * 3) % finals.length : 0;
+    // A stride of three explores just four offsets for twelve keywords.
+    const stride = finals.length % 3 === 0 ? 1 : 3;
+    const finalOffset = finals.length ? (seed + attempt * stride) % finals.length : 0;
     const expansionOffset = expansion.length
-      ? (seed * 7 + attempt * 5) % expansion.length
+      ? (seed * 7 + attempt * (expansion.length % 5 === 0 ? 1 : 5)) % expansion.length
       : 0;
     const result = composeKeywordElonSafeMallTitles({
       markets: input.markets,
@@ -312,6 +385,8 @@ export function composeFreshKeywordElonMallTitles(input: {
       error instanceof Error ? error.message : error,
     )}`;
   }
+
+  selected = diversifyRepeatedRows(selected, attemptResults, excludedTitles, finals, requiredTitleKeywords);
 
   const excludedCanonical = new Set(excludedTitles.map(canonical).filter(Boolean));
   const exactReuse = selected.rows.filter((row) =>

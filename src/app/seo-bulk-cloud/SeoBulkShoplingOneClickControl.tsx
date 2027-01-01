@@ -1,5 +1,7 @@
 "use client";
 
+import { readSeoHandoffJobs, verifySeoEnqueue } from "@/lib/seoBatchHandoff";
+
 import { createHandoffToken, probeExtension, handoffToExtension } from "@/lib/seoMarketBrowserBridge";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -167,6 +169,8 @@ export default function SeoBulkShoplingOneClickControl() {
   const [orchestrations, setOrchestrations] = useState<AutoRow[]>([]);
   const [busy, setBusy] = useState(false);
   const [preparing, setPreparing] = useState(false);
+  const preparingRef = useRef(false);
+  const [batchNotice, setBatchNotice] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [bridgeReady, setBridgeReady] = useState<boolean | null>(null);
@@ -202,7 +206,8 @@ export default function SeoBulkShoplingOneClickControl() {
         requestJson(SEO_RUN_API),
         requestJson(AUTO_API),
       ]);
-      setJobs(Array.isArray(runsBody.jobs) ? (runsBody.jobs as SeoRunRow[]) : []);
+      if (!Array.isArray(runsBody.jobs)) throw new Error("SEO 작업 목록을 확인할 수 없습니다.");
+      setJobs(runsBody.jobs as SeoRunRow[]);
       setOrchestrations(
         Array.isArray(autoBody.orchestrations)
           ? (autoBody.orchestrations as AutoRow[])
@@ -787,8 +792,10 @@ export default function SeoBulkShoplingOneClickControl() {
   );
 
   const startScheduledOperation = useCallback(async () => {
-    if (preparing || busy) return;
+    if (preparingRef.current || preparing || busy) return;
+    preparingRef.current = true;
     setPreparing(true);
+    setBatchNotice("");
     setError("");
     setMessage("재고·판매·마켓 빈자리를 확인하고 SEO 배달준비 재고를 보충합니다…");
     try {
@@ -845,22 +852,14 @@ export default function SeoBulkShoplingOneClickControl() {
             runs: requestedRuns,
           }),
         });
-        const acceptedRunIds = new Set(
-          (Array.isArray(enqueueBody.jobs) ? enqueueBody.jobs : [])
-            .map(record)
-            .map((row) => text(row.run_id))
-            .filter(Boolean),
-        );
-        for (const runId of [...generatedDispatchIds]) {
-          if (!acceptedRunIds.has(runId)) generatedDispatchIds.delete(runId);
+        const { accepted, reasons } = verifySeoEnqueue(requestedRuns, enqueueBody);
+        setBatchNotice("키워드 생성 접수 " + accepted.size + "개" +
+          (reasons.length ? " · 제외 " + reasons.length + "개 · " + reasons.join(", ") : ""));
+        for (const runId of generatedDispatchIds) {
+          if (!accepted.has(runId)) generatedDispatchIds.delete(runId);
         }
       }
 
-      const runsBody = await requestJson(SEO_RUN_API);
-      const freshJobs = Array.isArray(runsBody.jobs)
-        ? (runsBody.jobs as SeoRunRow[])
-        : [];
-      setJobs(freshJobs);
       setScheduledRunIds(plannedIds);
       setScheduleReason(text(scheduledRun.reasonCode));
       const plannedSet = new Set([...plannedIds, ...generatedDispatchIds]);
@@ -869,14 +868,24 @@ export default function SeoBulkShoplingOneClickControl() {
         ...marketOnlyRuns.filter(r => !coveredNow.has(r.launch_item_id)).map(r => r.run_id),
         ...(Array.isArray(scheduledRun.receiptResumeRunIds) ? scheduledRun.receiptResumeRunIds.map(text) : []),
       ]);
-      const targets = freshJobs.filter(
-        (row) => plannedSet.has(row.run_id) || resumeSet.has(row.run_id),
+      const targets = await readSeoHandoffJobs<SeoRunRow>(
+        [...plannedSet, ...resumeSet],
+        query => requestJson(SEO_RUN_API + "?" + query),
       );
+      setJobs(current => [
+        ...current.filter(row => !plannedSet.has(row.run_id) && !resumeSet.has(row.run_id)),
+        ...targets,
+      ]);
+      if (targets.some(row => !["queued", "running", "ready"].includes(row.status) ||
+          !["idle", "submitting", "queued", "running", "success"].includes(row.registration_status) ||
+          (resumeSet.has(row.run_id) && (row.registration_status !== "success" || !row.registration_job_id)))) {
+        throw new Error("준비 중 상품 상태가 변경됐습니다. 해당 회차의 키워드 또는 샵플링 접수를 먼저 확인하세요.");
+      }
       if (!targets.length) {
         const reasonCode = text(scheduledRun.reasonCode);
         setMessage(
           candidates.length
-            ? `${candidates.length}개 상품의 SEO 배달준비를 시작했습니다. 오늘 배달 한도가 차 있어 준비 재고로 보관합니다.`
+            ? "오늘 전송할 대상은 없습니다. 접수된 상품은 SEO 준비 목록에서 확인할 수 있습니다."
             : reasonCode.startsWith("SHOPLING_PRODUCT_DB_")
             ? "Shopling 상품 DB 1만 개 한도 때문에 새 상품코드 생성은 멈췄습니다. 기존 등록상품의 마켓전송은 계속 가능합니다."
             : reasonCode === "RELIST_FRESH_CODE_PREPARATION_REQUIRED"
@@ -890,12 +899,14 @@ export default function SeoBulkShoplingOneClickControl() {
       const onlyResume = targets.every(r => resumeSet.has(r.run_id) && !plannedSet.has(r.run_id));
       await startPipeline(onlyResume ? "market_only" : "full_pipeline", targets, bridgeAvailable);
     } catch (startError) {
+      setMessage("");
       setError(
         startError instanceof Error
           ? startError.message
           : "오늘 자동운영 준비에 실패했습니다.",
       );
     } finally {
+      preparingRef.current = false;
       setPreparing(false);
     }
   }, [busy, marketOnlyRuns, preparing, startPipeline]);
@@ -994,6 +1005,7 @@ export default function SeoBulkShoplingOneClickControl() {
             이 버튼은 최신 작업묶음의 기존 goods_key만 사용합니다. SEO 생성과 Shopling 상품등록은 다시 실행하지 않습니다.
           </p>
         ) : null}
+        {batchNotice ? <p role="status" className="mt-3 text-sm font-bold text-slate-800">{batchNotice}</p> : null}
         {message ? <p className="mt-3 text-sm font-bold text-emerald-800">{message}</p> : null}
         {error ? <p className="mt-3 text-sm font-bold text-rose-700">{error}</p> : null}
         {latest?.error_message ? (

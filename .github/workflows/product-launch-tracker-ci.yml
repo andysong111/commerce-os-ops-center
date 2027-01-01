@@ -32,6 +32,12 @@ on:
       - 'src/lib/shoplingCanonicalPricePolicy.ts'
       - 'tests/shoplingCanonicalPricePolicy.test.mjs'
       - 'src/lib/seoRun*.ts'
+      - 'src/lib/seoBatchHandoff.ts'
+      - 'src/lib/legacySeoShoplingPayload.ts'
+      - 'tests/seoBatchHandoff.test.mjs'
+      - 'tests/seoFreshPortfolio.test.mjs'
+      - 'tests/seoOneClick.browser.mjs'
+      - 'tests/productGroupPricePolicy.test.mjs'
       - 'src/lib/seoRequiredKeywords.ts'
       - 'src/lib/productLaunchOptionBarcodeRegistry.ts'
       - 'src/lib/keywordEngineElonBulkFinal*.ts'
@@ -97,6 +103,7 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/saurus-card-browser" --no-save --ignore-scripts --no-audit --no-fund esbuild@0.28.2 puppeteer-core@24.12.1
           node tests/aiSaurusSingleProductCard.browser.mjs "$RUNNER_TEMP/saurus-card-browser" "$(command -v google-chrome)"
+          node tests/seoOneClick.browser.mjs "$RUNNER_TEMP/saurus-card-browser" "$(command -v google-chrome)"
           npx tsx tests/productLaunchSeoSelection.browser.mjs "$RUNNER_TEMP/saurus-card-browser" "$(command -v google-chrome)"
       - name: Verify B-code review transitions in PostgreSQL
         run: |
@@ -123,6 +130,10 @@ jobs:
           tests/productLaunchShoplingWorkerSplit.test.mjs
           tests/productLaunchSeoRunStorageResilience.test.mjs
           tests/productLaunchSeoRunOneClick.test.mjs
+          tests/productGroupPricePolicy.test.mjs
+          tests/productLaunchOptionPayload.test.mjs
+          tests/seoBatchHandoff.test.mjs
+          tests/seoFreshPortfolio.test.mjs
           tests/productLaunchOptionBarcodeRegistry.test.mjs
           tests/productLaunchShoplingMallSeo.test.mjs
           tests/productLaunchTrackerUploadClaim.test.mjs

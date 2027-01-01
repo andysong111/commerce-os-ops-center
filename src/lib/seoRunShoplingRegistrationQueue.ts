@@ -209,7 +209,10 @@ async function patchRun(
   runId: string,
   patch: UnknownRecord,
 ) {
-  const params = new URLSearchParams({ run_id: `eq.${runId}` });
+  const params = new URLSearchParams({
+    run_id: "eq." + runId, archived_at: "is.null",
+    registration_status: "in.(submitting,queued,running)",
+  });
   await readProductLaunchStorageJson(
     `${config.supabaseUrl}/rest/v1/${SEO_RUN_TABLE}?${params.toString()}`,
     {
@@ -222,6 +225,40 @@ async function patchRun(
       cache: "no-store",
     },
   );
+}
+
+// The scheduler and the on-demand worker can read the same snapshot. Claim
+// exactly that version before touching the shared launch card or any upload.
+async function claimStart(
+  config: ProductLaunchAdminConfig,
+  run: RegistrationRun,
+  payload: UnknownRecord,
+) {
+  const params = new URLSearchParams({
+    select: "run_id",
+    owner_id: "eq." + run.owner_id,
+    run_id: "eq." + run.run_id,
+    launch_item_id: "eq." + run.launch_item_id,
+    status: "eq.ready",
+    archived_at: "is.null",
+    registration_status: "eq." + run.registration_status,
+    registration_job_id: "eq.",
+    updated_at: "eq." + run.updated_at,
+  });
+  const { body } = await readProductLaunchStorageJson(
+    config.supabaseUrl + "/rest/v1/" + SEO_RUN_TABLE + "?" + params,
+    {
+      method: "PATCH",
+      headers: { ...createSupabaseAdminHeaders(config.secretKey), Prefer: "return=representation" },
+      body: JSON.stringify({
+        registration_status: "submitting",
+        registration_payload: payload,
+        updated_at: new Date().toISOString(),
+      }),
+      cache: "no-store",
+    },
+  );
+  return Array.isArray(body) && body.length === 1 && record(body[0]).run_id === run.run_id;
 }
 
 async function readUploadJobsByIds(config: ProductLaunchAdminConfig, ids: string[]) {
@@ -245,8 +282,10 @@ async function readUploadJobsByIds(config: ProductLaunchAdminConfig, ids: string
 async function readRecentUploadJobs(
   config: ProductLaunchAdminConfig,
   launchItemId: string,
+  ownerId: string,
 ) {
   const params = new URLSearchParams({
+    owner_id: "eq." + ownerId,
     select:
       "id,launch_item_id,request_id,status,payload,result,error_message,created_at,updated_at,completed_at",
     launch_item_id: `eq.${launchItemId}`,
@@ -296,6 +335,7 @@ async function insertUploadJob(
       body: JSON.stringify(row),
       cache: "no-store",
     },
+    { attempts: 1 },
   );
   return Array.isArray(body) ? record(body[0]) : record(body);
 }
@@ -306,7 +346,7 @@ async function markUploadJobFailed(
   message: string,
 ) {
   const now = new Date().toISOString();
-  const params = new URLSearchParams({ id: `eq.${jobId}` });
+  const params = new URLSearchParams({ id: "eq." + jobId, status: "eq.queued" });
   await readProductLaunchStorageJson(
     `${config.supabaseUrl}/rest/v1/${UPLOAD_JOB_TABLE}?${params.toString()}`,
     {
@@ -326,6 +366,8 @@ async function markUploadJobFailed(
   ).catch(() => null);
 }
 
+class DispatchRejected extends Error {}
+
 async function dispatchLaunchWorkflow(jobId: string, requestId: string) {
   const repo = process.env.SHOPLING_UPLOAD_REPO?.trim();
   const workflow =
@@ -334,7 +376,7 @@ async function dispatchLaunchWorkflow(jobId: string, requestId: string) {
   const ref = process.env.SHOPLING_UPLOAD_REF?.trim() || "main";
   const token = process.env.GITHUB_ACTIONS_TOKEN?.trim();
   if (!repo || !/^[^/\s]+\/[^/\s]+$/.test(repo) || !token) {
-    throw new Error("SHOPLING_UPLOAD_REPO와 GITHUB_ACTIONS_TOKEN 환경변수가 필요합니다.");
+    throw new DispatchRejected("SHOPLING_UPLOAD_REPO와 GITHUB_ACTIONS_TOKEN 환경변수가 필요합니다.");
   }
   const response = await fetch(
     `https://api.github.com/repos/${repo}/actions/workflows/${encodeURIComponent(workflow)}/dispatches`,
@@ -354,10 +396,9 @@ async function dispatchLaunchWorkflow(jobId: string, requestId: string) {
     },
   );
   if (![200, 204].includes(response.status)) {
-    const body = await response.text();
-    throw new Error(
-      `GitHub Actions 실행 요청에 실패했습니다. status=${response.status}${body ? ` body=${body.slice(0, 240)}` : ""}`,
-    );
+    const message = "GitHub Actions 실행 응답을 확인하세요. HTTP " + response.status;
+    if ([400, 401, 403, 404, 422].includes(response.status)) throw new DispatchRejected(message);
+    throw new Error(message);
   }
 }
 
@@ -379,10 +420,7 @@ async function startRegistrationRun(
     return { started: false, deferred: true };
   }
 
-  await patchRun(config, run.run_id, {
-    registration_status: "submitting",
-    registration_payload: latestPayload,
-  });
+  if (!await claimStart(config, run, latestPayload)) return { started: false, deferred: true };
 
   try {
     const stateRow = await readProductLaunchState(config, run.owner_id);
@@ -490,10 +528,15 @@ async function startRegistrationRun(
     const stockBlockReason = productLaunchStockBlockReason(stockAvailability);
     if (stockBlockReason) throw new Error(stockBlockReason);
 
-    const recentJobs = await readRecentUploadJobs(config, run.launch_item_id);
+    const recentJobs = await readRecentUploadJobs(config, run.launch_item_id, run.owner_id);
     const sameCodeJob = recentJobs.find(
       (job) => selfCodeBaseFromPayload(job.payload) === normalizeCode(newSelfCodeBase),
     );
+    if (currentPayload.pendingUploadId && (!sameCodeJob ||
+        sameCodeJob.id !== currentPayload.pendingUploadId ||
+        sameCodeJob.request_id !== currentPayload.pendingRequestId)) {
+      throw new Error("기존 등록 요청의 저장 여부가 불명확합니다. 원래 접수를 먼저 확인하세요.");
+    }
     if (sameCodeJob) {
       if (run.run_id.startsWith("seo-run-receipt-cycle-") && record(sameCodeJob.payload).receiptRunId !== run.run_id)
         throw Error("같은 자사상품코드가 다른 등록회차에 있습니다. 원래 업로드 연결을 확인하세요.");
@@ -519,6 +562,9 @@ async function startRegistrationRun(
           registration_payload: latestPayload,
         });
         return { started: false, attached: true };
+      }
+      if (sameStatus !== "failed" || currentPayload.pendingUploadId) {
+        throw new Error("이전 업로드가 일부 접수됐거나 결과가 불명확합니다. 상품코드별 접수를 확인하세요.");
       }
       newSelfCodeBase = nextSelfCode();
       item.selfCodeBase = newSelfCodeBase;
@@ -583,6 +629,7 @@ async function startRegistrationRun(
     const fixedCosts = await loadFixedRegistrationCosts(prepared, previousKeys, receiptCosts);
     const basePayload = buildProductLaunchShoplingPayload(
       applyProductLaunchStockAvailability(prepared, stockAvailability), state.policy, requestId, receiptCosts, fixedCosts,
+      hasExistingGoods || previousKeys.length || historicalOptionRecovery ? "existing" : undefined,
     );
     requireDispatchParts(basePayload);
     if(draftId && basePayload.channels.some(channel=>[...receiptCosts!.keys()].some(b=>
@@ -613,7 +660,18 @@ async function startRegistrationRun(
       created_at: now,
       updated_at: now,
     };
-    await insertUploadJob(config, jobRow);
+    // Persist the intended identity first. A lost INSERT reply must never
+    // allocate a new product code on the next worker pulse.
+    latestPayload = { ...registrationPayload, newSelfCodeBase, pendingUploadId: jobId, pendingRequestId: requestId };
+    await patchRun(config, run.run_id, {
+      registration_status: "submitting",
+      registration_payload: latestPayload,
+    });
+    const inserted = await insertUploadJob(config, jobRow);
+    if (inserted.id !== jobId || inserted.request_id !== requestId ||
+        inserted.launch_item_id !== run.launch_item_id || inserted.owner_id !== run.owner_id) {
+      throw new Error("샵플링 업로드 접수 번호가 일치하지 않아 전송을 보류했습니다.");
+    }
     latestPayload = {
       ...registrationPayload,
       newSelfCodeBase,
@@ -633,8 +691,18 @@ async function startRegistrationRun(
       await dispatchLaunchWorkflow(jobId, requestId);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Shopling workflow dispatch failed";
-      await markUploadJobFailed(config, jobId, message);
-      throw error;
+      if (error instanceof DispatchRejected) {
+        await markUploadJobFailed(config, jobId, message);
+        throw error;
+      }
+      await patchRun(config, run.run_id, {
+        registration_payload: {
+          ...latestPayload,
+          dispatchUnconfirmedAt: new Date().toISOString(),
+          error: "실행 응답 미확인 · 같은 접수 번호로 결과를 확인 중입니다.",
+        },
+      });
+      return { started: false, deferred: true };
     }
 
     latestPayload = {
@@ -653,7 +721,8 @@ async function startRegistrationRun(
     const message = error instanceof Error ? error.message : "Shopling 등록 준비 실패";
     const transient = isTransientRegistrationError(message);
     const nextRetryCount = retryCount + 1;
-    const retryable = transient && nextRetryCount <= MAX_TRANSIENT_RETRIES;
+    const retryable = transient && !latestPayload.pendingUploadId && !latestPayload.dispatchJobId &&
+      nextRetryCount <= MAX_TRANSIENT_RETRIES;
     await patchRun(config, run.run_id, {
       registration_status: retryable ? "queued" : "failed",
       registration_job_id: text(latestPayload.dispatchJobId),
@@ -725,19 +794,22 @@ async function monitorActiveRegistrations(
 }
 
 function eligibleStartRuns(runs: RegistrationRun[], maxStarts: number) {
-  const candidates = runs.filter(
-    (run) =>
-      !run.registration_job_id &&
-      ["queued", "submitting"].includes(run.registration_status),
-  );
+  const itemKey = (run: RegistrationRun) => JSON.stringify([run.owner_id, run.launch_item_id]);
+  const active = new Set(runs.filter(run => run.registration_job_id || run.registration_status === "running").map(itemKey));
+  const candidates = runs.filter(run => !active.has(itemKey(run)) &&
+    ["queued", "submitting"].includes(run.registration_status));
   const earliestByItem = new Map<string, RegistrationRun>();
   for (const run of candidates) {
-    const existing = earliestByItem.get(run.launch_item_id);
-    if (!existing || run.run_created_at < existing.run_created_at) {
-      earliestByItem.set(run.launch_item_id, run);
+    const existing = earliestByItem.get(itemKey(run));
+    if (!existing || (run.registration_status === "submitting" && existing.registration_status !== "submitting") ||
+        (run.registration_status === existing.registration_status && run.run_created_at < existing.run_created_at)) {
+      earliestByItem.set(itemKey(run), run);
     }
   }
+  const now = Date.now();
   return [...earliestByItem.values()]
+    .filter(run => !(Date.parse(text(run.registration_payload.nextRetryAt)) > now) &&
+      (run.registration_status !== "submitting" || Date.parse(run.updated_at) <= now - 300_000))
     .sort((a, b) => a.run_created_at.localeCompare(b.run_created_at))
     .slice(0, maxStarts);
 }

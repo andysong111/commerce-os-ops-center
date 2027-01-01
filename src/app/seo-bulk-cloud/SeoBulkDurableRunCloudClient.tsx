@@ -1,4 +1,5 @@
 "use client";
+import { verifySeoEnqueue } from "@/lib/seoBatchHandoff";
 import { EXPECTED_MALL_TITLE_COUNT } from "@/lib/productGroupMarketRegistry";
 
 import Link from "next/link";
@@ -70,7 +71,7 @@ type StoredRun = {
   id: string;
   runId: string;
   runCreatedAt: string;
-  batchId?: string;
+  batchId: string;
   autoQueueShoplingRegistration?: boolean;
 };
 
@@ -218,9 +219,12 @@ function readStoredBatch() {
           row.autoQueueShoplingRegistration === true,
       }))
       .filter((row) => row.id && row.runId) as StoredRun[];
-    return { batchId, runs };
-  } catch {
-    return { batchId: `seo-bulk-${crypto.randomUUID()}`, runs: [] as StoredRun[] };
+    if (runs.length !== array(parsed.items).length) {
+      throw new Error("선택한 상품의 등록회차 정보가 누락됐습니다. 원래 묶음을 확인하세요.");
+    }
+    return { batchId, runs, raw };
+  } catch (error) {
+    return { batchId: "", runs: [] as StoredRun[], raw: null, error: readableError(error) };
   }
 }
 
@@ -315,7 +319,8 @@ export default function SeoBulkDurableRunCloudClient() {
       const body = await requestJson<{ ok?: boolean; jobs?: SeoRunJob[] }>(
         SEO_RUN_API,
       );
-      setJobs(Array.isArray(body.jobs) ? body.jobs : []);
+      if (!Array.isArray(body.jobs)) throw new Error("서버가 SEO 작업 목록을 반환하지 않았습니다.");
+      setJobs(body.jobs);
       setGlobalError("");
     } catch (error) {
       setGlobalError(
@@ -327,9 +332,13 @@ export default function SeoBulkDurableRunCloudClient() {
     }
   }, []);
 
-  const enqueueStoredRuns = useCallback(async () => {
+  const enqueueStoredRuns = useCallback(async function migratePending() {
     if (migrationRef.current) return;
     const stored = readStoredBatch();
+    if (stored.error) {
+      setGlobalMessage(stored.error);
+      return;
+    }
     if (!stored.runs.length) return;
     migrationRef.current = true;
     setMigrating(true);
@@ -337,7 +346,7 @@ export default function SeoBulkDurableRunCloudClient() {
       `${stored.runs.length}개 등록회차를 서버 작업 원장으로 인계합니다. 인계 후 컴퓨터를 꺼도 계속 실행됩니다.`,
     );
     try {
-      await requestJson(SEO_RUN_API, {
+      const receipt = await requestJson(SEO_RUN_API, {
         method: "POST",
         body: JSON.stringify({
           action: "enqueue",
@@ -346,18 +355,26 @@ export default function SeoBulkDurableRunCloudClient() {
           customBlockedTerms: readCustomBlockedTerms(),
         }),
       });
-      window.localStorage.removeItem(BATCH_STORAGE_KEY);
+      const { accepted, reasons } = verifySeoEnqueue(stored.runs, receipt);
+      // A second tab may have replaced the batch during the request.
+      if (window.localStorage.getItem(BATCH_STORAGE_KEY) === stored.raw) {
+        window.localStorage.removeItem(BATCH_STORAGE_KEY);
+      }
       setGlobalMessage(
-        "서버 인계 완료 · 브라우저를 닫거나 컴퓨터를 꺼도 단계별 체크포인트에서 계속 실행됩니다.",
+        "SEO 접수 " + accepted.size + "개" +
+          (reasons.length ? " · 제외 " + reasons.length + "개 · " + reasons.join(", ") : " · 서버에서 단계별로 처리합니다."),
       );
       await loadJobs();
     } catch (error) {
+      setGlobalMessage("서버 인계 미확인 · 기존 작업 번호를 보존했습니다.");
       setGlobalError(
         error instanceof Error ? error.message : "SEO RUN 서버 인계에 실패했습니다.",
       );
     } finally {
       migrationRef.current = false;
       setMigrating(false);
+      const pending = window.localStorage.getItem(BATCH_STORAGE_KEY);
+      if (pending && pending !== stored.raw) void migratePending();
     }
   }, [loadJobs]);
 

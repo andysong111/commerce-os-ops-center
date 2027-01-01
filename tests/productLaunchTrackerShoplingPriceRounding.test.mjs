@@ -49,7 +49,7 @@ test("각 기준상품의 기본 공통 원가는 기준 판매가÷2를 10원 �
   assert.equal(resolveProductLaunchBasePurchasePriceKrw(1470), 740);
 });
 
-test("실제 상품등록 payload는 채널별 기준 판매가의 절반을 기준 원가로 등록한다", () => {
+test("기존 배수로 접수한 상품등록 payload는 채널별 기준 판매가의 절반을 기준 원가로 등록한다", () => {
   const payload = buildProductLaunchShoplingPayload(
     item(),
     {
@@ -64,6 +64,7 @@ test("실제 상품등록 payload는 채널별 기준 판매가의 절반을 기
       listPriceMultiplier: 1.5,
     },
     "rounding-test",
+    undefined, undefined, "existing", // Reproduce a previously issued upload at its saved ratios.
   );
 
   const wholesale1 = payload.channels.find((channel) => channel.key === "wholesale1");

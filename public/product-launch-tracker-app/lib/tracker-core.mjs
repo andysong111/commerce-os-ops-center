@@ -375,16 +375,24 @@ export function buildShoplingPreview(item, policyInput = DEFAULT_POLICY) {
   const hydrated = hydrateLaunchItem(item);
   const policy = normalizePolicy(policyInput);
   const readiness = getShoplingReadiness(hydrated);
+  const newProduct = !String(item?.goodsKey ?? "").trim() &&
+    !hydrated.orderOptions.some((row) => String(row.id ?? "").startsWith("shopling-history-")) &&
+    !Object.values(hydrated.shoplingProducts).some((row) => String(row?.goodsKey ?? "").trim());
   const detailHtml = appendShippingNotice(hydrated.detailPageAsset.html, policy.shippingNoticeHtml);
   const goodsAttributes = Object.fromEntries(
     GOODS_NOTICE_ATTRIBUTE_CODES.map((code) => [code, policy.goodsNoticeValue]),
   );
 
   const channels = SHOPLING_CHANNELS.map((channel) => {
-    const multiplier = policy.channelMultipliers[channel.multiplierKey];
+    const fixedGroup = channel.key === "wholesale1" || channel.key === "wholesale3";
+    const multiplier = newProduct && fixedGroup
+      ? DEFAULT_POLICY.channelMultipliers[channel.multiplierKey]
+      : policy.channelMultipliers[channel.multiplierKey];
     const optionPrices = hydrated.orderOptions.map((option) => ({
       ...option,
-      finalSalePriceKrw: Math.ceil(option.baseSalePriceKrw * multiplier),
+      finalSalePriceKrw: newProduct
+        ? Math.ceil(option.baseSalePriceKrw * Math.round(multiplier * 1e6) / 1e7) * 10
+        : Math.ceil(option.baseSalePriceKrw * multiplier),
     }));
     const salePrice = optionPrices.length
       ? Math.min(...optionPrices.map((option) => option.finalSalePriceKrw))
@@ -400,7 +408,9 @@ export function buildShoplingPreview(item, policyInput = DEFAULT_POLICY) {
       brandName: channel.key === "retail1" ? policy.retail1BrandName : "",
       salePrice,
       orgPrice,
-      listPrice: Math.ceil(salePrice * policy.listPriceMultiplier),
+      listPrice: newProduct
+        ? Math.ceil(salePrice * policy.listPriceMultiplier / 10) * 10
+        : Math.ceil(salePrice * policy.listPriceMultiplier),
       options: optionPrices.map((option) => ({
         ...option,
         additionalAmountKrw: Math.max(0, option.finalSalePriceKrw - salePrice),

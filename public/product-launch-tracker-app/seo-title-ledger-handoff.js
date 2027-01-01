@@ -242,7 +242,14 @@ async function enqueueOneClickRuns(batchId, runs) {
   const insertedCount = Number(body.insertedCount) || 0;
   const existingCount = Number(body.existingCount) || 0;
   const acceptedCount = insertedCount + existingCount;
-  if (requestedCount !== runs.length || acceptedCount < 1) {
+  const expected = new Map(runs.map(run => [run.runId, run.id]));
+  const jobs = Array.isArray(body.jobs) ? body.jobs : [];
+  const verified = jobs.every(job =>
+    job && job.batch_id === batchId && !job.archived_at &&
+    expected.get(job.run_id) === job.launch_item_id && expected.delete(job.run_id));
+  if (requestedCount !== runs.length || acceptedCount < 1 ||
+      !verified || jobs.length !== acceptedCount ||
+      expected.size !== list(body.excluded).length + list(body.missing).length) {
     throw new Error(
       `서버 접수 결과가 맞지 않아 실행을 중단했습니다. 요청 ${runs.length}개 · 접수 ${acceptedCount}개`,
     );
