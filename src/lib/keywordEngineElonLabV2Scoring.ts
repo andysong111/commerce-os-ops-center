@@ -1,4 +1,4 @@
-import { keywordResponse } from "./seoKeywordUsage";
+import { keywordResponse } from "./seoKeywordUsage.ts";
 import {
   calculateKeywordElonQuality,
   compactKeywordElonKey,

@@ -1,4 +1,4 @@
-import { withSeoUsage, usageCheckpoint } from "./seoKeywordUsage";
+import { withSeoUsage, usageCheckpoint } from "./seoKeywordUsage.ts";
 import { EXPECTED_MALL_TITLE_COUNT } from "@/lib/productGroupMarketRegistry";
 import { loadSeoBulkShoplingSource } from "@/lib/seoBulkShoplingSource";
 import { normalizeSeoBulkCollectionMode, seoBulkSourceLabel } from "@/lib/seoBulkSourceFallback";

@@ -579,7 +579,7 @@ test("actual durable worker carries Shopling/tracker fallback through checkpoint
     const imports = Object.fromEntries([...original.matchAll(/from\s+["']([^"']+)["']/g)].map((match) => [match[1], {}]));
     const worker = loadModule("src/lib/seoRunWorker.ts", {
       ...imports,
-      "./seoKeywordUsage": seoUsage,
+      "./seoKeywordUsage.ts": seoUsage,
       "@/lib/seoBulkShoplingSource": { loadSeoBulkShoplingSource: async () => shoplingSource },
       "@/lib/seoBulkSourceFallback": chain,
       "@/lib/keywordEngineElonLabV2": v2,
