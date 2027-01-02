@@ -59,11 +59,6 @@ const MALL = {
   },
   SHINSEGAE: { mallKey: "SMALL_00019", mallName: "신세계몰(SSG)" },
   DOMAEGGUK: { mallKey: "SMALL_00069", mallName: "도매꾹" },
-  WAREHOUSE: {
-    mallKey: "SMALL_00071",
-    mallName: "도매창고",
-    addKrw: 500,
-  },
   KAKAO: { mallKey: "SMALL_00101", mallName: "카카오톡 스토어" },
   OWNERCLAN: { mallKey: "SMALL_00107", mallName: "오너클랜" },
   ABLY: { mallKey: "SMALL_00112", mallName: "에이블리", addKrw: 3000 },
@@ -93,7 +88,6 @@ export const INTERNAL_PRICE_GROUP_MALLS: Record<
   도매1: [
     MALL.CAFE24,
     MALL.DOMAEGGUK,
-    MALL.WAREHOUSE,
     MALL.OWNERCLAN,
     MALL.SELPA,
     MALL.SELLINGCOCK,
@@ -123,10 +117,18 @@ export const INTERNAL_PRICE_GROUP_MALLS: Record<
   소매2: [MALL.AUCTION, MALL.GMARKET, MALL.ELEVEN, MALL.COUPANG, MALL.TOSS],
 };
 
+// Retired channels still identify historical listings. Never expand them into new price targets.
+const retiredWholesaleMall = { mallKey: "SMALL_00071", mallName: "도매창고" };
+export const INTERNAL_PRICE_MALL_NAMES: ReadonlyMap<string, string> = new Map(
+  [...Object.values(INTERNAL_PRICE_GROUP_MALLS).flat(), retiredWholesaleMall]
+    .map(({ mallKey, mallName }) => [mallKey, mallName]),
+);
+
 const WHOLESALE_MALL_KEYS = new Set(
   (["도매1", "도매2", "도매3", "도매4"] as InternalPriceGroup[])
     .flatMap((group) => INTERNAL_PRICE_GROUP_MALLS[group].map((row) => row.mallKey)),
 );
+WHOLESALE_MALL_KEYS.add(retiredWholesaleMall.mallKey);
 const RETAIL_MALL_KEYS = new Set(
   (["소매1", "소매2"] as InternalPriceGroup[])
     .flatMap((group) => INTERNAL_PRICE_GROUP_MALLS[group].map((row) => row.mallKey)),

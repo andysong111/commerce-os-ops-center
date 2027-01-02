@@ -78,7 +78,7 @@ test("Shopling product groups expand only to the approved automated malls and ID
 
 test("manual-category malls stay outside automatic product-group expansion", () => {
   const automatedNames = new Set(PRODUCT_GROUP_MARKET_REGISTRY.map((market) => market.marketName));
-  for (const manualMall of ["도매창고", "셀링콕", "도매아토즈", "셀리어스", "도매의신"]) {
+  for (const manualMall of ["셀링콕", "도매아토즈", "셀리어스", "도매의신"]) {
     assert.equal(automatedNames.has(manualMall), false, manualMall);
   }
 });
@@ -116,10 +116,18 @@ test("issued title batches preserve the original 29-account scope", () => {
   }
 });
 
+test("closed 도매창고 stays discoverable for old links but cannot be registered or priced", () => {
+  const code = "SMALL_00071";
+  assert.equal(shoplingCatalogMarkets[code], "도매창고");
+  assert.equal(PRODUCT_GROUP_MARKET_REGISTRY.some(row => row.mallKey === code || row.marketName === "도매창고"), false);
+  assert.equal(PRICE_POLICY_MALLS.some(([key, name]) => key === code || name === "도매창고"), false);
+  assert.equal(Object.values(INTERNAL_PRICE_GROUP_MALLS).flat().some(row => row.mallKey === code), false);
+});
+
 test("Onchannel joins wholesale1 while SSG retains its single retail1 account and code", () => {
   assert.deepEqual(SEO_TITLE_GROUP_QUOTAS, { 도매1: 6, 도매2: 3, 도매3: 3, 도매4: 1, 소매1: 12, 소매2: 5 });
-  assert.equal(PRICE_POLICY_MALLS.length, 25);
-  assert.equal(new Set(PRICE_POLICY_MALLS.map(([key]) => key)).size, 25);
+  assert.equal(PRICE_POLICY_MALLS.length, 24);
+  assert.equal(new Set(PRICE_POLICY_MALLS.map(([key]) => key)).size, 24);
   for (const [code, group, name] of [
     ["SMALL_00177", "도매1", "온채널"],
     ["SMALL_00019", "소매1", "신세계몰(SSG)"],

@@ -172,6 +172,20 @@ test('inferred family scopes mall writes to observed connected channels only', (
   assert.equal(plan.targets.find(row=>row.mallKey)?.mallKey,'SMALL_00069');
 });
 
+test("과거 도매창고 연동이 남아도 신규 등록가와 월 가격 변경은 운영 중인 마켓에만 허용한다", () => {
+  const c = { ...candidate(1500), productGroup: "도매1", pricingBasis: "RECEIVED_COST" };
+  const obs = observation(1000);
+  const closed = "SMALL_00071";
+  obs.rows.push({ ...obs.rows[0], mallKey: closed });
+  const plan = buildMonthlyPricePlan(c, live(), obs, { restrictMallKeys: obs.rows.map(row => row.mallKey) });
+  for (const rows of [plan.targets, plan.writes]) {
+    assert.deepEqual(rows.filter(row => row.mallKey).map(row => row.mallKey), ["SMALL_00069"]);
+  }
+  const price = market => registrationMarketPrice(c, c.productGroup, market, live(), obs, new Map());
+  assert.equal(price("SMALL_00069").write.target.sellPrice, 3000);
+  assert.throws(() => price(closed), /등록 그룹에 해당 마켓의 가격정책이 없습니다/);
+});
+
 test('unknown or low cost cannot produce automatic markdown', () => {
   assert.equal(buildMonthlyPricePlan(candidate(500),live(99999),observation(99999)).writes.length,0);
   assert.throws(()=>buildMonthlyPricePlan({...candidate(),reason:'MONTHLY_PRICE_CONFIRMED_COST_REQUIRED'},live(),observation()),/CONFIRMED_COST_REQUIRED/);

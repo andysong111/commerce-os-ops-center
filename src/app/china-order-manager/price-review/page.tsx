@@ -191,7 +191,7 @@ export default async function InternalChinaCostPriceReviewPage() {
               <div>
                 <h2 className="text-lg font-black text-slate-950">상품그룹 가격조정안 상세</h2>
                 <p className="mt-1 text-xs leading-5 text-slate-500">
-                  그룹 기준가 = 확정원가 × 주문당 수량 × 2 × 그룹배수, 10원 올림 · 도매1 1.00 / 도매2 1.15 / 도매3 1.10 / 도매4 1.30 / 소매1 1.30 / 소매2 1.40 · 카페24 0.97배 / 도매창고 +500원 / 에이블리 +3,000원은 쇼핑몰 목표가에 별도 반영 · Shopling sale_status B 또는 빈값만 판매중으로 취급
+                  그룹 기준가 = 확정원가 × 주문당 수량 × 2 × 그룹배수, 10원 올림 · 도매1 1.00 / 도매2 1.15 / 도매3 1.10 / 도매4 1.30 / 소매1 1.30 / 소매2 1.40 · 카페24 0.97배 / 에이블리 +3,000원은 쇼핑몰 목표가에 별도 반영 · Shopling sale_status B 또는 빈값만 판매중으로 취급
                 </p>
               </div>
               <span className="text-xs font-bold text-slate-500">

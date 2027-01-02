@@ -392,7 +392,7 @@ export function ShoplingProductUploadCanonicalPriceBridge() {
           <p className="text-xs font-black">중앙 가격정책 연결</p>
           <p className="mt-1 text-sm font-bold">{state.message}</p>
           <p className="mt-1 text-xs opacity-80">
-            카페24 ×0.97 · 도매창고 +500원 · 에이블리 +3,000원 · 매입가 50% · 소비자가 200%
+            카페24 ×0.97 · 에이블리 +3,000원 · 매입가 50% · 소비자가 200%
           </p>
         </div>
         <div className="flex gap-2">
