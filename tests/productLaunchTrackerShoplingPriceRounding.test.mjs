@@ -100,3 +100,26 @@ test("기존 배수로 접수한 상품등록 payload는 채널별 기준 판매
     }
   }
 });
+
+test("A new SEO listing uses current wholesale ratios while replay keeps the original prices", () => {
+  const original = item();
+  original.shoplingProducts = { wholesale1: { goodsKey: "12345" } };
+  const [option] = original.orderOptions;
+  option.baseSalePriceKrw = 10000;
+  original.orderOptions.push({
+    ...option, barcode: "BTEST-2", optionBarcodeNo: "OB000000000998",
+    saleOption: "대형", baseSalePriceKrw: 11000,
+  });
+  const policy = { channelMultipliers: { wholesale1: 1.1, wholesale2: 1.15, wholesale3: 1 } };
+  const saved = structuredClone({ original, policy });
+  const build = (scope) => buildProductLaunchShoplingPayload(
+    original, policy, "new-seo-listing", undefined, undefined, scope,
+  ).channels;
+  const prices = (channels) => channels.slice(0, 3).map(c => c.salePrice);
+  const current = build("new-seo-listing");
+  assert.deepEqual(prices(current), [10000, 11500, 11000]);
+  assert.deepEqual(current.slice(0, 3).map(c => c.options[1].additionalAmountKrw), [1000, 1150, 1100]);
+  assert.deepEqual(prices(build("existing")), [11000, 11500, 10000]);
+  assert.deepEqual(prices(build(undefined)), [11000, 11500, 10000]);
+  assert.deepEqual({ original, policy }, saved);
+});

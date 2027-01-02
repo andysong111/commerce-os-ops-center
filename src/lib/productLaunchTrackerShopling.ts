@@ -129,7 +129,7 @@ export function buildProductLaunchShoplingPayload(
   requestId = `product-launch-${randomUUID()}`,
   receiptCosts?: ReadonlyMap<string, ReceiptSeoOptionCost>,
   fixedCosts?: ReadonlyMap<string, RegistrationUnitCost>,
-  pricingScope?: "existing",
+  pricingScope?: "existing" | "new-seo-listing",
 ): ProductLaunchShoplingPayload {
   const item = normalizeProductLaunchOptionNames(asRecord(itemInput));
   const policy = asRecord(policyInput);
@@ -276,7 +276,8 @@ export function buildProductLaunchShoplingPayload(
   const recovered = Array.isArray(item.orderOptions) && item.orderOptions.some(
     (row) => text(asRecord(row).id).startsWith("shopling-history-"),
   );
-  const newProduct = pricingScope !== "existing" && !hasGoods && !recovered;
+  const newProduct = pricingScope === "new-seo-listing" ||
+    (pricingScope !== "existing" && !hasGoods && !recovered);
   const multipliers = asRecord(policy.channelMultipliers);
   const listPriceMultiplier = positiveNumber(policy.listPriceMultiplier, 1.5);
   const shippingNoticeHtml = text(policy.shippingNoticeHtml) || DEFAULT_SHIPPING_NOTICE_HTML;
