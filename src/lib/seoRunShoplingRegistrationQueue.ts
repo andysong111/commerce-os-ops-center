@@ -629,7 +629,8 @@ async function startRegistrationRun(
     const fixedCosts = await loadFixedRegistrationCosts(prepared, previousKeys, receiptCosts);
     const basePayload = buildProductLaunchShoplingPayload(
       applyProductLaunchStockAvailability(prepared, stockAvailability), state.policy, requestId, receiptCosts, fixedCosts,
-      hasExistingGoods || previousKeys.length || historicalOptionRecovery ? "existing" : undefined,
+      // Earlier uploads are matched above. This request creates a separate listing.
+      "new-seo-listing",
     );
     requireDispatchParts(basePayload);
     if(draftId && basePayload.channels.some(channel=>[...receiptCosts!.keys()].some(b=>
