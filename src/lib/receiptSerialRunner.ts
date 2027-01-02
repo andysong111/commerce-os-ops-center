@@ -2,14 +2,14 @@
 import { monthlyPriceBridge } from "./monthlyPriceBridge";
 import { MONTHLY_PRICE_EXTENSION_VERSION } from "./monthlyPriceContract";
 import { acquireShoplingTurn } from "./shoplingCardTurn";
-import { INTERNAL_PRICE_GROUP_MALLS } from "./internalChinaPriceGroupPolicy";
+import { INTERNAL_PRICE_MALL_NAMES } from "./internalChinaPriceGroupPolicy";
 import type { readManualRun } from "./receiptManualStore";
 import type { MarketLink } from "./receiptSerialFlow";
 
 type State=Awaited<ReturnType<typeof readManualRun>>;
 const labels={parent:"상품 판매중",options:"입고 옵션",price:"쇼핑몰별 판매가",pricedOptions:"가격 반영 후 옵션"};
 const compact=(s:string)=>s.normalize("NFKC").replace(/\s/g,"").toLowerCase();
-const mallKeys=new Map(Object.values(INTERNAL_PRICE_GROUP_MALLS).flat().map(m=>[compact(m.mallName),m.mallKey]));
+const mallKeys=new Map([...INTERNAL_PRICE_MALL_NAMES].map(([key,name])=>[compact(name),key]));
 for(const [label,key] of [["옥션 ESM","SMALL_00001"],["지마켓 ESM","SMALL_00002"],["카페24(1.9)","SMALL_00014"],["GS샵","SMALL_00005"],["G마켓","SMALL_00002"],["네이버스마트스토어","SMALL_00004"],["카카오스토어","SMALL_00101"],["셀리어스","SMALL_00188"]])mallKeys.set(compact(label),key);
 export async function runReceiptSerial(ctx:{draftId:string;month:string}, io:{
   current:()=>Promise<State>; post:(body:object)=>Promise<{fresh?:boolean}>;

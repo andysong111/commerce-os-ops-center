@@ -4,7 +4,7 @@ import {
   type InternalChinaDirectTargetExecutionRow,
 } from "@/lib/internalChinaGroupCostPriceExecution";
 import { loadLatestInternalChinaGroupCostPriceProposal } from "@/lib/internalChinaGroupCostPriceReview";
-import { INTERNAL_PRICE_GROUP_MALLS } from "@/lib/internalChinaPriceGroupPolicy";
+import { INTERNAL_PRICE_MALL_NAMES as mallNameByKey } from "@/lib/internalChinaPriceGroupPolicy";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
 export const INTERNAL_CHINA_BROWSER_PRICE_READBACK_OPERATION_TYPE =
@@ -120,10 +120,6 @@ function expectedConsumerPrice(sellPrice: number) {
   return Math.floor((sellPrice * 3) / 2);
 }
 
-const mallNameByKey = new Map<string, string>();
-for (const policies of Object.values(INTERNAL_PRICE_GROUP_MALLS)) {
-  for (const policy of policies) mallNameByKey.set(policy.mallKey, policy.mallName);
-}
 
 function queueInput(
   proposalFingerprint: string,

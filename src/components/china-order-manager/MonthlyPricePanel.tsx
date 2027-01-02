@@ -10,13 +10,12 @@ import type { ReceiptOnSaleRow } from "@/lib/receiptOnSaleCore";
 import { readInboundOnSale, reviewInboundOnSale, runInboundReceiptOnSaleSync } from "@/lib/inboundReceiptOnSaleSync";
 import { FixedSellingCostPanel } from "./FixedSellingCostPanel";
 import { ReceiptOnSalePanel } from "./ReceiptOnSalePanel";
-import { INTERNAL_PRICE_GROUP_MALLS } from "@/lib/internalChinaPriceGroupPolicy";
+import { INTERNAL_PRICE_MALL_NAMES as mallNames } from "@/lib/internalChinaPriceGroupPolicy";
 
 type Transmission = { token: string; fingerprint: string; claimedAt: string; batchId?: string; result?: string; completionBasis?: "SHOPLING_SUBMIT" };
 type Item = { id: string; goodsKey: string; state: string; fixedPriceCodes?: string[]; candidate: MonthlyPriceCandidate; plan: MonthlyPricePlan | null; writeIndex: number; errorCode: string | null; transmission: Transmission | null };
 type Snapshot = { run: { id: string; month: string; policy: string; warnings: string[] } | null; items: Item[] };
 const endpoint = "/api/china-order-manager/monthly-price";
-const mallNames = new Map(Object.values(INTERNAL_PRICE_GROUP_MALLS).flat().map(mall => [mall.mallKey, mall.mallName]));
 function deferredMarketResult(item: Item) {
   return item.state === "RESENDING" && (item.errorCode === "MONTHLY_PRICE_RELIST_REQUIRED" ||
     (item.errorCode === "MONTHLY_PRICE_MARKET_RESULT_REVIEW_REQUIRED" && (!item.transmission?.batchId ||

@@ -62,6 +62,12 @@ test("policy override validation accepts valid policies and rejects unsafe value
   ]) assert.throws(() => validateShoplingPriceModifyPolicyOverrides(invalid));
 });
 
+test("closed 도매창고 cannot re-enter through an old custom price override", () => {
+  const stale = [{ mall_key: "SMALL_00071", multiplier: 1, add: 500, subtract: 0, round_up_unit: 0 }];
+  assert.throws(() => buildShoplingPriceModifyDispatchRequest("121207", stale), /쇼핑몰 선택값/);
+  assert.equal(parseShoplingPriceModifyGoodsKeys("121207 121207 121208").estimatedTargetCount, 48);
+});
+
 test("goods_key group json validation accepts six groups and rejects unsafe payloads", () => {
   assert.equal(validateGoodsKeyGroupJson(JSON.stringify({ "121207": "도매1", "121212": "소매2" })), JSON.stringify({ "121207": "도매1", "121212": "소매2" }));
   for (const invalid of ["[]", "{\"bad\":\"도매1\"}", "{\"121207\":\"전체\"}", 123]) {
@@ -276,7 +282,7 @@ test("UI source removes base price inputs and keeps automatic price policy copy"
     "판매가를 먼저 계산합니다.",
     "소비자가 = 판매가 × 1.5",
     "매입가(원가) = 판매가 ÷ 2",
-    "카페24/도매창고/에이블리 정책은 판매가에 먼저 적용",
+    "카페24/에이블리 정책은 판매가에 먼저 적용",
     "가격 공식",
     "price_formula",
     "상품 기본 가격 공식 적용",
@@ -316,9 +322,6 @@ test("UI source removes base price inputs and keeps automatic price policy copy"
     "카페24(1.9)",
     "SMALL_00014",
     "판매가 × 0.97 후 10원 단위 올림",
-    "도매창고",
-    "SMALL_00071",
-    "판매가 + 500원",
     "에이블리",
     "SMALL_00112",
     "판매가 + 3,000원",
@@ -329,6 +332,9 @@ test("UI source removes base price inputs and keeps automatic price policy copy"
     "실제 가격설정 스크립트가 수정하는 {SHOPLING_PRICE_MODIFY_MALL_COUNT}개 쇼핑몰만 표시합니다.",
   ]) assert.ok(ui.includes(text), `Expected UI source to include ${text}`);
   for (const forbidden of [
+    "도매창고",
+    "SMALL_00071",
+    "판매가 + 500원",
     "기준 가격 입력",
     "기준 소비자가",
     "기준 판매가",

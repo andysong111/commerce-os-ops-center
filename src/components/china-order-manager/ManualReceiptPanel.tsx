@@ -5,7 +5,7 @@ import type { readManualRun } from "@/lib/receiptManualStore";
 import { acquireShoplingTurn, type ShoplingTurn } from "@/lib/shoplingCardTurn";
 import { monthlyPriceBridge } from "@/lib/monthlyPriceBridge";
 import { MONTHLY_PRICE_POLICY } from "@/lib/monthlyPriceContract";
-import { INTERNAL_PRICE_GROUP_MALLS } from "@/lib/internalChinaPriceGroupPolicy";
+import { INTERNAL_PRICE_MALL_NAMES as names } from "@/lib/internalChinaPriceGroupPolicy";
 import { runReceiptSerial } from "@/lib/receiptSerialRunner";
 import { MONTHLY_PRICE_EXTENSION_VERSION } from "@/lib/monthlyPriceContract";
 import { FixedSellingCostPanel } from "./FixedSellingCostPanel";
@@ -14,7 +14,6 @@ import { ReceiptUniversePanel } from "./ReceiptUniversePanel";
 type State = Awaited<ReturnType<typeof readManualRun>>;
 const path = "/api/china-order-manager/manual-transmission";
 const monthly = "/api/china-order-manager/monthly-price";
-const names = new Map(Object.values(INTERNAL_PRICE_GROUP_MALLS).flat().map(m=>[m.mallKey,m.mallName]));
 const btn="rounded-md bg-cyan-300 px-3 py-2 font-bold text-slate-950 disabled:opacity-40";
 async function request(url:string, body?:object) {
   const res=await fetch(url,{method:body?"POST":"GET",headers:body?{"content-type":"application/json"}:undefined,body:body?JSON.stringify(body):undefined,cache:"no-store"});

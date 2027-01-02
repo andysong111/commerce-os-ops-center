@@ -100,7 +100,7 @@ test("actual 20,000 parser and planner benchmark returns exact safe counts", () 
     duplicate_count: 0,
     invalid_count: 0,
     planned_chunk_count: 401,
-    estimated_mall_rows: 500_000,
+    estimated_mall_rows: 480_000,
   });
 });
 

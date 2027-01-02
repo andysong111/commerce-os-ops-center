@@ -3,11 +3,11 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { readReceiptUniverse } from "@/lib/receiptUniverseStore";
 import { PRODUCT_GROUP_MARKET_REGISTRY } from "@/lib/productGroupMarketRegistry";
-import { INTERNAL_PRICE_GROUP_MALLS } from "@/lib/internalChinaPriceGroupPolicy";
+import { INTERNAL_PRICE_MALL_NAMES } from "@/lib/internalChinaPriceGroupPolicy";
 import { ReceiptCorrectionPanel } from "./ReceiptCorrectionPanel";
 import { ReceiptRemainingPanel } from "./ReceiptRemainingPanel";
 
-const marketNames=new Map(Object.values(INTERNAL_PRICE_GROUP_MALLS).flat().map(m=>[m.mallKey,m.mallName]));
+const marketNames=new Map(INTERNAL_PRICE_MALL_NAMES);
 for(const m of PRODUCT_GROUP_MARKET_REGISTRY)marketNames.set(m.mallKey,m.marketName);
 const marketName=(key:string)=>marketNames.get(key)??key;
 

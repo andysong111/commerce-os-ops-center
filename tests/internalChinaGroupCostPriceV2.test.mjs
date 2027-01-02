@@ -5,6 +5,8 @@ import {
   INTERNAL_PRICE_GROUP_MULTIPLIER,
   INTERNAL_PRICE_GROUP_MALLS,
   buildInternalMallPriceTargets,
+  inferLegacyInternalPriceFamily,
+  INTERNAL_PRICE_MALL_NAMES,
   internalPriceGroupTarget,
   normalizeInternalPriceGroup,
 } from "../src/lib/internalChinaPriceGroupPolicy.ts";
@@ -118,7 +120,7 @@ test("group-aware increase and decrease use the current group floor", () => {
 });
 
 test("group mall sets and special mall policies are preserved", () => {
-  assert.equal(INTERNAL_PRICE_GROUP_MALLS["도매1"].length, 11);
+  assert.equal(INTERNAL_PRICE_GROUP_MALLS["도매1"].length, 10);
   assert.equal(INTERNAL_PRICE_GROUP_MALLS["도매2"].length, 4);
   assert.equal(INTERNAL_PRICE_GROUP_MALLS["도매3"].length, 4);
   assert.equal(INTERNAL_PRICE_GROUP_MALLS["도매4"].length, 1);
@@ -130,7 +132,10 @@ test("group mall sets and special mall policies are preserved", () => {
     groupTargetPrice: 1000,
   });
   assert.equal(wholesale1.find((row) => row.mallName === "카페24")?.targetPrice, 970);
-  assert.equal(wholesale1.find((row) => row.mallName === "도매창고")?.targetPrice, 1500);
+  assert.deepEqual(wholesale1.map(row => row.mallKey), [
+    "SMALL_00014", "SMALL_00069", "SMALL_00107", "SMALL_00116", "SMALL_00165",
+    "SMALL_00177", "SMALL_00179", "SMALL_00180", "SMALL_00188", "SMALL_00190",
+  ]);
   assert.equal(wholesale1.find((row) => row.mallName === "도매꾹")?.targetPrice, 1000);
 
   const retail1 = buildInternalMallPriceTargets({
@@ -138,6 +143,20 @@ test("group mall sets and special mall policies are preserved", () => {
     groupTargetPrice: 1000,
   });
   assert.equal(retail1.find((row) => row.mallName === "에이블리")?.targetPrice, 4000);
+});
+
+test("retired 도매창고 is historical evidence only, including mixed-family legacy goods", () => {
+  const mall = "SMALL_00071";
+  assert.equal(INTERNAL_PRICE_MALL_NAMES.get(mall), "도매창고");
+  assert.deepEqual(inferLegacyInternalPriceFamily({ mallKeys: [mall], priceRatios: [3] }),
+    { family: "WHOLESALE", fallbackGroup: "도매1", source: "MALL_FAMILY" });
+  assert.equal(inferLegacyInternalPriceFamily({ mallKeys: [mall, "SMALL_00001"] }), null);
+  for (const productGroup of [...Object.keys(INTERNAL_PRICE_GROUP_MALLS), "도매 1번"]) {
+    const targets = buildInternalMallPriceTargets({ productGroup, groupTargetPrice: 1000 });
+    assert.ok(targets.length > 0);
+    assert.equal(targets.some(row => row.mallKey === mall || row.mallName === "도매창고"), false);
+  }
+  assert.doesNotMatch(page, /도매창고/);
 });
 
 test("Shopling sale status B or empty stays active and other states are excluded", () => {
